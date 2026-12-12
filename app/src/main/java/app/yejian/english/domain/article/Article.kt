@@ -28,6 +28,12 @@ data class Article(
     val versions: List<ArticleVersion>,
     val createdAt: Long,
     val spaceId: String = "default",
+    /** 置顶：在空间内的列表中始终排在最前。 */
+    val isPinned: Boolean = false,
+    /** 阅读状态：UNREAD / IN_PROGRESS / COMPLETED（字符串存储，便于迁移与向后兼容）。 */
+    val readingStatus: String = "UNREAD",
+    /** 最近一次打开的时间（毫秒）；0 表示从未打开。 */
+    val lastOpenedAt: Long = 0L,
 ) {
     val current: ArticleVersion get() = versions.maxBy { it.versionNo }
 }

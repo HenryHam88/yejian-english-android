@@ -13,11 +13,13 @@ import androidx.compose.ui.unit.sp
 data class YejianColors(
     val bg: Color, val bgAlt: Color, val surface: Color, val text: Color, val text2: Color, val line: Color,
     val primary: Color, val onPrimary: Color, val selection: Color, val warn: Color,
+    /** 分段控件/胶囊的暖石色轨道、浮起层、编辑式绯红（危险操作）。 */
+    val track: Color = Color(0xFFF0EEE8), val raised: Color = Color(0xFFFFFFFF), val danger: Color = Color(0xFFB42318),
 )
-val LightYejian = YejianColors(Color(0xFFFAF9F6), Color(0xFFF7F6F2), Color(0xFFFFFFFF), Color(0xFF181817), Color(0xFF575652), Color(0xFFE6E4DD),
-    Color(0xFF181817), Color(0xFFFAF9F6), Color(0xFFEFE7D6), Color(0xFFB44C38))
-val DarkYejian = YejianColors(Color(0xFF131312), Color(0xFF171716), Color(0xFF1C1C1A), Color(0xFFEDEDEA), Color(0xFFA3A29C), Color(0xFF2D2D2A),
-    Color(0xFFEDEDEA), Color(0xFF131312), Color(0xFF2E2A22), Color(0xFFE08A75))
+val LightYejian = YejianColors(Color(0xFFFAF9F6), Color(0xFFF7F6F2), Color(0xFFFFFFFF), Color(0xFF181817), Color(0xFF575652), Color(0xFFE2DFD7),
+    Color(0xFF181817), Color(0xFFFAF9F6), Color(0xFFEFE7D6), Color(0xFFB44C38), track = Color(0xFFF0EEE8), raised = Color(0xFFFFFFFF), danger = Color(0xFFB42318))
+val DarkYejian = YejianColors(Color(0xFF131312), Color(0xFF171716), Color(0xFF1E1E1C), Color(0xFFEDEDEA), Color(0xFFA3A29C), Color(0xFF2E2D2A),
+    Color(0xFFF4F3EE), Color(0xFF131312), Color(0xFF2E2A22), Color(0xFFE08A75), track = Color(0xFF1E1E1C), raised = Color(0xFF2C2C29), danger = Color(0xFFF04438))
 
 val LocalYejian = staticCompositionLocalOf { LightYejian }
 
@@ -35,7 +37,7 @@ fun YejianTheme(dark: Boolean, content: @Composable () -> Unit) {
     val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
         primary = c.primary, onPrimary = c.onPrimary, background = c.bg, onBackground = c.text, surface = c.bg, onSurface = c.text,
         surfaceVariant = c.bgAlt, onSurfaceVariant = c.text2, outline = c.line, outlineVariant = c.line, error = c.warn,
-        secondaryContainer = c.selection, onSecondaryContainer = c.text, surfaceContainer = c.surface, surfaceContainerHigh = c.surface,
+        secondaryContainer = c.primary, onSecondaryContainer = c.onPrimary, surfaceContainer = c.surface, surfaceContainerHigh = c.surface,
         surfaceContainerLow = c.bgAlt, primaryContainer = c.selection, onPrimaryContainer = c.text,
     )
     val sans = FontFamily.SansSerif

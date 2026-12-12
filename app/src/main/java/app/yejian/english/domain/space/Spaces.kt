@@ -7,10 +7,15 @@ import kotlinx.serialization.Serializable
 
 const val DEFAULT_SPACE_ID = "default"
 const val ALL_SPACES = "ALL"
+/** 默认空间的出厂名称与说明（id 仍为 "default"；用户改过名则保留用户的名字）。 */
+const val INBOX_NAME = "收件箱"
+const val INBOX_DESC = "未分类与临时导入"
+/** v2 及更早版本的默认空间名，升级时若未被用户改名则改为「收件箱」。 */
+const val LEGACY_DEFAULT_NAME = "默认空间"
 
 /** 学习空间：把导入的文章分组（如「考研」「工作」）。卡片与 FSRS 进度仍是全局的，空间只是视图与归类。 */
 @Serializable
-data class Space(val id: String, val name: String, val description: String = "", val sortOrder: Int = 0, val createdAt: Long = 0, val updatedAt: Long = 0, val isDefault: Boolean = false)
+data class Space(val id: String, val name: String, val description: String = "", val sortOrder: Int = 0, val createdAt: Long = 0, val updatedAt: Long = 0, val isDefault: Boolean = false, val isPinned: Boolean = false)
 
 data class SpaceSummary(val space: Space, val articleCount: Int, val dueCardCount: Int)
 
@@ -24,10 +29,20 @@ class SpaceBook(initial: List<Space> = emptyList(), private val idGen: () -> Str
     fun load(list: List<Space>) { map.clear(); list.forEach { map[it.id] = it } }
     fun ensureDefault(now: Long): Space? {
         if (map[DEFAULT_SPACE_ID]?.isDefault == true) return null
-        val d = Space(DEFAULT_SPACE_ID, "默认空间", "", -1, now, now, true); map[DEFAULT_SPACE_ID] = d; return d
+        val d = Space(DEFAULT_SPACE_ID, INBOX_NAME, INBOX_DESC, -1, now, now, true); map[DEFAULT_SPACE_ID] = d; return d
     }
-    /** 默认空间在最前，其余按 sortOrder、创建时间。 */
-    fun all(): List<Space> = map.values.sortedWith(compareBy({ !it.isDefault }, { it.sortOrder }, { it.createdAt }))
+    /** 书架顺序：置顶空间在前；同组内收件箱在前，其余按 sortOrder、创建时间。 */
+    fun all(): List<Space> = map.values.sortedWith(compareBy({ !it.isPinned }, { !it.isDefault }, { it.sortOrder }, { it.createdAt }))
+    /** 置顶 / 取消置顶空间。 */
+    fun togglePin(id: String, now: Long): Space? { val cur = map[id] ?: return null; val s = cur.copy(isPinned = !cur.isPinned, updatedAt = now); map[id] = s; return s }
+    /** 只改说明（最多 60 字）。 */
+    fun describe(id: String, description: String, now: Long): SpaceResult {
+        val cur = map[id] ?: return SpaceResult.Rejected("空间不存在")
+        val d = description.trim(); if (d.length > 60) return SpaceResult.Rejected("说明最多 60 个字")
+        val s = cur.copy(description = d, updatedAt = now); map[id] = s; return SpaceResult.Ok(s)
+    }
+    /** 批量移动：返回真正发生变化（需要写回）的文章。 */
+    fun moveAll(articles: List<Article>, ids: Set<String>, toSpaceId: String): List<Article> = if (toSpaceId !in map) emptyList() else articles.filter { it.id in ids }.mapNotNull { move(it, toSpaceId) }
     fun get(id: String) = map[id]
     fun exists(id: String) = id in map
     /** 未知空间一律回落到默认空间（旧备份、被删空间）。 */
@@ -55,7 +70,7 @@ class SpaceBook(initial: List<Space> = emptyList(), private val idGen: () -> Str
     /** 删除自定义空间：其文章改归默认空间（不删文章）。返回需要写回的文章；默认空间不可删。 */
     fun delete(id: String, articles: List<Article>, now: Long): Pair<SpaceResult?, List<Article>> {
         val cur = map[id] ?: return SpaceResult.Rejected("空间不存在") to emptyList()
-        if (cur.isDefault || id == DEFAULT_SPACE_ID) return SpaceResult.Rejected("默认空间不能删除") to emptyList()
+        if (cur.isDefault || id == DEFAULT_SPACE_ID) return SpaceResult.Rejected("「" + cur.name + "」是默认空间，不能删除") to emptyList()
         val moved = articles.filter { it.spaceId == id }.map { it.copy(spaceId = DEFAULT_SPACE_ID) }
         map.remove(id); return null to moved
     }

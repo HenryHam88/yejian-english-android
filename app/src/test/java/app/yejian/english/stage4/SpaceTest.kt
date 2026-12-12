@@ -19,15 +19,15 @@ class SpaceTest {
 
     @Test fun seedAndCrud() {
         val b = book()
-        assertEquals(listOf("默认空间"), b.all().map { it.name }); assertTrue(b.get(DEFAULT_SPACE_ID)!!.isDefault)
+        assertEquals(listOf("收件箱"), b.all().map { it.name }); assertTrue(b.get(DEFAULT_SPACE_ID)!!.isDefault)
         assertNull(b.ensureDefault(2))
         val ok = b.create("  考研 ", 5) as SpaceResult.Ok
         assertEquals("考研", ok.space.name); assertEquals(listOf(DEFAULT_SPACE_ID, ok.space.id), b.all().map { it.id })
         assertTrue(b.create("考研", 6) is SpaceResult.Rejected); assertTrue(b.create("   ", 6) is SpaceResult.Rejected); assertTrue(b.create("x".repeat(21), 6) is SpaceResult.Rejected)
-        assertTrue(b.create("默认空间", 6) is SpaceResult.Rejected)
+        assertTrue(b.create("收件箱", 6) is SpaceResult.Rejected)
         val r = b.rename(ok.space.id, "工作", 9) as SpaceResult.Ok
         assertEquals("工作", r.space.name); assertEquals(9, r.space.updatedAt)
-        assertTrue(b.rename(ok.space.id, "默认空间", 10) is SpaceResult.Rejected)
+        assertTrue(b.rename(ok.space.id, "收件箱", 10) is SpaceResult.Rejected)
         assertTrue(b.rename("nope", "a", 1) is SpaceResult.Rejected)
         assertEquals("工作", b.rename(ok.space.id, "工作", 11).let { (it as SpaceResult.Ok).space.name })
     }

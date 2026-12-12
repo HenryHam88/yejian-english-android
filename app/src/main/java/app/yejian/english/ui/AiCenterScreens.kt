@@ -64,7 +64,7 @@ fun AiServicesScreen(state: AppState, onBack: () -> Unit) {
             IconButton(onBack, Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
             Text("AI 服务", style = MaterialTheme.typography.titleMedium)
         }
-        Text("五项能力分别配置，可共用同一服务。密钥只存于本机 Keystore，不进入备份、日志与诊断。", style = MaterialTheme.typography.bodyMedium, color = c.text2)
+        ModeHint("五项能力分别配置，可共用服务", "通用、思考、联网搜索、OCR、生图五项能力分别配置，可以共用同一服务。思考模式可按任务单独设置。密钥只存于本机 Keystore，不进入备份、日志与诊断。")
         Spacer(Modifier.height(12.dp))
         val enabled = remember(v) { Capability.entries.mapNotNull { state.aiCenter.resolve(it, null) } }
         OutlinedButton({ batchConfirm = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled.isNotEmpty() && batchProgress == null, shape = RoundedCornerShape(Radii.control)) {

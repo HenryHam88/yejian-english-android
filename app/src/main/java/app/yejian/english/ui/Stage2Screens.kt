@@ -67,7 +67,7 @@ fun DocumentImportSection(state: AppState, mode: ImportMode, onText: (title: Str
     msg?.let { Warn(it) }
     if (pages.isNotEmpty()) {
         SectionTitle("$name · ${pages.size} 页")
-        Caption("文字层页在本机提取；扫描/混合页只有勾选并确认后才会单独发送识别。")
+        ModeHint("勾选需要识别的页面", "文字层页在本机提取；扫描/混合页只有勾选并确认后才会单独发送识别。")
         pages.forEach { p ->
             val kind = when (p.kind) { PageKind.TEXT -> "文字层"; PageKind.SCANNED -> "扫描页"; PageKind.MIXED -> "混合页"; PageKind.EMPTY -> "空白" }
             Row(Modifier.fillMaxWidth().clickable { selected = if (p.userPage in selected) selected - p.userPage else selected + p.userPage }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -222,7 +222,7 @@ fun WordListImport(state: AppState, onDone: () -> Unit) {
     }
     TextButton(onDone, Modifier.heightIn(min = 48.dp)) { Text("← 返回词库", color = c.text) }
     PageTitle("导入词表")
-    Caption("支持粘贴、TXT、CSV/TSV、Excel(.xlsx)、PDF/Word。规则可解析的内容在本机处理，不发送 AI。")
+    ModeHint("粘贴或选择词表文件", "支持粘贴、TXT、CSV/TSV、Excel(.xlsx)、PDF/Word。规则可解析的内容在本机处理，不发送 AI。")
     OutlinedTextField(text, { text = it }, label = { Text("粘贴词表（每行一词）") }, modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
         QuietButton("解析粘贴内容", enabled = text.isNotBlank()) { val (rows, d) = WordListParser.rowsFromText(text); preview = WordListParser.preview(rows, d, state.banks.banks["mine"]?.entries.orEmpty()) }
@@ -262,11 +262,16 @@ fun BackupSection(state: AppState) {
     var msg by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<RestorePreview?>(null) }
     val manager = remember { RestoreManager(state.backupCodec, state.localStore) }
-    Text("数据与备份", style = MaterialTheme.typography.labelLarge, color = c.text2, modifier = Modifier.padding(top = 24.dp, start = 4.dp, bottom = 4.dp))
-    Caption("本机：文章 ${articles.count { !it.isDemo }} 篇 · 词库 ${state.banks.banks.size} 个 · 卡片 ${state.book.cards.size} 张 · 复习事件 ${state.events.formalReviewCount()} 次 · 附件 0 B ($v)")
-    Caption("上次成功导出并校验：" + (last ?: "从未"))
-    Warn("数据仅保存在本机：卸载应用可能删除数据，单机保存无法防止设备丢失。请定期导出加密备份。")
-    Caption("备份不包含 API Key、令牌、服务连接配置、调试日志与缓存。")
+    SettingsGroup("本机数据") {
+        SettingsRow("文章", articles.count { !it.isDemo }.toString() + " 篇", trailing = {}); GroupDivider()
+        SettingsRow("卡片", state.book.cards.size.toString() + " 张 · 复习 " + state.events.formalReviewCount() + " 次" + if (v < 0) "" else "", trailing = {}); GroupDivider()
+        SettingsRow("词库 / 词汇标记", state.banks.banks.size.toString() + " 个词库 · " + state.wordBook.size + " 个标记", trailing = {}); GroupDivider()
+        SettingsRow("上次导出并校验", last ?: "从未", trailing = {})
+    }
+    Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Warn("请定期导出加密备份")
+        HelpTooltipIcon("数据只保存在本机：卸载应用可能删除数据，单机保存也无法防止设备丢失。备份不包含 API Key、令牌、服务连接配置、调试日志与缓存；口令遗忘将无法解密。", "为什么要备份")
+    }
     val creator = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
         if (uri == null) { msg = "已取消，旧备份未改动"; return@rememberLauncherForActivityResult }
         scope.launch { val rep = withContext(Dispatchers.IO) {

@@ -31,10 +31,16 @@ fun AppRoot(state: AppState) {
     var top by rememberSaveable { mutableStateOf(Top.TODAY) }
     var openArticle by rememberSaveable { mutableStateOf<String?>(null) }
     var importing by rememberSaveable { mutableStateOf(false) }
+    var importTarget by rememberSaveable { mutableStateOf(app.yejian.english.domain.space.DEFAULT_SPACE_ID) }
+    var openSpace by rememberSaveable { mutableStateOf<String?>(null) }
     val c = LocalYejian.current
     val art = openArticle?.let { id -> state.articles.collectAsState().value.firstOrNull { it.id == id } }
     if (art != null) { ArticleScreen(state, art) { openArticle = null }; return }
-    if (importing) { ImportScreen(state, onCancel = { importing = false }) { importing = false; openArticle = it }; return }
+    // 导入成功：直达文章工作区；返回时回到该文章所在空间
+    if (importing) { ImportScreen(state, importTarget, onCancel = { importing = false }) { id -> importing = false; top = Top.ARTICLES; openSpace = state.article(id)?.spaceId ?: importTarget; openArticle = id }; return }
+    val sp = openSpace
+    if (top == Top.ARTICLES && sp != null) { SpaceDetailScreen(state, sp, onBack = { openSpace = null }, onImport = { t -> importTarget = t; importing = true }, onOpen = { openArticle = it }); return }
+    val importInbox = { importTarget = app.yejian.english.domain.space.DEFAULT_SPACE_ID; importing = true }
     Scaffold(containerColor = c.bg, bottomBar = {
         NavigationBar(containerColor = c.bg, tonalElevation = 0.dp) {
             Top.entries.forEach { t ->
@@ -49,8 +55,8 @@ fun AppRoot(state: AppState) {
             val wide = maxWidth >= 600.dp
             Box(Modifier.fillMaxSize().padding(horizontal = edge).let { if (wide) it.widthIn(max = 760.dp) else it }) {
                 when (top) {
-                    Top.TODAY -> TodayScreen(state, onImport = { importing = true }, onOpen = { openArticle = it })
-                    Top.ARTICLES -> ArticlesScreen(state, onImport = { importing = true }, onOpen = { openArticle = it })
+                    Top.TODAY -> TodayScreen(state, onImport = importInbox, onOpen = { openArticle = it })
+                    Top.ARTICLES -> ShelfHome(state, onImport = importInbox, onOpenSpace = { openSpace = it }, onOpen = { openArticle = it })
                     Top.VOCAB -> BanksScreen(state)
                     Top.SETTINGS -> SettingsScreen(state)
                 }

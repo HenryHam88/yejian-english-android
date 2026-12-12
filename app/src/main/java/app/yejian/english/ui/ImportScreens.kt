@@ -32,10 +32,11 @@ enum class ImportMode(val zh: String) { PASTE("粘贴文本"), PDF("PDF"), WORD(
 
 /** 独立的导入页（全屏，不显示底部导航）：目标空间 → 来源 → 预览校对 → 入库并直达文章工作区。 */
 @Composable
-fun ImportScreen(state: AppState, onCancel: () -> Unit, onDone: (String) -> Unit) {
+fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, onDone: (String) -> Unit) {
     val c = LocalYejian.current
-    val active by state.selectedSpace.collectAsState()
-    var target by rememberSaveable { mutableStateOf(if (active == ALL_SPACES) DEFAULT_SPACE_ID else active) }
+    androidx.activity.compose.BackHandler(onBack = onCancel)
+    // 从空间内进入 → 预选该空间；从书架/今天进入 → 收件箱
+    var target by rememberSaveable { mutableStateOf(state.spaceBook.resolve(initialTarget)) }
     var mode by rememberSaveable { mutableStateOf(ImportMode.PASTE) }
     var raw by rememberSaveable { mutableStateOf("") }
     var title by rememberSaveable { mutableStateOf("") }
@@ -48,10 +49,10 @@ fun ImportScreen(state: AppState, onCancel: () -> Unit, onDone: (String) -> Unit
     val fill: (String, List<String>) -> Unit = { t, paras -> if (title.isBlank()) title = t; raw = paras.joinToString("\n\n") }
     Column(Modifier.fillMaxSize().background(c.bg).systemBarsPadding().imePadding().padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onCancel, Modifier.size(48.dp)) { Icon(Icons.Default.Close, "取消导入") }
+            IconActionButton(Icons.Default.Close, "取消导入", onClick = onCancel)
             Text("导入文章", style = MaterialTheme.typography.titleMedium)
         }
-        SettingsGroup("存入空间") {
+        SettingsGroup("存入空间", "文章导入后进入这个空间。从某个空间里点「导入」会自动选中它；从书架首页导入默认进「收件箱」。") {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     Row(Modifier.heightIn(min = 48.dp).clickable { menu = true }, verticalAlignment = Alignment.CenterVertically) {
@@ -59,17 +60,17 @@ fun ImportScreen(state: AppState, onCancel: () -> Unit, onDone: (String) -> Unit
                     }
                     SpaceMenu(state, menu, target, { menu = false }) { target = it; menu = false }
                 }
-                TextButton({ creating = true; newName = ""; createErr = null }, Modifier.heightIn(min = 48.dp)) { Icon(Icons.Default.Add, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("新建空间", color = c.text) }
+                GhostButton("新建空间", icon = Icons.Default.Add) { creating = true; newName = ""; createErr = null }
             }
         }
         Spacer(Modifier.height(14.dp))
         Segmented(ImportMode.entries.map { it to it.zh }, mode, { mode = it })
         Spacer(Modifier.height(6.dp))
         when (mode) {
-            ImportMode.PASTE -> Caption("直接粘贴英文，自动分段分句；异常空格会清理（可撤销）。")
-            ImportMode.PDF -> { Caption("文字层页在本机提取；扫描/混合页只有勾选并确认后才会单独发送识别。"); key(mode) { DocumentImportSection(state, ImportMode.PDF, fill) } }
-            ImportMode.WORD -> { Caption("Word（.docx）在本机解析；旧版 .doc 请先另存为 .docx。"); key(mode) { DocumentImportSection(state, ImportMode.WORD, fill) } }
-            ImportMode.IMAGE -> { Caption("选择图片，经你确认后发送识别，再对照校对。"); key(mode) { ImageOcrSection(state, fill) } }
+            ImportMode.PASTE -> ModeHint("粘贴英文，自动分段分句", "粘贴后会自动分段、分句，并清理异常空格；清理可以一键撤销。")
+            ImportMode.PDF -> { ModeHint("本机提取文字层", "有文字层的页面在本机提取；扫描页或混合页只有在你勾选并确认后，才会单独发送给 OCR 服务识别。"); key(mode) { DocumentImportSection(state, ImportMode.PDF, fill) } }
+            ImportMode.WORD -> { ModeHint("本机解析 .docx", "Word（.docx）完全在本机解析，不会外发；旧版 .doc 请先另存为 .docx。"); key(mode) { DocumentImportSection(state, ImportMode.WORD, fill) } }
+            ImportMode.IMAGE -> { ModeHint("确认后识别图片文字", "选择图片后会先询问你，确认后才把这一张图发送给 OCR 服务；识别结果进入下方正文框，可对照校对后再入库。"); key(mode) { ImageOcrSection(state, fill) } }
         }
         SectionTitle(if (mode == ImportMode.PASTE) "正文" else "预览与校对")
         OutlinedTextField(title, { title = it }, label = { Text("标题（可改）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -87,14 +88,14 @@ fun ImportScreen(state: AppState, onCancel: () -> Unit, onDone: (String) -> Unit
         PrimaryButton("导入并开始阅读", Modifier.fillMaxWidth(), enabled = draft != null) { draft?.let { d ->
             val existing = state.articles.value.associate { it.id to DuplicateDetector.fingerprint(it.current.paragraphs.map { p -> p.segments.joinToString(" ") { s -> s.text } }) }
             val hit = DuplicateDetector.find(existing, PasteImporter.splitParagraphs(d.paragraphs.joinToString("\n\n")).flatMap { listOf(it) })
-            if (hit != null) dup = hit else { state.selectSpace(target); onDone(state.importArticle(d, spaceId = target).id) } } }
+            if (hit != null) dup = hit else onDone(state.importArticle(d, spaceId = target).id) } }
         Spacer(Modifier.height(40.dp))
         dup?.let { id -> AlertDialog({ dup = null }, containerColor = c.surface, title = { Text("这篇文章已导入过") }, text = { Text("继续阅读已有文章、更新为其新版本，或另存为新文章？") },
             confirmButton = { Column {
                 TextButton({ dup = null; onDone(id) }) { Text("继续已有", color = c.text) }
                 TextButton({ dup = null; val a = state.article(id)!!; val nv = ArticleFactory.create(a.id, a.title, draft!!.paragraphs, a.isDemo, a.createdAt).current.copy(versionNo = a.current.versionNo + 1)
                     state.updateArticle(a.copy(versions = a.versions + nv)); onDone(id) }) { Text("更新为新版本", color = c.text) }
-                TextButton({ dup = null; state.selectSpace(target); onDone(state.importArticle(draft!!, spaceId = target).id) }) { Text("另存为新文章", color = c.text) } } },
+                TextButton({ dup = null; onDone(state.importArticle(draft!!, spaceId = target).id) }) { Text("另存为新文章", color = c.text) } } },
             dismissButton = { TextButton({ dup = null }) { Text("取消", color = c.text2) } }) }
     }
     if (creating) AlertDialog({ creating = false }, containerColor = c.surface, title = { Text("新建空间") },
@@ -137,4 +138,13 @@ fun ImageOcrSection(state: AppState, onText: (String, List<String>) -> Unit) {
                     if (t.isBlank()) msg = "没有识别出文字，可以换一张更清晰的图片重试" else { onText(name.substringBeforeLast('.').ifBlank { "图片文章" }, t.split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() }); msg = "已识别，请在下方对照校对后再入库" } }
                     .onFailure { msg = "识别失败：" + (it.message ?: "未知错误") + "（可重新选择图片重试）" } } }) { Text("确认发送", color = c.text) } },
         dismissButton = { TextButton({ confirm = false }) { Text("取消", color = c.text2) } })
+}
+
+/** 导入方式的一行简述 + 小问号详细说明。 */
+@Composable
+fun ModeHint(short: String, long: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(short, style = MaterialTheme.typography.bodySmall, color = LocalYejian.current.text2)
+        HelpTooltipIcon(long, short)
+    }
 }

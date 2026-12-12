@@ -1,6 +1,8 @@
 package app.yejian.english.ui
 
 import androidx.activity.compose.BackHandler
+import app.yejian.english.domain.vocab.ReadFilter
+import app.yejian.english.domain.vocab.WordStatus
 import androidx.compose.foundation.background
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
@@ -65,11 +67,15 @@ fun ArticleScreen(state: AppState, article: Article, onBack: () -> Unit) {
                     if (!article.isDemo) Box { IconButton({ moveMenu = true }, Modifier.size(48.dp)) { Icon(Icons.Default.MoreVert, "更多：移动到空间") }
                         DropdownMenu(moveMenu, { moveMenu = false }, containerColor = c.surface) {
                             Text("移动到空间", style = MaterialTheme.typography.labelSmall, color = c.text2, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-                            spaceNow.forEach { s -> DropdownMenuItem({ Text(s.name + if (s.id == article.spaceId) "  ✓" else "") }, { state.moveArticle(article.id, s.id); moveMenu = false }, enabled = s.id != article.spaceId) } } } },
+                            spaceNow.forEach { s -> DropdownMenuItem({ Text(s.name + if (s.id == article.spaceId) "  ✓" else "") }, { state.moveArticle(article.id, s.id); moveMenu = false }, enabled = s.id != article.spaceId) }
+                            HorizontalDivider(color = c.line, thickness = 0.5.dp)
+                            DropdownMenuItem({ Text(if (article.isPinned) "取消置顶" else "置顶") }, { state.toggleArticlePin(article.id); moveMenu = false })
+                            app.yejian.english.domain.space.ReadingStatus.entries.filter { it.name != article.readingStatus }.forEach { st -> DropdownMenuItem({ Text("标记为" + st.zh) }, { state.setStatus(setOf(article.id), st); moveMenu = false }) } } } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = c.bg))
             SecondaryTabRow(selectedTabIndex = tab, containerColor = c.bg, contentColor = c.text) {
                 TABS.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, Modifier.heightIn(min = 48.dp), text = { Text(t) }) }
             }
+            if (tab <= 1) WordLoadBar(state, article)
             if (tab == 0) ThinProgress(readFrac, height = 2.dp)
             if (article.isDemo) Caption("示例文章 · 不计入正式统计", Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         }
@@ -98,6 +104,8 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
     val scope = rememberCoroutineScope()
     val v = article.current
     var savedScroll by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val wv by state.wordsVersion.collectAsState(); val cv by state.cardsVersion.collectAsState(); val filter by state.readFilter.collectAsState()
+    val cardLemmas = remember(wv, cv) { state.cardLemmas() }
     fun onTap(pi: Int, segId: String, sentence: String, tokenIdx: Int) {
         val local = state.wordLookup.lookupAt(sentence, tokenIdx) ?: return
         if (savedScroll == null) savedScroll = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
@@ -116,6 +124,17 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
                     p.segments.forEachIndexed { i, s ->
                         if (i > 0) append(" ")
                         val st = length; append(s.text); ranges += Triple(st, length, s.id)
+                        // 熟词淡出 / 不懂高亮（跨文章全局状态）
+                        Tokenizer.tokens(s.text).forEach { t ->
+                            val ws = state.wordBook.effective(t.text, cardLemmas)
+                            val marked = ws == WordStatus.MARKED_UNKNOWN
+                            val styleT = when (filter) {
+                                ReadFilter.ALL -> if (marked) SpanStyle(background = c.selection) else null
+                                ReadFilter.HIDE_FAMILIAR -> if (ws == WordStatus.KNOWN) SpanStyle(color = c.text.copy(alpha = 0.30f)) else if (marked) SpanStyle(background = c.selection) else null
+                                ReadFilter.MARKED_ONLY -> if (marked) SpanStyle(background = c.selection, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) else SpanStyle(color = c.text.copy(alpha = 0.42f))
+                            }
+                            if (styleT != null) addStyle(styleT, st + t.start, st + t.end)
+                        }
                         val pp = panel
                         if (pp != null && pp.key.segmentId == s.id) addStyle(SpanStyle(background = c.selection, textDecoration = TextDecoration.Underline), st + pp.local.start, st + pp.local.end)
                     }
@@ -159,6 +178,7 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
             if (p.local.isPhrase) Pill("短语优先", Tone.ACCENT)
             e?.let { state.banks.examTags(it.headword) }?.forEach { Pill(it + " · 演示", Tone.OUTLINE) }
         }
+        WordMarkRow(state, e?.headword ?: p.local.surface)
         YCard(padding = 12.dp) {
             Text("本地词典", style = MaterialTheme.typography.labelSmall, color = c.text2)
             if (e != null) e.senses.forEachIndexed { i, s -> Text((i + 1).toString() + ". " + s.zh, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 4.dp)) }
@@ -231,7 +251,7 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
     tick.let { }
     LazyColumn(contentPadding = PaddingValues(horizontal = edge, vertical = 12.dp)) {
         item {
-            Text("本文卡片 ${articleCardIds.size} 张", style = MaterialTheme.typography.titleMedium)
+            LabelWithHelp("本文卡片 ${articleCardIds.size} 张", "同一考点（词 + 词性 + 义项）在所有文章中只建一张卡，新文章里再遇到会自动「复用」并追加出处；复习由本机 FSRS 调度，按记忆稳定度安排下次复习。")
             if (articleCardIds.isNotEmpty()) PrimaryButton("开始学习", Modifier.fillMaxWidth().padding(vertical = 8.dp)) { studying = true }
             SectionTitle("候选词（完整清单 ${cands.size} 项）")
             if (ranked == null) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = c.text2); Spacer(Modifier.width(8.dp)); Caption("AI 重点排序中…可先从全部中勾选") }
@@ -243,7 +263,10 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
             Row {
             }
         }
+        val rf = state.readFilter.value; val lem = state.cardLemmas()
         val vis = sel.visible().filter { cand -> !hideOld || state.book.cards.values.none { it.point.headword == cand.point.headword && !it.excluded } }
+            .filter { cand -> val ws = state.wordBook.effective(cand.point.headword, lem)
+                when (rf) { ReadFilter.ALL -> true; ReadFilter.HIDE_FAMILIAR -> ws != WordStatus.KNOWN; ReadFilter.MARKED_ONLY -> ws == WordStatus.MARKED_UNKNOWN } }
         itemsIndexed(vis, key = { _, it -> it.point.key + tick }) { _, cand ->
             val checked = cand.point.key in sel.selected
             Row(Modifier.fillMaxWidth().clickable { sel.toggle(cand.point.key); tick++ }.heightIn(min = 56.dp).padding(vertical = 8.dp).semantics(mergeDescendants = true) { stateDescription = if (checked) "已选" else "未选" }, verticalAlignment = Alignment.CenterVertically) {
@@ -258,6 +281,7 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
                     }
                     Caption(cand.senseZh + " · 出现 ${cand.occurrences.size} 次")
                 }
+                WordMarkChips(state, cand.point.headword) { tick++ }
             }
             Hairline()
         }
@@ -412,7 +436,7 @@ fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.un
                 if (f != null && cmp == null) {
                     SectionTitle(when (f.overall) { Verdict.CORRECT -> "意思准确，直接通过"; Verdict.POLISH_OPTIONAL -> "意思没错，可选润色"; else -> "有实质误译，请改译" })
                     if (f.rejected > 0) YCard(padding = 12.dp) { Row(verticalAlignment = Alignment.CenterVertically) { Pill("防泄题", Tone.STRONG); Spacer(Modifier.width(8.dp)); Text("已拦截 ${f.rejected} 条可能含答案的模型反馈", style = MaterialTheme.typography.bodySmall) } }
-                    if (round == 1) Text("第一轮只给错误位置与类型提示，不给参考译文；改译后再对照。", style = MaterialTheme.typography.bodySmall, color = c.text2)
+                    if (round == 1) ModeHint("防剧透：先改再看参考", "第一轮只标出错误的位置与类型，不给参考译文；你改译后才显示参考译文对照，避免直接抄答案。")
                     f.issues.forEach { iss -> IssueRow(iss, session, tick) { tick++ } }
                 if (f.issues.any { it.verdict == Verdict.SUBSTANTIVE_ERROR }) QuietButton("按错因再练（到「练习」页开始）", Modifier.fillMaxWidth()) {
                     state.retryIssues.value = state.retryIssues.value + f.issues.filter { it.verdict == Verdict.SUBSTANTIVE_ERROR && !it.disputed }.map { Triple(it, source, text) } }
@@ -456,8 +480,50 @@ fun IssueRow(iss: Issue, session: TranslationSession, tick: Int, onChange: () ->
 fun PracticeTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.Dp) {
     Column(Modifier.fillMaxSize().padding(horizontal = edge).verticalScroll(rememberScrollState())) {
         SectionTitle("练习")
-        Caption("自由练习不改变排期。下列题型都由你点「练一下」开始，答题前不显示解析。")
+        ModeHint("自由练习，不改变排期", "自由练习不改变 FSRS 排期。每种题型都由你点「练一下」开始，答题前不显示解析，避免提前看到答案。")
         PracticeHub(state, article)
         SuggestionSummary(state)
+    }
+}
+
+
+/** 文章的轻负担概览 + 阅读筛选（全部 / 隐藏熟词 / 只看标记不懂）。 */
+@Composable
+fun WordLoadBar(state: AppState, article: Article) {
+    val c = LocalYejian.current
+    val wv by state.wordsVersion.collectAsState(); val cv by state.cardsVersion.collectAsState(); val filter by state.readFilter.collectAsState()
+    val load = remember(wv, cv, article.current.versionNo, article.id) { state.articleLoad(article) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Pill(load.label, Tone.ACCENT)
+            HelpTooltipIcon("熟词跨文章共享：你标记「认识」的词、复习已掌握（FSRS 稳定度超过 21 天）的卡片词，以及基础功能词，都算已掌握，在之后的每篇文章里自动减负。标记「不懂」的词会被高亮，方便集中攻克。", "轻负担阅读")
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ReadFilter.entries.forEach { f -> YChip(f.zh + if (f == ReadFilter.MARKED_ONLY) " " + load.markedUnknown else "", filter == f) { state.setReadFilter(f) } }
+        }
+    }
+}
+
+/** 查词面板中的一键标记：认识 / 已掌握、标记不懂（再点一次取消）。 */
+@Composable
+fun WordMarkRow(state: AppState, word: String) {
+    val wv by state.wordsVersion.collectAsState()
+    val cur = remember(wv, word) { state.wordBook.explicit(word) }
+    Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        YButton(if (cur == WordStatus.KNOWN) "✓ 已掌握" else "认识 / 已掌握", kind = if (cur == WordStatus.KNOWN) ButtonKind.PRIMARY else ButtonKind.SECONDARY, compact = true) {
+            state.markWord(word, if (cur == WordStatus.KNOWN) WordStatus.UNKNOWN else WordStatus.KNOWN) }
+        YButton(if (cur == WordStatus.MARKED_UNKNOWN) "✓ 已标记不懂" else "标记不懂", kind = if (cur == WordStatus.MARKED_UNKNOWN) ButtonKind.PRIMARY else ButtonKind.SECONDARY, compact = true) {
+            state.markWord(word, if (cur == WordStatus.MARKED_UNKNOWN) WordStatus.UNKNOWN else WordStatus.MARKED_UNKNOWN) }
+    }
+}
+
+/** 候选词行尾的紧凑标记。 */
+@Composable
+fun WordMarkChips(state: AppState, word: String, onChange: () -> Unit) {
+    val wv by state.wordsVersion.collectAsState()
+    val cur = remember(wv, word) { state.wordBook.explicit(word) }
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        YChip("认识", cur == WordStatus.KNOWN) { state.markWord(word, if (cur == WordStatus.KNOWN) WordStatus.UNKNOWN else WordStatus.KNOWN); onChange() }
+        YChip("不懂", cur == WordStatus.MARKED_UNKNOWN) { state.markWord(word, if (cur == WordStatus.MARKED_UNKNOWN) WordStatus.UNKNOWN else WordStatus.MARKED_UNKNOWN); onChange() }
     }
 }

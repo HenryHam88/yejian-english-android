@@ -9,7 +9,7 @@ object SpaceRestore {
         val parsed = lines.mapNotNull { runCatching { json.decodeFromString(Space.serializer(), it) }.getOrNull() }
             .filter { it.id.isNotBlank() && it.name.isNotBlank() }.distinctBy { it.id }
         val custom = parsed.filter { it.id != DEFAULT_SPACE_ID }.map { it.copy(isDefault = false) }
-        val d = parsed.firstOrNull { it.id == DEFAULT_SPACE_ID }?.copy(isDefault = true) ?: Space(DEFAULT_SPACE_ID, "默认空间", "", -1, now, now, true)
+        val d = parsed.firstOrNull { it.id == DEFAULT_SPACE_ID }?.copy(isDefault = true) ?: Space(DEFAULT_SPACE_ID, INBOX_NAME, INBOX_DESC, -1, now, now, true)
         return listOf(d) + custom
     }
 }

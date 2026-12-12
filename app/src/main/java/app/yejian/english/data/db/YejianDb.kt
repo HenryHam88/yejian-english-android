@@ -3,8 +3,11 @@ package app.yejian.english.data.db
 import androidx.room.*
 
 @Entity(tableName = "articles", indices = [Index("spaceId")])
-data class ArticleEntity(@PrimaryKey val id: String, val title: String, val isDemo: Boolean, val json: String, val createdAt: Long, @ColumnInfo(defaultValue = "'default'") val spaceId: String = "default")
-@Entity(tableName = "spaces") data class SpaceEntity(@PrimaryKey val id: String, val name: String, val description: String, val sortOrder: Int, val createdAt: Long, val updatedAt: Long, val isDefault: Boolean)
+data class ArticleEntity(@PrimaryKey val id: String, val title: String, val isDemo: Boolean, val json: String, val createdAt: Long, @ColumnInfo(defaultValue = "'default'") val spaceId: String = "default",
+    @ColumnInfo(defaultValue = "0") val isPinned: Boolean = false, @ColumnInfo(defaultValue = "'UNREAD'") val readingStatus: String = "UNREAD", @ColumnInfo(defaultValue = "0") val lastOpenedAt: Long = 0L)
+@Entity(tableName = "spaces") data class SpaceEntity(@PrimaryKey val id: String, val name: String, val description: String, val sortOrder: Int, val createdAt: Long, val updatedAt: Long, val isDefault: Boolean, @ColumnInfo(defaultValue = "0") val isPinned: Boolean = false)
+/** 全局词汇掌握：词元 → 状态（KNOWN / MARKED_UNKNOWN / LEARNING）。 */
+@Entity(tableName = "word_mastery") data class WordMasteryEntity(@PrimaryKey val lemma: String, val status: String, val updatedAt: Long)
 @Entity(tableName = "cards") data class CardEntity(@PrimaryKey val id: String, val json: String, val srsJson: String)
 @Entity(tableName = "drafts") data class DraftEntity(@PrimaryKey val key: String, val text: String, val done: Boolean)
 @Entity(tableName = "events") data class EventEntity(@PrimaryKey val eventId: String, val json: String, val isDemo: Boolean, val at: Long)
@@ -17,6 +20,12 @@ data class ArticleEntity(@PrimaryKey val id: String, val title: String, val isDe
     @Query("SELECT * FROM spaces") suspend fun spaces(): List<SpaceEntity>
     @Upsert suspend fun upsertSpace(s: SpaceEntity)
     @Query("DELETE FROM spaces WHERE id = :id AND isDefault = 0") suspend fun deleteSpace(id: String)
+    @Query("SELECT * FROM word_mastery") suspend fun words(): List<WordMasteryEntity>
+    @Upsert suspend fun upsertWord(w: WordMasteryEntity)
+    @Query("DELETE FROM word_mastery WHERE lemma = :lemma") suspend fun deleteWord(lemma: String)
+    @Query("SELECT * FROM word_mastery") fun wordsSync(): List<WordMasteryEntity>
+    @Query("DELETE FROM word_mastery") fun clearWords()
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun insertWords(a: List<WordMasteryEntity>)
     @Query("SELECT * FROM cards") suspend fun cards(): List<CardEntity>
     @Upsert suspend fun upsertCard(c: CardEntity)
     @Query("DELETE FROM cards WHERE id = :id") suspend fun deleteCard(id: String)
@@ -48,5 +57,5 @@ data class ArticleEntity(@PrimaryKey val id: String, val title: String, val isDe
     @Insert fun insertKv(a: List<KvEntity>)
 }
 
-@Database(entities = [ArticleEntity::class, SpaceEntity::class, CardEntity::class, DraftEntity::class, EventEntity::class, KvEntity::class], version = 2, exportSchema = false)
+@Database(entities = [ArticleEntity::class, SpaceEntity::class, WordMasteryEntity::class, CardEntity::class, DraftEntity::class, EventEntity::class, KvEntity::class], version = 3, exportSchema = false)
 abstract class YejianDb : RoomDatabase() { abstract fun dao(): YejianDao }

@@ -53,9 +53,12 @@ fun YCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, padding:
 fun SettingsGroup(title: String? = null, description: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalYejian.current
     Column(modifier.fillMaxWidth().padding(top = 20.dp)) {
-        if (title != null) Text(title, style = MaterialTheme.typography.labelLarge, color = c.text2, modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
-        if (description != null) Text(description, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
-        if (description == null && title != null) Spacer(Modifier.height(6.dp))
+        // 说明文字收进标题旁的小问号，页面更清爽
+        if (title != null || description != null) Row(Modifier.padding(start = 4.dp).heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (title != null) Text(title, style = MaterialTheme.typography.labelLarge, color = c.text2)
+            if (description != null) Box(Modifier.height(28.dp), contentAlignment = Alignment.Center) { HelpTooltipIcon(description, title, Modifier.offset(x = (-6).dp)) }
+        }
+        Spacer(Modifier.height(6.dp))
         val shape = RoundedCornerShape(Radii.card)
         Column(Modifier.fillMaxWidth().clip(shape).background(c.surface).border(1.dp, c.line, shape), content = content)
     }
@@ -100,20 +103,7 @@ fun StatusBadge(s: TestStatus) = Pill((when (s) { TestStatus.PASSED -> "✓ "; T
 
 /** 分段控制器（HAM SettingsSegmentedControl：底色轨道 + 选中项浮起）。 */
 @Composable
-fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
-    val c = LocalYejian.current
-    Row(modifier.clip(RoundedCornerShape(Radii.control)).background(c.bgAlt).border(1.dp, c.line, RoundedCornerShape(Radii.control)).padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        options.forEach { (v, label) ->
-            val sel = v == selected
-            Box(Modifier.weight(1f).heightIn(min = 42.dp).clip(RoundedCornerShape(8.dp)).background(if (sel) c.surface else Color.Transparent)
-                .let { if (sel) it.border(1.dp, c.line, RoundedCornerShape(8.dp)) else it }
-                .clickable { onSelect(v) }.semantics { role = Role.Tab; this.selected = sel }, contentAlignment = Alignment.Center) {
-                Text(label, style = MaterialTheme.typography.labelLarge, color = if (sel) c.text else c.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
+fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) = SegmentedControl(options, selected, onSelect, modifier)
 
 @Composable
 fun ThinProgress(fraction: Float, modifier: Modifier = Modifier, height: Dp = 3.dp) {

@@ -158,7 +158,7 @@ fun PromptsScreen(state: AppState, onBack: () -> Unit) {
         val t = task
         if (t == null) {
             PageTitle("提示词")
-            Caption("内置模板始终可恢复；自定义模板只允许白名单变量，按纯文本替换，并保留防泄题约束。")
+            ModeHint("内置模板始终可恢复", "自定义模板只允许白名单变量，按纯文本替换，并始终保留防泄题约束；内置模板随时可以一键恢复。")
             PromptTask.entries.groupBy { it.group }.forEach { (g, ts) -> SectionTitle(g)
                 ts.forEach { x -> Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { task = x }.padding(vertical = 8.dp)) {
                     Text(x.zh, style = MaterialTheme.typography.bodyLarge); Caption("当前 v" + state.prompts.active(x).version + if (state.prompts.active(x).builtin) "（内置）" else "（自定义）") }; Hairline() } }
@@ -171,7 +171,7 @@ fun PromptsScreen(state: AppState, onBack: () -> Unit) {
             SectionTitle("基础")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Style.entries.forEach { s -> FilterChip(style == s, { style = s }, { Text(s.zh) }, Modifier.heightIn(min = 48.dp)) } }
             SectionTitle("高级")
-            Caption("点变量胶囊插入到光标处（仅白名单变量，按纯文本替换）")
+            ModeHint("点变量插入到光标处", "只能使用白名单变量，如 {sentence}、{word}；发送前按纯文本替换，不会执行任何脚本。")
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 t.vars.forEach { vn -> AssistChip({ val ins = "{{" + vn + "}}"; val st = tf.selection.start; val en = tf.selection.end
                     tf = androidx.compose.ui.text.input.TextFieldValue(tf.text.substring(0, st) + ins + tf.text.substring(en), androidx.compose.ui.text.TextRange(st + ins.length)) }, { Text("{{" + vn + "}}", fontFamily = FontFamily.Monospace) }, Modifier.heightIn(min = 48.dp)) } }

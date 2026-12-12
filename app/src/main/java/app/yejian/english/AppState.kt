@@ -25,7 +25,7 @@ import java.util.UUID
 
 /** 应用状态容器（阶段 1）：AI 使用明确标注的本地测试替身，尚未接入真实服务。 */
 class AppState(ctx: Application) : AndroidViewModel(ctx) {
-    private val db = Room.databaseBuilder(ctx, YejianDb::class.java, "yejian.db").addMigrations(app.yejian.english.data.db.MIGRATION_1_2).build()
+    private val db = Room.databaseBuilder(ctx, YejianDb::class.java, "yejian.db").addMigrations(app.yejian.english.data.db.MIGRATION_1_2, app.yejian.english.data.db.MIGRATION_2_3).build()
     private val repo = Repository(db.dao())
     val localStore = app.yejian.english.data.RoomLocalStore(db, ctx.filesDir)
     val docReader = app.yejian.english.data.DocumentReader(ctx)
@@ -58,7 +58,37 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val readProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
     val lastOpened = MutableStateFlow<String?>(null)
     fun setReadProgress(id: String, f: Float) { if ((readProgress.value[id] ?: -1f) == f) return; readProgress.value = readProgress.value + (id to f); viewModelScope.launch { repo.putKv("pos:read:" + id, f.toString()) } }
-    fun markOpened(id: String) { lastOpened.value = id; viewModelScope.launch { repo.putKv("pos:last", id) } }
+    /** 打开文章：记住“上次”，并更新最近打开时间；未开始 → 学习中。 */
+    fun markOpened(id: String) { lastOpened.value = id; viewModelScope.launch { repo.putKv("pos:last", id) }
+        article(id)?.let { updateArticle(app.yejian.english.domain.space.Shelf.opened(it, System.currentTimeMillis())) } }
+    // —— 书架 / 批量管理 ——
+    fun shelf(): List<app.yejian.english.domain.space.ShelfSummary> { val now = System.currentTimeMillis()
+        val due = scheduler.queue(QueueKind.DUE_TODAY, book.cards.values.filter { !it.isDemo }.map { it.id }, emptySet(), now, now + 86_400_000L).toSet()
+        return app.yejian.english.domain.space.Shelf.summaries(spaceBook, articles.value, due, book.cards.values.filter { !it.isDemo }) }
+    fun dueCount(articleIds: Set<String>?): Int { val now = System.currentTimeMillis()
+        return scheduler.queue(QueueKind.DUE_TODAY, app.yejian.english.domain.space.SpaceScope.cardsIn(book.cards.values.filter { !it.isDemo }, articleIds).map { it.id }, emptySet(), now, now + 86_400_000L).size }
+    private fun writeArticles(changed: List<Article>) { if (changed.isEmpty()) return; val m = changed.associateBy { it.id }
+        articles.value = articles.value.map { m[it.id] ?: it }; viewModelScope.launch { changed.forEach { repo.saveArticle(it) } } }
+    fun setStatus(ids: Set<String>, s: app.yejian.english.domain.space.ReadingStatus) = writeArticles(app.yejian.english.domain.space.Shelf.setStatus(articles.value, ids, s))
+    fun toggleArticlePin(id: String) { article(id)?.let { writeArticles(listOf(app.yejian.english.domain.space.Shelf.togglePin(it))) } }
+    fun moveArticles(ids: Set<String>, to: String): Int { val ch = spaceBook.moveAll(articles.value, ids, to); writeArticles(ch); refreshSpaces(); return ch.size }
+    /** 批量删除文章（闪卡与复习记录是全局的，保留）。 */
+    fun deleteArticles(ids: Set<String>): Int { val (keep, gone) = app.yejian.english.domain.space.Shelf.remove(articles.value, ids); articles.value = keep
+        readProgress.value = readProgress.value - gone; if (lastOpened.value in gone) lastOpened.value = null
+        viewModelScope.launch { gone.forEach { repo.deleteArticle(it) } }; refreshSpaces(); return gone.size }
+    fun toggleSpacePin(id: String) { spaceBook.togglePin(id, System.currentTimeMillis())?.let { s -> viewModelScope.launch { repo.saveSpace(s) }; refreshSpaces() } }
+    fun describeSpace(id: String, d: String): app.yejian.english.domain.space.SpaceResult { val r = spaceBook.describe(id, d, System.currentTimeMillis())
+        if (r is app.yejian.english.domain.space.SpaceResult.Ok) { viewModelScope.launch { repo.saveSpace(r.space) }; refreshSpaces() }; return r }
+    // —— 全局词汇掌握（跨文章 / 跨空间）——
+    val wordBook = app.yejian.english.domain.vocab.WordMasteryBook()
+    val wordsVersion = MutableStateFlow(0)
+    val readFilter = MutableStateFlow(app.yejian.english.domain.vocab.ReadFilter.ALL)
+    fun setReadFilter(f: app.yejian.english.domain.vocab.ReadFilter) { readFilter.value = f; viewModelScope.launch { repo.putKv("ui:readfilter", f.name) } }
+    fun markWord(word: String, s: app.yejian.english.domain.vocab.WordStatus) { val m = wordBook.mark(word, s, System.currentTimeMillis()); wordsVersion.value++; viewModelScope.launch { repo.saveWord(m) } }
+    /** 卡片词元 → 是否 FSRS 已掌握（稳定度 > 21 天）。 */
+    fun cardLemmas(): Map<String, Boolean> { val m = HashMap<String, Boolean>()
+        book.cards.values.filter { !it.excluded }.forEach { c -> val k = c.point.headword.lowercase(); m[k] = (m[k] ?: false) || scheduler.state(c.id).stability > 21 }; return m }
+    fun articleLoad(a: Article) = wordBook.load(a.current.fullText, cardLemmas())
     // —— 学习空间 ——
     val spaceBook = app.yejian.english.domain.space.SpaceBook()
     val spaces = MutableStateFlow<List<app.yejian.english.domain.space.Space>>(emptyList())
@@ -66,7 +96,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     private fun refreshSpaces() { spaces.value = spaceBook.all(); if (selectedSpace.value != app.yejian.english.domain.space.ALL_SPACES && !spaceBook.exists(selectedSpace.value)) selectSpace(app.yejian.english.domain.space.ALL_SPACES) }
     fun selectSpace(id: String) { selectedSpace.value = if (id == app.yejian.english.domain.space.ALL_SPACES || spaceBook.exists(id)) id else app.yejian.english.domain.space.ALL_SPACES
         viewModelScope.launch { repo.putKv("ui:space", selectedSpace.value) } }
-    fun spaceName(id: String) = if (id == app.yejian.english.domain.space.ALL_SPACES) "全部空间" else spaceBook.get(id)?.name ?: "默认空间"
+    fun spaceName(id: String) = if (id == app.yejian.english.domain.space.ALL_SPACES) "全部空间" else spaceBook.get(id)?.name ?: app.yejian.english.domain.space.INBOX_NAME
     fun createSpace(name: String): app.yejian.english.domain.space.SpaceResult { val r = spaceBook.create(name, System.currentTimeMillis())
         if (r is app.yejian.english.domain.space.SpaceResult.Ok) { viewModelScope.launch { repo.saveSpace(r.space) }; refreshSpaces() }; return r }
     fun renameSpace(id: String, name: String): app.yejian.english.domain.space.SpaceResult { val r = spaceBook.rename(id, name, System.currentTimeMillis())
@@ -135,6 +165,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         spaceBook.load(repo.loadSpaces()); spaceBook.ensureDefault(System.currentTimeMillis())?.let { repo.saveSpace(it) }
         val rawArticles = repo.loadArticles(); articles.value = spaceBook.sanitize(rawArticles)
         articles.value.filter { a -> rawArticles.first { it.id == a.id }.spaceId != a.spaceId }.forEach { repo.saveArticle(it) }
+        wordBook.load(repo.loadWords())
         val cs = repo.loadCards()
         book = CardBook(cs.map { it.first }); cs.forEach { scheduler.states[it.first.id] = it.second }
         repo.loadDrafts().forEach { d -> runCatching { kotlinx.serialization.json.Json.decodeFromString<DraftKey>(d.key) }.getOrNull()?.let { k -> drafts.save(k, d.text); if (d.done) drafts.markDone(k) } }
@@ -148,6 +179,9 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         lastExport.value = kv["lastExport"]
         kv.filterKeys { it.startsWith("pos:read:") }.forEach { (k, x) -> x.toFloatOrNull()?.let { readProgress.value = readProgress.value + (k.removePrefix("pos:read:") to it) } }
         lastOpened.value = kv["pos:last"]
+        kv["ui:readfilter"]?.let { f -> runCatching { readFilter.value = app.yejian.english.domain.vocab.ReadFilter.valueOf(f) } }
+        // v3 升级：一次性按旧阅读进度推断阅读状态
+        if (kv["migr:status3"] == null) { writeArticles(app.yejian.english.domain.space.Shelf.inferLegacyStatus(articles.value, readProgress.value)); repo.putKv("migr:status3", "1") }
         kv.filterKeys { it.startsWith("ai:cfg:") }.values.filter { it.isNotBlank() }.forEach { v -> runCatching { aiCenter.upsert(kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.ai.config.ServiceConfig.serializer(), v)) } }
         kv["prompt:center"]?.let { v -> runCatching { prompts.import(kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v)) } }
         kv["strategy:policy"]?.let { v -> runCatching { policy.import(v.lines().filter { it.isNotBlank() }) } }

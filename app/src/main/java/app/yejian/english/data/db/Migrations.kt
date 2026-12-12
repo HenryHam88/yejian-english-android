@@ -16,3 +16,19 @@ object SpaceMigration {
 val MIGRATION_1_2 = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) { SpaceMigration.STATEMENTS.forEach { db.execSQL(it) } }
 }
+
+/** v2 → v3：书架式空间。文章新增置顶 / 阅读状态 / 最近打开时间，空间新增置顶；新增全局词汇掌握表 word_mastery；未被改名的默认空间更名为「收件箱」。 */
+object ShelfMigration {
+    val STATEMENTS = listOf(
+        "ALTER TABLE `articles` ADD COLUMN `isPinned` INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE `articles` ADD COLUMN `readingStatus` TEXT NOT NULL DEFAULT 'UNREAD'",
+        "ALTER TABLE `articles` ADD COLUMN `lastOpenedAt` INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE `spaces` ADD COLUMN `isPinned` INTEGER NOT NULL DEFAULT 0",
+        "CREATE TABLE IF NOT EXISTS `word_mastery` (`lemma` TEXT NOT NULL, `status` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`lemma`))",
+        "UPDATE `spaces` SET `name` = '收件箱', `description` = CASE WHEN `description` = '' THEN '未分类与临时导入' ELSE `description` END WHERE `id` = 'default' AND `name` = '默认空间'",
+    )
+}
+
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) { ShelfMigration.STATEMENTS.forEach { db.execSQL(it) } }
+}

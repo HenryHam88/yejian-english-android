@@ -65,3 +65,16 @@
 | 按空间过滤文章/卡片/统计，跨空间去重不变 | SpaceTest |
 | 备份含空间往返、旧备份兼容、损坏空间修复 | SpaceTest |
 | v1→v2 迁移保留数据（真实 SQLite） | SpaceMigrationTest |
+
+
+## 书架式空间、批量管理与轻负担阅读（v3）
+| 项 | 验证 |
+|---|---|
+| 批量移动 / 批量改状态 / 批量删除 | ShelfTest |
+| 置顶在前 + 最近学习 / 最近导入 / 名称排序 | ShelfTest |
+| 空间置顶顺序、说明校验、书架统计（篇数 / 已完成 / 学习中 / 待复习 / 最近活跃） | ShelfTest |
+| 跨空间全局搜索、空间内搜索与状态筛选 | ShelfTest |
+| 打开文章：未开始 → 学习中、记录最近打开 | ShelfTest |
+| 新字段备份往返、旧 JSON / 旧备份兼容、收件箱默认名 | ShelfTest |
+| 跨文章词汇状态、第二篇熟词减负、不懂优先、备份往返与旧备份兼容 | WordMasteryTest |
+| 真实 SQLite 迁移 1→2、1→2→3、2→3（保留数据、尊重用户改名、word_mastery 表、列默认值） | SpaceMigrationTest |
