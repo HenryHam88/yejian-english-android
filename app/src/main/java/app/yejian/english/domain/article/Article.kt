@@ -27,6 +27,7 @@ data class Article(
     val isDemo: Boolean,
     val versions: List<ArticleVersion>,
     val createdAt: Long,
+    val spaceId: String = "default",
 ) {
     val current: ArticleVersion get() = versions.maxBy { it.versionNo }
 }
@@ -42,11 +43,11 @@ class IdGen(private val prefix: String = "s") {
 }
 
 object ArticleFactory {
-    fun create(id: String, title: String, paragraphs: List<String>, isDemo: Boolean, now: Long): Article {
+    fun create(id: String, title: String, paragraphs: List<String>, isDemo: Boolean, now: Long, spaceId: String = "default"): Article {
         val ids = IdGen("s"); val pids = IdGen("p")
         val paras = paragraphs.map { p -> Paragraph(pids.next(), SentenceSplitter.split(p).map { Segment(ids.next(), it) }) }
             .filter { it.segments.isNotEmpty() }
-        return Article(id, title, isDemo, listOf(ArticleVersion(1, paras)), now)
+        return Article(id, title, isDemo, listOf(ArticleVersion(1, paras)), now, spaceId)
     }
 }
 

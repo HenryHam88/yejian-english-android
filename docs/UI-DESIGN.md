@@ -16,3 +16,6 @@
 - 层级：背景 → 1dp 细边框白色卡片（14dp 圆角）→ 选中/强调卡（深色描边）→ 底部弹出表单（20dp 顶角）。
 - 组件：YCard、SettingsGroup/Row、Pill（中性/强/米砂/警示/描边五种语气）、StatusBadge、Segmented、ThinProgress、EmptyState、SkeletonLines（呼吸动效）、StatTile、KeyValue、SheetTitle。
 - 无障碍：触控 ≥48dp；分段控件带 Role.Tab + selected 语义；进度条带文字描述；统计指标提供 contentDescription 文字等价。
+
+## 学习空间与导入页
+文章页顶部胶囊标签栏（全部 / 默认空间 / 自定义空间 + 计数 / 管理空间底部面板）；导入为独立全屏路由，分段控件切换四种来源，顶部「存入空间」选择器可内联新建空间。工作区顶栏副标题显示所属空间，菜单可移动文章。今日/词库/统计使用同一胶囊筛选。

@@ -82,7 +82,7 @@ private fun QuestionCard(state: AppState, article: Article, s: PracticeSession<A
     fun submit(ok: Boolean, rt: ReadingType? = null) { result = ok
         val a = s.answer(qid, when (kind) { PracticeKind.READING -> AttemptKind.READING; PracticeKind.PARAPHRASE -> AttemptKind.NEW_SENTENCE; else -> AttemptKind.ERROR_RETEST }, ok,
             readingType = rt, full = if (rt != null) s.request.scopeIds.size == article.current.paragraphs.size else null, now = System.currentTimeMillis())
-        state.addAttempt(a) }
+        state.addAttempt(a.copy(articleId = article.id)) }
     Spacer(Modifier.height(10.dp))
     YCard {
         when (q) {
@@ -112,7 +112,7 @@ private fun QuestionCard(state: AppState, article: Article, s: PracticeSession<A
             }
         }
         if (result == false) Caption("答错只生成加练建议，需在下方确认后才执行。")
-        TextButton({ s.reportProblem(qid, "用户报错")?.let { v -> state.addAttempt(v) }; onChange() }) { Text("题目有问题，换一题（不计错）", color = c.text2) }
+        TextButton({ s.reportProblem(qid, "用户报错")?.let { v -> state.addAttempt(v.copy(articleId = article.id)) }; onChange() }) { Text("题目有问题，换一题（不计错）", color = c.text2) }
     }
 }
 
@@ -125,11 +125,13 @@ fun StatsScreen(state: AppState, onBack: () -> Unit) {
     var custom by remember { mutableStateOf(today.minusDays(13) to today) }
     var picking by remember { mutableStateOf(false) }
     val (from, to) = Ranges.of(range, today, custom)
-    val eng = remember(range, custom) { StatsEngine(state.statEvents()) }
+    val selSp by state.selectedSpace.collectAsState()
+    val arts by state.articles.collectAsState()
+    val eng = remember(range, custom, selSp, arts) { StatsEngine(app.yejian.english.domain.space.SpaceScope.statsIn(state.statEvents(), app.yejian.english.domain.space.SpaceScope.articleIds(arts, selSp))) }
     if (picking) CustomRangeDialog(custom, { custom = it; range = StatRange.CUSTOM; picking = false }) { picking = false }   // 只读：不建卡、不发起付费任务
     Column(Modifier.verticalScroll(rememberScrollState())) {
         TextButton(onBack) { Text("← 返回", color = LocalYejian.current.text) }
-        PageTitle("学习小结")
+        Row(verticalAlignment = Alignment.CenterVertically) { Text("学习小结", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f).padding(vertical = 12.dp)); SpaceFilterPill(state) }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatRange.entries.forEach { r -> FilterChip(range == r, { drill = null; if (r == StatRange.CUSTOM) picking = true else range = r }, { Text(if (r == StatRange.CUSTOM && range == r) custom.first.toString().substring(5) + " – " + custom.second.toString().substring(5) else r.zh) }, Modifier.heightIn(min = 48.dp)) } }
         Caption("$from 至 $to · 示例、已撤销与报错作废记录不计入")
@@ -225,7 +227,7 @@ fun ParaphraseQuick(state: AppState, card: app.yejian.english.domain.cards.Store
         Text(qq.sentence, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif), modifier = Modifier.padding(vertical = 6.dp))
         OutlinedTextField(input, { input = it }, label = { Text("这里 " + qq.point.headword + " 是什么意思？") }, singleLine = true, enabled = res == null, modifier = Modifier.fillMaxWidth())
         if (res == null) TextButton({ val ok = MeaningJudge.judge(input, qq.acceptableMeanings); res = ok
-            state.addAttempt(PracticeAttempt("att:" + qq.id, qq.id, AttemptKind.NEW_SENTENCE, ok, false, true, epochMillis = System.currentTimeMillis())) }, Modifier.heightIn(min = 48.dp)) { Text("提交", color = c.text) }
+            state.addAttempt(PracticeAttempt("att:" + qq.id, qq.id, AttemptKind.NEW_SENTENCE, ok, false, true, epochMillis = System.currentTimeMillis(), articleId = card.occurrences.firstOrNull()?.articleId)) }, Modifier.heightIn(min = 48.dp)) { Text("提交", color = c.text) }
         else Text((if (res == true) "意思对了" else "意思不对") + " · 参考：" + qq.acceptableMeanings.first().replace("|", " / "), style = MaterialTheme.typography.bodySmall, color = c.text2)
     }
 }

@@ -27,6 +27,7 @@ data class BackupPayload(
     val prefs: Map<String, String> = emptyMap(),       // 仅非敏感偏好
     val templates: List<String> = emptyList(),
     val attachments: Map<String, String> = emptyMap(), // 可选附件（base64）
+    val spaces: List<String> = emptyList(),            // 学习空间 JSON；旧备份没有此字段 → 文章回落默认空间
 ) {
     fun counts() = BackupCounts(articles.size, cards.size, events.size, banks.size, attachments.values.sumOf { it.length.toLong() * 3 / 4 })
 }

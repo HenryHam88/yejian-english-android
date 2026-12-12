@@ -1,0 +1,80 @@
+package app.yejian.english.domain.space
+
+import app.yejian.english.domain.article.Article
+import app.yejian.english.domain.cards.StoredCard
+import app.yejian.english.domain.stats.StatEvent
+import kotlinx.serialization.Serializable
+
+const val DEFAULT_SPACE_ID = "default"
+const val ALL_SPACES = "ALL"
+
+/** 学习空间：把导入的文章分组（如「考研」「工作」）。卡片与 FSRS 进度仍是全局的，空间只是视图与归类。 */
+@Serializable
+data class Space(val id: String, val name: String, val description: String = "", val sortOrder: Int = 0, val createdAt: Long = 0, val updatedAt: Long = 0, val isDefault: Boolean = false)
+
+data class SpaceSummary(val space: Space, val articleCount: Int, val dueCardCount: Int)
+
+sealed interface SpaceResult { data class Ok(val space: Space) : SpaceResult; data class Rejected(val reason: String) : SpaceResult }
+
+/** 空间集合的纯领域逻辑（可 JVM 单测）：创建/重命名/安全删除/归类/过滤。 */
+class SpaceBook(initial: List<Space> = emptyList(), private val idGen: () -> String = { java.util.UUID.randomUUID().toString() }) {
+    private val map = LinkedHashMap<String, Space>()
+    init { initial.forEach { map[it.id] = it } }
+
+    fun load(list: List<Space>) { map.clear(); list.forEach { map[it.id] = it } }
+    fun ensureDefault(now: Long): Space? {
+        if (map[DEFAULT_SPACE_ID]?.isDefault == true) return null
+        val d = Space(DEFAULT_SPACE_ID, "默认空间", "", -1, now, now, true); map[DEFAULT_SPACE_ID] = d; return d
+    }
+    /** 默认空间在最前，其余按 sortOrder、创建时间。 */
+    fun all(): List<Space> = map.values.sortedWith(compareBy({ !it.isDefault }, { it.sortOrder }, { it.createdAt }))
+    fun get(id: String) = map[id]
+    fun exists(id: String) = id in map
+    /** 未知空间一律回落到默认空间（旧备份、被删空间）。 */
+    fun resolve(id: String?) = if (id != null && id in map) id else DEFAULT_SPACE_ID
+
+    private fun validName(name: String, exceptId: String? = null): String? {
+        val n = name.trim()
+        return when {
+            n.isEmpty() -> "空间名称不能为空"
+            n.length > 20 -> "空间名称最多 20 个字"
+            map.values.any { it.id != exceptId && it.name.equals(n, ignoreCase = true) } -> "已有同名空间"
+            else -> null
+        }
+    }
+    fun create(name: String, now: Long, description: String = ""): SpaceResult {
+        validName(name)?.let { return SpaceResult.Rejected(it) }
+        val s = Space(idGen(), name.trim(), description.trim(), (map.values.maxOfOrNull { it.sortOrder } ?: 0) + 1, now, now)
+        map[s.id] = s; return SpaceResult.Ok(s)
+    }
+    fun rename(id: String, name: String, now: Long, description: String? = null): SpaceResult {
+        val cur = map[id] ?: return SpaceResult.Rejected("空间不存在")
+        validName(name, id)?.let { return SpaceResult.Rejected(it) }
+        val s = cur.copy(name = name.trim(), description = description?.trim() ?: cur.description, updatedAt = now); map[id] = s; return SpaceResult.Ok(s)
+    }
+    /** 删除自定义空间：其文章改归默认空间（不删文章）。返回需要写回的文章；默认空间不可删。 */
+    fun delete(id: String, articles: List<Article>, now: Long): Pair<SpaceResult?, List<Article>> {
+        val cur = map[id] ?: return SpaceResult.Rejected("空间不存在") to emptyList()
+        if (cur.isDefault || id == DEFAULT_SPACE_ID) return SpaceResult.Rejected("默认空间不能删除") to emptyList()
+        val moved = articles.filter { it.spaceId == id }.map { it.copy(spaceId = DEFAULT_SPACE_ID) }
+        map.remove(id); return null to moved
+    }
+    fun move(article: Article, toSpaceId: String): Article? = if (toSpaceId in map && article.spaceId != toSpaceId) article.copy(spaceId = toSpaceId) else null
+    /** 载入/恢复后的体检：指向不存在空间的文章回落默认空间。 */
+    fun sanitize(articles: List<Article>): List<Article> = articles.map { if (it.spaceId in map) it else it.copy(spaceId = DEFAULT_SPACE_ID) }
+
+    fun summaries(articles: List<Article>, dueCardIds: Set<String>, cards: Collection<StoredCard>): List<SpaceSummary> = all().map { s ->
+        val ids = articles.filter { it.spaceId == s.id }.map { it.id }.toSet()
+        SpaceSummary(s, ids.size, SpaceScope.cardsIn(cards, ids).count { it.id in dueCardIds })
+    }
+}
+
+/** 空间过滤：只改变“看哪些”，不改变去重（CardBook）与全局 FSRS。 */
+object SpaceScope {
+    fun articlesIn(articles: List<Article>, selected: String) = if (selected == ALL_SPACES) articles else articles.filter { it.spaceId == selected }
+    fun articleIds(articles: List<Article>, selected: String): Set<String>? = if (selected == ALL_SPACES) null else articlesIn(articles, selected).map { it.id }.toSet()
+    /** 卡片只要有一处出处在所选文章中就算属于该空间（一张卡可同时出现在多个空间的视图里）。 */
+    fun cardsIn(cards: Collection<StoredCard>, articleIds: Set<String>?): List<StoredCard> = if (articleIds == null) cards.toList() else cards.filter { c -> c.occurrences.any { it.articleId in articleIds } }
+    /** 统计过滤：只保留属于所选文章的事件；无文章归属的事件仅在“全部空间”下计入。 */
+    fun statsIn(events: List<StatEvent>, articleIds: Set<String>?): List<StatEvent> = if (articleIds == null) events else events.filter { it.articleId != null && it.articleId in articleIds }
+}

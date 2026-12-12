@@ -12,6 +12,7 @@ data class StatEvent(
     val readingType: String? = null, val fullCoverage: Boolean? = null, val sawHintOnThisItem: Boolean = false,
     val isDemo: Boolean = false, val isTest: Boolean = false, val undone: Boolean = false, val judgeFailed: Boolean = false, val disputedPending: Boolean = false, val voided: Boolean = false,
     val evidenceRef: String = itemId,
+    val articleId: String? = null,
 )
 
 data class Metric(val name: String, val numerator: Int, val denominator: Int, val evidence: List<String>, val note: String = "") {

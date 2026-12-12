@@ -5,6 +5,7 @@ import app.yejian.english.domain.article.Article
 import app.yejian.english.domain.cards.StoredCard
 import app.yejian.english.domain.events.LearningEvent
 import app.yejian.english.domain.srs.SrsState
+import app.yejian.english.domain.space.Space
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -12,7 +13,10 @@ import kotlinx.serialization.json.Json
 class Repository(private val dao: YejianDao) {
     private val json = Json { ignoreUnknownKeys = true }
     suspend fun loadArticles() = dao.articles().map { json.decodeFromString<Article>(it.json) }
-    suspend fun saveArticle(a: Article) = dao.upsertArticle(ArticleEntity(a.id, a.title, a.isDemo, json.encodeToString(a), a.createdAt))
+    suspend fun saveArticle(a: Article) = dao.upsertArticle(ArticleEntity(a.id, a.title, a.isDemo, json.encodeToString(a), a.createdAt, a.spaceId))
+    suspend fun loadSpaces() = dao.spaces().map { Space(it.id, it.name, it.description, it.sortOrder, it.createdAt, it.updatedAt, it.isDefault) }
+    suspend fun saveSpace(s: Space) = dao.upsertSpace(SpaceEntity(s.id, s.name, s.description, s.sortOrder, s.createdAt, s.updatedAt, s.isDefault))
+    suspend fun deleteSpace(id: String) = dao.deleteSpace(id)
     suspend fun deleteArticle(id: String) = dao.deleteArticle(id)
     suspend fun loadCards() = dao.cards().map { json.decodeFromString<StoredCard>(it.json) to json.decodeFromString<SrsState>(it.srsJson) }
     suspend fun saveCard(c: StoredCard, s: SrsState) = dao.upsertCard(CardEntity(c.id, json.encodeToString(c), json.encodeToString(s)))

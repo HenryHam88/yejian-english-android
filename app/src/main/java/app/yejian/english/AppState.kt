@@ -25,7 +25,7 @@ import java.util.UUID
 
 /** 应用状态容器（阶段 1）：AI 使用明确标注的本地测试替身，尚未接入真实服务。 */
 class AppState(ctx: Application) : AndroidViewModel(ctx) {
-    private val db = Room.databaseBuilder(ctx, YejianDb::class.java, "yejian.db").build()
+    private val db = Room.databaseBuilder(ctx, YejianDb::class.java, "yejian.db").addMigrations(app.yejian.english.data.db.MIGRATION_1_2).build()
     private val repo = Repository(db.dao())
     val localStore = app.yejian.english.data.RoomLocalStore(db, ctx.filesDir)
     val docReader = app.yejian.english.data.DocumentReader(ctx)
@@ -59,6 +59,29 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val lastOpened = MutableStateFlow<String?>(null)
     fun setReadProgress(id: String, f: Float) { if ((readProgress.value[id] ?: -1f) == f) return; readProgress.value = readProgress.value + (id to f); viewModelScope.launch { repo.putKv("pos:read:" + id, f.toString()) } }
     fun markOpened(id: String) { lastOpened.value = id; viewModelScope.launch { repo.putKv("pos:last", id) } }
+    // —— 学习空间 ——
+    val spaceBook = app.yejian.english.domain.space.SpaceBook()
+    val spaces = MutableStateFlow<List<app.yejian.english.domain.space.Space>>(emptyList())
+    val selectedSpace = MutableStateFlow(app.yejian.english.domain.space.ALL_SPACES)
+    private fun refreshSpaces() { spaces.value = spaceBook.all(); if (selectedSpace.value != app.yejian.english.domain.space.ALL_SPACES && !spaceBook.exists(selectedSpace.value)) selectSpace(app.yejian.english.domain.space.ALL_SPACES) }
+    fun selectSpace(id: String) { selectedSpace.value = if (id == app.yejian.english.domain.space.ALL_SPACES || spaceBook.exists(id)) id else app.yejian.english.domain.space.ALL_SPACES
+        viewModelScope.launch { repo.putKv("ui:space", selectedSpace.value) } }
+    fun spaceName(id: String) = if (id == app.yejian.english.domain.space.ALL_SPACES) "全部空间" else spaceBook.get(id)?.name ?: "默认空间"
+    fun createSpace(name: String): app.yejian.english.domain.space.SpaceResult { val r = spaceBook.create(name, System.currentTimeMillis())
+        if (r is app.yejian.english.domain.space.SpaceResult.Ok) { viewModelScope.launch { repo.saveSpace(r.space) }; refreshSpaces() }; return r }
+    fun renameSpace(id: String, name: String): app.yejian.english.domain.space.SpaceResult { val r = spaceBook.rename(id, name, System.currentTimeMillis())
+        if (r is app.yejian.english.domain.space.SpaceResult.Ok) { viewModelScope.launch { repo.saveSpace(r.space) }; refreshSpaces() }; return r }
+    /** 删除自定义空间：先把文章改归默认空间并落库，再删空间（中途中断也不会丢文章）。 */
+    fun deleteSpace(id: String): app.yejian.english.domain.space.SpaceResult? {
+        val (err, moved) = spaceBook.delete(id, articles.value, System.currentTimeMillis()); if (err != null) return err
+        val ids = moved.map { it.id }.toSet(); articles.value = articles.value.map { a -> moved.firstOrNull { it.id == a.id } ?: a }
+        viewModelScope.launch { moved.forEach { repo.saveArticle(it) }; repo.deleteSpace(id) }; refreshSpaces(); return null }
+    fun moveArticle(articleId: String, toSpace: String) { val a = article(articleId) ?: return; val n = spaceBook.move(a, toSpace) ?: return; updateArticle(n); refreshSpaces() }
+    fun spaceSummaries(): List<app.yejian.english.domain.space.SpaceSummary> { val now = System.currentTimeMillis()
+        val due = scheduler.queue(QueueKind.DUE_TODAY, book.cards.values.filter { !it.isDemo }.map { it.id }, emptySet(), now, now + 86_400_000L).toSet()
+        return spaceBook.summaries(articles.value.filter { !it.isDemo }, due, book.cards.values.filter { !it.isDemo }) }
+    fun scopeArticles(): List<Article> = app.yejian.english.domain.space.SpaceScope.articlesIn(articles.value, selectedSpace.value)
+    fun scopeArticleIds(): Set<String>? = app.yejian.english.domain.space.SpaceScope.articleIds(articles.value, selectedSpace.value)
     val retryIssues = MutableStateFlow<List<Triple<app.yejian.english.domain.translation.Issue, String, String>>>(emptyList())
     fun saveAiConfig(c: app.yejian.english.ai.config.ServiceConfig) { aiCenter.upsert(c); aiVersion.value++
         viewModelScope.launch { repo.putKv("ai:cfg:" + c.id, kotlinx.serialization.json.Json.encodeToString(app.yejian.english.ai.config.ServiceConfig.serializer(), c)) } }
@@ -72,8 +95,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             val undone = events.all().any { it.undoesEventId == e.eventId }
             when (e.type) {
                 EventType.CARD_REVIEW -> app.yejian.english.domain.stats.StatEvent(e.eventId, app.yejian.english.domain.stats.StatKind.CARD_REVIEW, e.itemKey, day, firstAttempt = e.firstIndependent, helped = e.helped,
-                    selfRating = if (e.correct == true) 3 else 1, isDemo = e.isDemo, undone = undone || e.undoesEventId != null, due = true)
-                EventType.TRANSLATION_SUBMIT -> app.yejian.english.domain.stats.StatEvent(e.eventId, app.yejian.english.domain.stats.StatKind.FIRST_DRAFT, e.itemKey, day, correct = e.correct, granularity = "SENTENCE", isDemo = e.isDemo)
+                    selfRating = if (e.correct == true) 3 else 1, isDemo = e.isDemo, undone = undone || e.undoesEventId != null, due = true, articleId = e.articleId)
+                EventType.TRANSLATION_SUBMIT -> app.yejian.english.domain.stats.StatEvent(e.eventId, app.yejian.english.domain.stats.StatKind.FIRST_DRAFT, e.itemKey, day, correct = e.correct, granularity = "SENTENCE", isDemo = e.isDemo, articleId = e.articleId)
                 else -> null
             } }.filterNotNull()
         val fromPractice = practiceAttempts.value.map { p -> val day = java.time.Instant.ofEpochMilli(p.epochMillis).atZone(zone).toLocalDate()
@@ -81,7 +104,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                 app.yejian.english.domain.practice.AttemptKind.ERROR_RETEST -> app.yejian.english.domain.stats.StatKind.ERROR_RETEST
                 app.yejian.english.domain.practice.AttemptKind.READING -> app.yejian.english.domain.stats.StatKind.READING
                 else -> app.yejian.english.domain.stats.StatKind.CARD_REVIEW }
-            app.yejian.english.domain.stats.StatEvent(p.id, kind, p.questionId, day, firstAttempt = p.firstAttempt, helped = p.helped, correct = p.correct, readingType = p.readingType?.name, fullCoverage = p.fullCoverage, voided = p.voided) }
+            app.yejian.english.domain.stats.StatEvent(p.id, kind, p.questionId, day, firstAttempt = p.firstAttempt, helped = p.helped, correct = p.correct, readingType = p.readingType?.name, fullCoverage = p.fullCoverage, voided = p.voided, articleId = p.articleId) }
         return fromLog + fromPractice
     }
     val dict: LocalDictionary = BuiltinDictionary()
@@ -109,7 +132,9 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     init { viewModelScope.launch { loadAll() } }
 
     suspend fun loadAll() {
-        articles.value = repo.loadArticles()
+        spaceBook.load(repo.loadSpaces()); spaceBook.ensureDefault(System.currentTimeMillis())?.let { repo.saveSpace(it) }
+        val rawArticles = repo.loadArticles(); articles.value = spaceBook.sanitize(rawArticles)
+        articles.value.filter { a -> rawArticles.first { it.id == a.id }.spaceId != a.spaceId }.forEach { repo.saveArticle(it) }
         val cs = repo.loadCards()
         book = CardBook(cs.map { it.first }); cs.forEach { scheduler.states[it.first.id] = it.second }
         repo.loadDrafts().forEach { d -> runCatching { kotlinx.serialization.json.Json.decodeFromString<DraftKey>(d.key) }.getOrNull()?.let { k -> drafts.save(k, d.text); if (d.done) drafts.markDone(k) } }
@@ -117,6 +142,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val kv = repo.kv()
         kv["retention"]?.toDoubleOrNull()?.let { setRetention(it, persist = false) }
         prefs.value = ReadingPrefs(kv["serif"]?.toBoolean() ?: true, kv["size"]?.toIntOrNull() ?: 21, kv["lh"]?.toFloatOrNull() ?: 1.65f)
+        kv["ui:space"]?.let { selectedSpace.value = it }
+        refreshSpaces()
         kv["dark"]?.let { dark.value = it.toBooleanStrictOrNull() }
         lastExport.value = kv["lastExport"]
         kv.filterKeys { it.startsWith("pos:read:") }.forEach { (k, x) -> x.toFloatOrNull()?.let { readProgress.value = readProgress.value + (k.removePrefix("pos:read:") to it) } }
@@ -152,8 +179,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
 
     fun article(id: String) = articles.value.firstOrNull { it.id == id }
 
-    fun importArticle(d: ImportDraft, isDemo: Boolean = false): Article {
-        val a = ArticleFactory.create(UUID.randomUUID().toString(), d.title, d.paragraphs, isDemo, System.currentTimeMillis())
+    fun importArticle(d: ImportDraft, isDemo: Boolean = false, spaceId: String = app.yejian.english.domain.space.DEFAULT_SPACE_ID): Article {
+        val a = ArticleFactory.create(UUID.randomUUID().toString(), d.title, d.paragraphs, isDemo, System.currentTimeMillis(), spaceBook.resolve(spaceId))
         articles.value = listOf(a) + articles.value
         viewModelScope.launch { repo.saveArticle(a) }
         return a

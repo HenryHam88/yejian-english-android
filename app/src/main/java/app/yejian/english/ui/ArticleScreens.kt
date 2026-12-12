@@ -16,6 +16,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -56,9 +57,15 @@ fun ArticleScreen(state: AppState, article: Article, onBack: () -> Unit) {
     BackHandler { state.lookup.close(); onBack() }
     Scaffold(containerColor = c.bg, topBar = {
         Column {
-            TopAppBar(title = { Text(article.title, maxLines = 1, style = MaterialTheme.typography.titleMedium) },
+            var moveMenu by remember { mutableStateOf(false) }
+            val spaceNow by state.spaces.collectAsState()
+            TopAppBar(title = { Column { Text(article.title, maxLines = 1, style = MaterialTheme.typography.titleMedium); if (!article.isDemo) Text(state.spaceName(article.spaceId), style = MaterialTheme.typography.labelSmall, color = c.text2, modifier = Modifier.padding(top = 1.dp).let { if (spaceNow.size > 1) it else it }) } },
                 navigationIcon = { IconButton({ state.lookup.close(); onBack() }, Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
-                actions = { IconButton({ showPrefs = true }, Modifier.size(48.dp)) { Icon(Icons.Default.Settings, "阅读设置") } },
+                actions = { IconButton({ showPrefs = true }, Modifier.size(48.dp)) { Icon(Icons.Default.Settings, "阅读设置") }
+                    if (!article.isDemo) Box { IconButton({ moveMenu = true }, Modifier.size(48.dp)) { Icon(Icons.Default.MoreVert, "更多：移动到空间") }
+                        DropdownMenu(moveMenu, { moveMenu = false }, containerColor = c.surface) {
+                            Text("移动到空间", style = MaterialTheme.typography.labelSmall, color = c.text2, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                            spaceNow.forEach { s -> DropdownMenuItem({ Text(s.name + if (s.id == article.spaceId) "  ✓" else "") }, { state.moveArticle(article.id, s.id); moveMenu = false }, enabled = s.id != article.spaceId) } } } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = c.bg))
             SecondaryTabRow(selectedTabIndex = tab, containerColor = c.bg, contentColor = c.text) {
                 TABS.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, Modifier.heightIn(min = 48.dp), text = { Text(t) }) }

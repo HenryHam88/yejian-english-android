@@ -62,51 +62,6 @@ fun AppRoot(state: AppState) {
 @Composable fun PageTitle(t: String) { Text(t, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 24.dp, bottom = 12.dp).semantics { heading() }) }
 
 @Composable
-fun ImportScreen(state: AppState, onCancel: () -> Unit, onDone: (String) -> Unit) {
-    var raw by rememberSaveable { mutableStateOf("") }
-    var title by rememberSaveable { mutableStateOf("") }
-    var undoClean by rememberSaveable { mutableStateOf(false) }
-    val c = LocalYejian.current
-    val draft = remember(raw, title, undoClean) { PasteImporter.prepare(raw, title)?.let { if (undoClean) it.undoCleaning() else it } }
-    Column(Modifier.fillMaxSize().background(c.bg).systemBarsPadding().imePadding().padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            IconButton(onCancel, Modifier.size(48.dp)) { Icon(Icons.Default.Close, "取消导入") }
-            Text("导入文章", style = MaterialTheme.typography.titleMedium)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            val step = if (draft == null) 1 else 2
-            listOf("① 选择来源", "② 预览与校对", "③ 确认入库").forEachIndexed { i, l -> Pill(l, if (i + 1 <= step) Tone.STRONG else Tone.OUTLINE) }
-        }
-        Caption("粘贴英文，或选择 PDF（文字层直接提取，扫描页走 OCR）/ Word；文件导入会先进入对照校对。", Modifier.padding(top = 6.dp))
-        DocumentImportSection(state) { t, paras -> if (title.isBlank()) title = t; raw = paras.joinToString("\n\n") }
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(title, { title = it }, label = { Text("标题（可改）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(raw, { raw = it }, label = { Text("英文正文") }, modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp))
-        if (draft != null) {
-            Caption("${draft.paragraphs.size} 段 · 标题：${draft.title}", Modifier.padding(top = 8.dp))
-            if (draft.cleanedChanges > 0 || undoClean) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Caption(if (undoClean) "已撤销空格清理" else "已清理 ${draft.cleanedChanges} 处异常空格")
-                TextButton({ undoClean = !undoClean }) { Text(if (undoClean) "重新清理" else "撤销", color = c.text) }
-            }
-        } else if (raw.isNotEmpty()) Warn("内容为空白，不会入库")
-        Spacer(Modifier.height(16.dp))
-        var dup by remember { mutableStateOf<String?>(null) }
-        PrimaryButton("导入并开始阅读", Modifier.fillMaxWidth(), enabled = draft != null) { draft?.let { d ->
-            val existing = state.articles.value.associate { it.id to app.yejian.english.domain.importer.DuplicateDetector.fingerprint(it.current.paragraphs.map { p -> p.segments.joinToString(" ") { s -> s.text } }) }
-            val hit = app.yejian.english.domain.importer.DuplicateDetector.find(existing, app.yejian.english.domain.text.PasteImporter.splitParagraphs(d.paragraphs.joinToString("\n\n")).flatMap { listOf(it) })
-            if (hit != null) dup = hit else onDone(state.importArticle(d).id) } }
-        dup?.let { id -> AlertDialog({ dup = null }, containerColor = c.surface, title = { Text("这篇文章已导入过") }, text = { Text("继续阅读已有文章、更新为其新版本，或另存为新文章？") },
-            confirmButton = { Column {
-                TextButton({ dup = null; onDone(id) }) { Text("继续已有", color = c.text) }
-                TextButton({ dup = null; val a = state.article(id)!!; val nv = app.yejian.english.domain.article.ArticleFactory.create(a.id, a.title, draft!!.paragraphs, a.isDemo, a.createdAt).current.copy(versionNo = a.current.versionNo + 1)
-                    state.updateArticle(a.copy(versions = a.versions + nv)); onDone(id) }) { Text("更新为新版本", color = c.text) }
-                TextButton({ dup = null; onDone(state.importArticle(draft!!).id) }) { Text("另存为新文章", color = c.text) } } },
-            dismissButton = { TextButton({ dup = null }) { Text("取消", color = c.text2) } }) }
-    }
-}
-
-@Composable
 fun VocabScreen(state: AppState) {
     val v by state.cardsVersion.collectAsState()
     val cards = remember(v) { state.book.cards.values.toList() }

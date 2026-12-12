@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import app.yejian.english.AppState
 import app.yejian.english.domain.article.Article
 import app.yejian.english.domain.srs.QueueKind
+import app.yejian.english.domain.space.*
 import app.yejian.english.domain.stats.StatsEngine
 import app.yejian.english.ui.theme.LocalYejian
 import java.time.LocalDate
@@ -58,12 +59,19 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
     val last by state.lastOpened.collectAsState()
     val retry by state.retryIssues.collectAsState()
     var sugTick by remember { mutableIntStateOf(0) }
-    val real = articles.filter { !it.isDemo }
+    val selSp by state.selectedSpace.collectAsState()
+    val real = SpaceScope.articlesIn(articles, selSp).filter { !it.isDemo }
+    val scopeIds = remember(selSp, articles) { SpaceScope.articleIds(articles, selSp) }
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Spacer(Modifier.height(20.dp))
-        Text(dateLine(), style = MaterialTheme.typography.bodyMedium, color = c.text2)
+        Row(verticalAlignment = Alignment.CenterVertically) { Text(dateLine(), style = MaterialTheme.typography.bodyMedium, color = c.text2, modifier = Modifier.weight(1f)); SpaceFilterPill(state) }
         Text(greeting(), style = MaterialTheme.typography.headlineSmall.copy(fontSize = 28.sp), modifier = Modifier.semantics { heading() })
         Spacer(Modifier.height(16.dp))
+        if (real.isEmpty() && articles.any { !it.isDemo }) {
+            YCard { EmptyState(Icons.Default.Search, "这个空间还没有文章", "切换到「全部空间」，或点「导入新文章」存入当前空间。") }
+            Spacer(Modifier.height(12.dp)); QuietButton("导入新文章", Modifier.fillMaxWidth(), onClick = onImport)
+            return@Column
+        }
         if (real.isEmpty()) {
             YCard {
                 EmptyState(Icons.Default.Edit, "从一篇文章开始", "粘贴一篇你想读懂的英文，或导入 PDF / Word。读、记、译、练都围绕它展开。") {
@@ -90,7 +98,7 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         }
         Spacer(Modifier.height(12.dp))
         val now = System.currentTimeMillis()
-        val due = remember(v) { state.scheduler.queue(QueueKind.DUE_TODAY, state.book.cards.values.filter { !it.isDemo }.map { it.id }, emptySet(), now, now + 86_400_000L).size }
+        val due = remember(v, selSp) { state.scheduler.queue(QueueKind.DUE_TODAY, SpaceScope.cardsIn(state.book.cards.values.filter { !it.isDemo }, scopeIds).map { it.id }, emptySet(), now, now + 86_400_000L).size }
         val sugs = remember(sugTick, v) { state.suggestions.summary() }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StatTile(due.toString(), "到期复习", Modifier.weight(1f)) { state.openTab = 1; onOpen(cont.id) }
@@ -112,7 +120,7 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
             }
         }
         Spacer(Modifier.height(12.dp))
-        val week = remember(v) { val t = LocalDate.now(); StatsEngine(state.statEvents()).firstRecall(t.minusDays(6), t) }
+        val week = remember(v, selSp) { val t = LocalDate.now(); StatsEngine(SpaceScope.statsIn(state.statEvents(), scopeIds)).firstRecall(t.minusDays(6), t) }
         YCard(onClick = { stats = true }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Text("本周学习小结", style = MaterialTheme.typography.titleMedium); Text("首次回忆 · " + week.display, style = MaterialTheme.typography.bodySmall, color = c.text2) }
@@ -134,8 +142,11 @@ fun ArticlesScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Un
     val v by state.cardsVersion.collectAsState()
     var q by remember { mutableStateOf("") }
     var filter by remember { mutableIntStateOf(0) }
+    val selSpace by state.selectedSpace.collectAsState()
+    val spaceList by state.spaces.collectAsState()
+    var manage by remember { mutableStateOf(false) }
     fun status(a: Article): Int { val p = progress[a.id] ?: 0f; return when { p <= 0f -> 1; p < 0.95f -> 2; else -> 3 } }
-    val shown = articles.filter { (q.isBlank() || it.title.contains(q, true) || it.current.fullText.contains(q, true)) && (filter == 0 || status(it) == filter) }
+    val shown = SpaceScope.articlesIn(articles, selSpace).filter { (q.isBlank() || it.title.contains(q, true) || it.current.fullText.contains(q, true)) && (filter == 0 || status(it) == filter) }
     LazyColumn {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp)) {
@@ -144,9 +155,10 @@ fun ArticlesScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Un
             }
             OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), placeholder = { Text("搜索标题或正文") }, singleLine = true, leadingIcon = { Icon(Icons.Default.Search, null) },
                 trailingIcon = { if (q.isNotEmpty()) IconButton({ q = "" }) { Icon(Icons.Default.Clear, "清除") } }, shape = RoundedCornerShape(Radii.card))
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
+            SpaceBar(state) { manage = true }
+            Spacer(Modifier.height(6.dp))
             Segmented(listOf(0 to "全部", 1 to "未读", 2 to "在学", 3 to "已读"), filter, { filter = it })
-            Text("导入支持：粘贴文本 · PDF（文字层 / 扫描页 OCR）· Word，导入后先对照校对再入库。", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 8.dp))
         }
         if (shown.isEmpty()) item { EmptyState(Icons.Default.Search, if (articles.isEmpty()) "还没有文章" else "没有匹配的文章", if (articles.isEmpty()) "点右上角「导入」粘贴或选择文件。" else "换个关键词或筛选条件试试。") }
         items(shown, key = { it.id }) { a ->
@@ -157,14 +169,19 @@ fun ArticlesScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Un
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(a.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Pill(if (a.isDemo) "示例" else when (status(a)) { 1 -> "未读"; 2 -> "在学"; else -> "已读" }, if (a.isDemo) Tone.OUTLINE else if (status(a) == 2) Tone.ACCENT else Tone.NEUTRAL)
+                    var mv by remember { mutableStateOf(false) }
+                    Box { IconButton({ mv = true }, Modifier.size(48.dp)) { Icon(Icons.Default.MoreVert, "更多：移动到空间") }
+                        SpaceMenu(state, mv, a.spaceId, { mv = false }) { state.moveArticle(a.id, it); mv = false } }
                 }
                 Text(a.current.segments.firstOrNull()?.text ?: "", style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                if (selSpace == ALL_SPACES && spaceList.size > 1) Pill(state.spaceName(a.spaceId), Tone.OUTLINE, Modifier.padding(top = 6.dp))
                 Spacer(Modifier.height(10.dp)); ThinProgress(p, height = 2.dp)
                 Text(a.current.paragraphs.size.toString() + " 段 · " + a.current.segments.size + " 句 · " + cards + " 张卡 · 第 " + a.current.versionNo + " 版", style = MaterialTheme.typography.labelSmall, color = c.text2, modifier = Modifier.padding(top = 6.dp))
             }
         }
         item { Spacer(Modifier.height(32.dp)) }
     }
+    if (manage) SpaceManageSheet(state) { manage = false }
 }
 
 // ———————————— 设置（分组卡片） ————————————

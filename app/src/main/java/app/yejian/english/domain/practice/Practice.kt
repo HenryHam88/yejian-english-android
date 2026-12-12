@@ -66,7 +66,7 @@ object MeaningJudge {
 enum class AttemptKind { ORIGINAL_RECALL, NEW_SENTENCE, ERROR_RETEST, READING }
 @Serializable
 data class PracticeAttempt(val id: String, val questionId: String, val kind: AttemptKind, val correct: Boolean, val helped: Boolean, val firstAttempt: Boolean,
-                           val voided: Boolean = false, val readingType: ReadingType? = null, val fullCoverage: Boolean? = null, val epochMillis: Long = 0)
+                           val voided: Boolean = false, val readingType: ReadingType? = null, val fullCoverage: Boolean? = null, val epochMillis: Long = 0, val articleId: String? = null)
 
 /** 练习会话：仅用户启动；作答前不展示解析；报错换题不记失败；做错只生成建议（确认后才入队/制卡）。 */
 class PracticeSession<Q : Any>(val request: PracticeRequest, private val gate: SuggestionGate, private val idOf: (Q) -> String) {

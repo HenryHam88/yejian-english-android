@@ -31,7 +31,7 @@ import kotlinx.coroutines.withContext
 
 /** PDF / Word 导入：本地解析 → 选页 → （可选）仅选中扫描页送 OCR → 对照校对后填入正文框。 */
 @Composable
-fun DocumentImportSection(state: AppState, onText: (title: String, paragraphs: List<String>) -> Unit) {
+fun DocumentImportSection(state: AppState, mode: ImportMode, onText: (title: String, paragraphs: List<String>) -> Unit) {
     val c = LocalYejian.current
     val scope = rememberCoroutineScope()
     var bytes by remember { mutableStateOf<ByteArray?>(null) }
@@ -62,7 +62,7 @@ fun DocumentImportSection(state: AppState, onText: (title: String, paragraphs: L
         }
     }
     Spacer(Modifier.height(12.dp))
-    QuietButton("从文件导入（PDF / Word）", Modifier.fillMaxWidth()) { picker.launch(arrayOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword")) }
+    QuietButton(if (mode == ImportMode.PDF) "选择 PDF 文件" else "选择 Word 文件", Modifier.fillMaxWidth()) { picker.launch(if (mode == ImportMode.PDF) arrayOf("application/pdf") else arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword")) }
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = c.text2)
     msg?.let { Warn(it) }
     if (pages.isNotEmpty()) {
@@ -121,10 +121,13 @@ fun BanksScreen(state: AppState) {
         var bq by remember { mutableStateOf("") }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp)) {
             Text("词库", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            SpaceFilterPill(state); Spacer(Modifier.width(8.dp))
             FilledTonalButton({ importing = true }, Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(Radii.control), colors = ButtonDefaults.filledTonalButtonColors(containerColor = c.primary, contentColor = c.onPrimary)) { Text("导入词表") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatTile(state.book.cards.size.toString(), "我的卡片", Modifier.weight(1f))
+            val selSp by state.selectedSpace.collectAsState(); val arts by state.articles.collectAsState()
+            val scoped = remember(selSp, arts, cardsVer) { app.yejian.english.domain.space.SpaceScope.cardsIn(state.book.cards.values.filter { !it.isDemo }, app.yejian.english.domain.space.SpaceScope.articleIds(arts, selSp)) }
+            StatTile(scoped.size.toString(), if (selSp == app.yejian.english.domain.space.ALL_SPACES) "我的卡片" else "本空间卡片", Modifier.weight(1f))
             StatTile(state.banks.banks.values.sumOf { it.entries.size }.toString(), "词库词条", Modifier.weight(1f))
             StatTile(state.banks.banks.size.toString(), "词库", Modifier.weight(1f))
         }
