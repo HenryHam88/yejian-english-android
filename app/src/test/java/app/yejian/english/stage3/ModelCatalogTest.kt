@@ -31,10 +31,10 @@ class ModelCatalogTest {
     @Test fun parseArraysAndPresets() {
         assertEquals(listOf("a", "b"), ModelCatalog.parse("""["a","b","a"]"""))
         assertEquals(emptyList<String>(), ModelCatalog.parse("<html>"))
-        val relay = ServicePresets.all.first { it.id == "ds-relay" }
-        val img = ServicePresets.apply(relay, ServiceConfig("i", Capability.IMAGE, "i", "https://x"))
-        assertEquals("https://relay.example.com:9443/proxy/v1/images/generations", UrlResolver.resolve(img).toString())
-        val txt = ServicePresets.apply(relay, ServiceConfig("t", Capability.TEXT, "t", "https://x"))
-        assertEquals("https://relay.example.com:8443/proxy/v1/chat/completions", UrlResolver.resolve(txt).toString())
+        assertEquals(listOf("deepseek", "openai", "custom"), ServicePresets.all.map { it.id })
+        val custom = ServiceConfig("i", Capability.IMAGE, "i", "https://api.example.com:9443/v1", "images/generations")
+        assertEquals("https://api.example.com:9443/v1/images/generations", UrlResolver.resolve(custom).toString())
+        val oai = ServicePresets.apply(ServicePresets.all.first { it.id == "openai" }, ServiceConfig("t", Capability.TEXT, "t", "https://x"))
+        assertEquals("https://api.openai.com/v1/chat/completions", UrlResolver.resolve(oai).toString())
     }
 }

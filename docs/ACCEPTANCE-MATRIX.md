@@ -1,6 +1,6 @@
 # 《从一篇文章学英语》v1.0 验收矩阵（A01–A43）
 
-图例：**U** = JVM 单元测试；**M** = OkHttp MockWebServer 真实本地双端口 HTTP 联调；**D** = 需真机/设备验证；**S** = 需真实外部服务（真实中转站/OCR/授权数据）。
+图例：**U** = JVM 单元测试；**M** = OkHttp MockWebServer 真实本地双端口 HTTP 联调；**D** = 需真机/设备验证；**S** = 需真实外部服务（真实 AI 服务/OCR/授权数据）。
 状态：✅ 自动化通过　🟡 自动化通过但仍需 D/S 复核　⛔ 外部阻塞
 
 构建命令：`source env.sh && ./gradlew clean testDebugUnitTest assembleDebug`（本机未启动模拟器；无硬件加速）。
@@ -28,9 +28,9 @@
 | A19 | 四套考试词库框架（演示样本） | ⛔ | VocabTest.*；**正式 CET-4/6、TEM-4/8 词表需授权数据** | U / 外部 |
 | A20 | 自导词库多格式导入、预览、撤销本批 | ✅ | VocabTest.*（WordListParser） | U |
 | A21 | 五能力配置中心：启停、多配置、基础/高级、任务级覆盖优先级、共用配置编辑提醒、草稿 | ✅ | AiConfigTest.a21PriorityDraftsAffectedTasksRetest；UI: 设置 → 服务配置 | U / D(界面) |
-| A22 | 双端口 + 路径前缀（8443/9443 + /proxy/v1）、完整端点原样发送、HTTPS 默认 | ✅ | AiConfigTest.a22PortsAndPrefixes；M: dualPortNoCrossTalkAndTextPasses / fullEndpointModeVerbatim | U+M / S |
+| A22 | 双端口 + 路径前缀（同一域名不同端口 + 路径前缀）、完整端点原样发送、HTTPS 默认 | ✅ | AiConfigTest.a22PortsAndPrefixes；M: dualPortNoCrossTalkAndTextPasses / fullEndpointModeVerbatim | U+M / S |
 | A23 | 思考模式映射 跟随/关/开 + effort；结果区分 被拒/未证实/已证实 | ✅ | AiConfigTest.a23ThinkingMapping；M: thinkingRejectedUnverifiedVerified | U+M / S |
-| A24 | 分能力测试（先确认、严格校验）：文本 went→go 普通/结构化/流式；视觉红三角；OCR 两页 BLUE HARBOR 17 / GREEN HILL 29；生图轮询至可解码；联网结构化结果+来源 URL；仅模型列表不算通过 | 🟡 | M: dualPortNoCrossTalkAndTextPasses / modelListOnlyFails / visionSample / ocrPageOrderAndText / imageAsyncPollingAndTaskIdOnly / webSelfClaimRejected；**真实中转站未联调** | M / S |
+| A24 | 分能力测试（先确认、严格校验）：文本 went→go 普通/结构化/流式；视觉红三角；OCR 两页 BLUE HARBOR 17 / GREEN HILL 29；生图轮询至可解码；联网结构化结果+来源 URL；仅模型列表不算通过 | 🟡 | M: dualPortNoCrossTalkAndTextPasses / modelListOnlyFails / visionSample / ocrPageOrderAndText / imageAsyncPollingAndTaskIdOnly / webSelfClaimRejected；**真实 AI 服务未联调** | M / S |
 | A25 | 错误分类、可行动建议、恢复后重测；关键字段变更→需重测 | ✅ | AiConfigTest.a25FailureClassification；M: httpFailuresAndRecovery | U+M |
 | A26 | 凭据 Keystore、界面掩码、不进备份/日志/诊断、换主机端口需重新绑定、内容仅作数据（防注入） | 🟡 | AiConfigTest.a26VaultBindingMaskingDiagnostics；M: credentialRebindRequiredAcrossPort / injectionArticleDoesNotTriggerExfiltration；BackupStage3Test；KeystoreVault 需真机 | U+M / D |
 | A27 | 导航结构 | 🟡 | ui/AppRoot.kt | D |
@@ -54,5 +54,5 @@
 ## 汇总
 - 43 项全部已实现。**30 项纯自动化通过（✅）**；**12 项自动化通过但仍需真机或真实服务复核（🟡）**：A01、A05、A06、A11、A13、A24、A26、A27、A32、A35、A36、A37；**1 项外部阻塞（⛔）**：A19 需正式授权的考试词表。
 - 标有"D(界面)"的 ✅ 项，逻辑已由测试覆盖，界面交互仍建议在真机上走查一次。
-- 外部阻塞/待联调：正式授权考试词表（CET-4/6、TEM-4/8）；真实 AI 中转站（双端口 8443/9443 + /proxy/v1）、真实 OCR、生图、联网服务的线上联调；Android Keystore 与 SAF 文件选择的真机验证。
+- 外部阻塞/待联调：正式授权考试词表（CET-4/6、TEM-4/8）；真实 AI 服务（含双端口 + 路径前缀部署）、真实 OCR、生图、联网服务的线上联调；Android Keystore 与 SAF 文件选择的真机验证。
 - 所有 AI 替身在界面中都明确标注"测试替身（非真实 AI）"。

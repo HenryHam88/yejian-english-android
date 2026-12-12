@@ -192,7 +192,7 @@ fun SettingsScreen(state: AppState) {
         }
         val configured = remember(av) { app.yejian.english.ai.config.Capability.entries.count { state.aiCenter.resolve(it, null) != null } }
         SettingsGroup("AI") {
-            SettingsRow("AI 服务", "已配置 " + configured + "/5 项能力 · 中转站、模型、思考、测试", Icons.Default.Build, onClick = { sub = 1 })
+            SettingsRow("AI 服务", "已配置 " + configured + "/5 项能力 · 服务地址、模型、思考、测试", Icons.Default.Build, onClick = { sub = 1 })
             GroupDivider()
             SettingsRow("提示词", "按任务自定义，带版本与回退", Icons.Default.Edit, onClick = { sub = 2 })
             GroupDivider()

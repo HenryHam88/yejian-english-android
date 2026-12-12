@@ -14,7 +14,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
 /**
- * OpenAI 兼容 chat/completions 通用服务（支持同域不同端口与路径前缀的中转站）。
+ * OpenAI 兼容 chat/completions 通用服务（支持同一域名的不同端口与路径前缀）。
  * 注意：阶段 1 仅以 MockWebServer 做协议拼装测试，尚未与真实服务联调。
  * 密钥仅在内存中传入请求头，不进入日志与缓存键。
  */

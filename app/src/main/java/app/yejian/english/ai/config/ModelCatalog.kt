@@ -15,18 +15,12 @@ object ServicePresets {
         ServicePreset("deepseek", "DeepSeek 官方", "https://api.deepseek.com", "https://api.deepseek.com",
             mapOf(Capability.TEXT to "chat/completions", Capability.VISION to "chat/completions", Capability.OCR to "", Capability.WEB to "chat/completions"),
             mapOf(Capability.TEXT to "deepseek-chat", Capability.VISION to "deepseek-chat", Capability.WEB to "deepseek-chat")),
-        ServicePreset("ds-relay", "DeepSeek 双端口中转站", "文本走 8443，其它能力走 9443，路径前缀 /proxy/v1", "https://relay.example.com:8443/proxy/v1",
-            mapOf(Capability.TEXT to "chat/completions", Capability.VISION to "chat/completions", Capability.OCR to "", Capability.IMAGE to "images/generations", Capability.WEB to "tools/search"),
-            mapOf(Capability.TEXT to "deepseek-chat")),
         ServicePreset("openai", "OpenAI 兼容", "任意 /v1 兼容服务", "https://api.openai.com/v1",
             mapOf(Capability.TEXT to "chat/completions", Capability.VISION to "chat/completions", Capability.IMAGE to "images/generations", Capability.WEB to "chat/completions"), emptyMap()),
-        ServicePreset("custom", "自定义", "自己填写地址、端口与前缀", "https://", emptyMap(), emptyMap()),
+        ServicePreset("custom", "自定义服务", "自由填写地址、端口、路径前缀或完整接口地址", "https://", emptyMap(), emptyMap()),
     )
-    /** 套用预设：双端口中转站给非文本能力自动换到 9443。 */
-    fun apply(p: ServicePreset, c: ServiceConfig): ServiceConfig {
-        val base = if (p.id == "ds-relay" && c.capability != Capability.TEXT) p.baseUrl.replace(":8443", ":9443") else p.baseUrl
-        return c.copy(baseUrl = base, path = p.paths[c.capability] ?: c.path, model = p.models[c.capability] ?: c.model, mode = EndpointMode.BASE_PLUS_PATH)
-    }
+    fun apply(p: ServicePreset, c: ServiceConfig): ServiceConfig =
+        c.copy(baseUrl = p.baseUrl, path = p.paths[c.capability] ?: c.path, model = p.models[c.capability] ?: c.model, mode = EndpointMode.BASE_PLUS_PATH)
 }
 
 /** 模型列表拉取（GET {base}/models）。仿 ai-flashcards ModelCatalog：去掉尾部 /chat/completions，兼容 data/models/纯数组。 */

@@ -32,6 +32,8 @@ import kotlinx.coroutines.launch
 val AI_TASKS = listOf("lookup" to "点词补义", "cards" to "制卡", "critique" to "翻译精批", "practice" to "出题")
 
 fun capIcon(cap: Capability) = when (cap) { Capability.TEXT -> Icons.Default.Edit; Capability.VISION -> Icons.Default.Face; Capability.OCR -> Icons.Default.Search; Capability.IMAGE -> Icons.Default.Star; Capability.WEB -> Icons.Default.Share }
+fun modelNote(cap: Capability): String? = when (cap) { Capability.OCR -> "OCR 接口按协议不发送 model 字段；此处填写仅用于备注与模型列表选择"; Capability.WEB -> "联网检索接口按协议不发送 model 字段；如使用对话式联网，可在此记录模型名"; else -> null }
+fun usesThinking(cap: Capability) = cap == Capability.TEXT || cap == Capability.VISION
 fun capDesc(cap: Capability) = when (cap) { Capability.TEXT -> "点词补义、制卡、翻译批改、出题"; Capability.VISION -> "图片与版面理解"; Capability.OCR -> "扫描页 PDF/图片识别"; Capability.IMAGE -> "生成配图"; Capability.WEB -> "联网检索与来源" }
 fun previewUrl(c: ServiceConfig): Pair<Boolean, String> = runCatching { true to Diagnostics.redact(UrlResolver.resolve(c).toString()) }.getOrElse { false to (it.message ?: "地址无效") }
 
@@ -62,7 +64,7 @@ fun AiServicesScreen(state: AppState, onBack: () -> Unit) {
             IconButton(onBack, Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
             Text("AI 服务", style = MaterialTheme.typography.titleMedium)
         }
-        Text("五项能力分别配置，可共用同一中转站。密钥只存于本机 Keystore，不进入备份、日志与诊断。", style = MaterialTheme.typography.bodyMedium, color = c.text2)
+        Text("五项能力分别配置，可共用同一服务。密钥只存于本机 Keystore，不进入备份、日志与诊断。", style = MaterialTheme.typography.bodyMedium, color = c.text2)
         Spacer(Modifier.height(12.dp))
         val enabled = remember(v) { Capability.entries.mapNotNull { state.aiCenter.resolve(it, null) } }
         OutlinedButton({ batchConfirm = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = enabled.isNotEmpty() && batchProgress == null, shape = RoundedCornerShape(Radii.control)) {
@@ -89,7 +91,7 @@ fun AiServicesScreen(state: AppState, onBack: () -> Unit) {
                         TextButton({ testing = cfg }, Modifier.heightIn(min = 48.dp)) { Text("测试", color = c.text) }
                         TextButton({ detail = cap }, Modifier.heightIn(min = 48.dp)) { Text("配置", color = c.text2) }
                     }
-                } else Text("点此添加配置，可从 DeepSeek 官方 / 双端口中转站 / OpenAI 兼容预设快速填好。", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 8.dp))
+                } else Text("点此添加配置，可从 DeepSeek 官方 / OpenAI 兼容预设快速填好，或自定义服务地址。", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 8.dp))
             }
         }
         Spacer(Modifier.height(32.dp))
@@ -202,7 +204,7 @@ fun AiCapabilityScreen(state: AppState, cap: Capability, onBack: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Segmented(listOf(false to "基础", true to "高级"), e.advanced, { e = e.copy(advanced = it) })
 
-        SettingsGroup("预设模板", "点一下即填好地址与路径（参考 ai-flashcards 添加服务商）") {
+        SettingsGroup("预设模板", "点一下即填好地址与路径，之后只需填密钥、拉取模型") {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ServicePresets.all.forEach { p -> AssistChip({ e = ServicePresets.apply(p, e) }, { Column(Modifier.padding(vertical = 6.dp)) { Text(p.zh); Text(p.note, style = MaterialTheme.typography.labelSmall, color = c.text2, maxLines = 1) } }, Modifier.heightIn(min = 56.dp)) }
             }
@@ -211,7 +213,7 @@ fun AiCapabilityScreen(state: AppState, cap: Capability, onBack: () -> Unit) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(e.name, { e = e.copy(name = it) }, label = { Text("名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(e.baseUrl, { e = e.copy(baseUrl = it) }, label = { Text(if (e.mode == EndpointMode.FULL_ENDPOINT) "完整 Endpoint（原样请求）" else "Base URL（含端口与路径前缀）") },
-                    placeholder = { Text("https://relay.example.com:8443/proxy/v1") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+                    placeholder = { Text("https://api.example.com/v1") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
                 if (e.advanced) {
                     Segmented(listOf(EndpointMode.BASE_PLUS_PATH to "地址 + 路径", EndpointMode.FULL_ENDPOINT to "完整 Endpoint"), e.mode, { e = e.copy(mode = it) })
                     if (e.mode == EndpointMode.BASE_PLUS_PATH) OutlinedTextField(e.path, { e = e.copy(path = it) }, label = { Text("接口路径") }, placeholder = { Text("chat/completions") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -242,7 +244,7 @@ fun AiCapabilityScreen(state: AppState, cap: Capability, onBack: () -> Unit) {
                 }
             }
         }
-        if (cap != Capability.OCR) SettingsGroup("模型") {
+        SettingsGroup("模型", modelNote(cap)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box {
                     OutlinedTextField(e.model, { e = e.copy(model = it) }, label = { Text("模型名（可手动输入）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -263,7 +265,7 @@ fun AiCapabilityScreen(state: AppState, cap: Capability, onBack: () -> Unit) {
                 fetchMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.text2) }
             }
         }
-        if (cap == Capability.TEXT || cap == Capability.VISION) SettingsGroup("思考模式", "跟随：不发送任何思考参数；关闭/开启按服务端约定映射，测试会区分被拒绝 / 未证实 / 已证实") {
+        SettingsGroup("思考模式", if (usesThinking(cap)) "跟随：不发送任何思考参数；关闭/开启按服务端约定映射，测试会区分被拒绝 / 未证实 / 已证实" else "此能力的接口不使用思考参数：这里的选择仅作记录，不会随请求发送") {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Segmented(listOf(ThinkingMode.FOLLOW to "跟随", ThinkingMode.OFF to "关闭", ThinkingMode.ON to "开启"), e.thinking, { e = e.copy(thinking = it, effort = if (it == ThinkingMode.ON) e.effort ?: "medium" else null) })
                 if (e.thinking == ThinkingMode.ON) { Text("强度", style = MaterialTheme.typography.labelSmall, color = c.text2)
@@ -275,6 +277,7 @@ fun AiCapabilityScreen(state: AppState, cap: Capability, onBack: () -> Unit) {
             if (saved != null) { GroupDivider(); SettingsRow("设为" + cap.zh + "默认", if (state.aiCenter.capabilityDefaultOf(cap) == saved.id) "当前默认" else "未设置任务覆盖时使用", onClick = { state.setCapabilityDefault(cap, saved.id) }) }
         }
         if (cap == Capability.TEXT) TaskOverrides(state, configs)
+        else SettingsGroup("任务级覆盖", "此能力暂无单独的学习任务；如需为本能力指定其它配置，可在上方切换或复制配置。") { SettingsRow("使用本能力默认配置", "同一套配置结构：多套配置 + 默认") }
         toast?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 12.dp)) }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

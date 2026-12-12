@@ -47,6 +47,6 @@ app/src/main/java/app/yejian/english/
 
 ## 说明
 - 内置词典为自编示例数据，CET-4/6、TEM-4/8 考试词库待接入授权数据。
-- AI 协议通过 OkHttp MockWebServer 双端口（模拟 8443/9443 + /proxy/v1）联调测试验证；尚未与真实中转站、OCR、生图、联网服务联调。
+- AI 协议通过 OkHttp MockWebServer 双端口（模拟同一域名的不同端口 + 路径前缀）联调测试验证；尚未与真实 AI 服务、OCR、生图、联网服务联调。
 - 密钥、服务配置与云端授权永远不进入备份、日志、诊断或模板插值。
 - 需求文档应放在 `docs/PRD-v1.0.md`（待补，见 docs/README.md）。
