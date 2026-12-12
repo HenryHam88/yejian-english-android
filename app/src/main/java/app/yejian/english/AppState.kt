@@ -118,7 +118,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     /** 当前生效的搜索链：已启用且配置完整的服务，按设置顺序。 */
     /** 联网模型：接口地址和密钥取自所选服务商。 */
     fun resolvedService(s: app.yejian.english.ai.web.SearchService): Pair<app.yejian.english.ai.web.SearchService, String> =
-        if (s.k == app.yejian.english.ai.web.SearchKind.model) { val p = aiBook.providerById(s.providerId); s.copy(baseUrl = p?.baseUrl.orEmpty()) to (p?.let { providerKey(it.id) }.orEmpty()) }
+        if (s.k == app.yejian.english.ai.web.SearchKind.model && s.providerId.isNotEmpty()) { val p = aiBook.providerById(s.providerId); s.copy(baseUrl = p?.baseUrl.orEmpty()) to (p?.let { providerKey(it.id) }.orEmpty()) }
         else s to resolvedSearchKey(s)
     fun searchChain(): List<Pair<app.yejian.english.ai.web.SearchService, String>> = aiBook.data.searchServices.filter { it.enabled }.map { resolvedService(it) }.filter { (s, k) ->
         when (s.k) {
@@ -139,6 +139,14 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             ?: throw IllegalStateException("没有在这个网页里找到英文正文段落（可能需要登录、是图片或视频页面）。可以复制正文后用「粘贴文本」导入")
         return Triple(t, ps, if (page.via == "local") "本机抓取" else "DeepSeek 抓取")
     }
+    /** SearXNG「拉取」：读取站点的引擎与分类。 */
+    suspend fun pullSearxng(id: String): String { val s = aiBook.data.searchServices.firstOrNull { it.id == id } ?: return "服务不存在"
+        return try { val (e, c) = app.yejian.english.ai.web.WebTools.pullSearxngConfig(s.baseUrl, searchKey(id)); updateSearchService(id) { it.copy(availEngines = e, availCategories = c) }; "拉取到 " + e.size + " 个引擎、" + c.size + " 个分类" }
+        catch (e: app.yejian.english.ai.web.WebToolError) { "拉取失败：" + e.message } }
+    /** 联网模型（自定义地址）「拉取」：读取 /models。 */
+    suspend fun pullSearchModels(id: String): String { val s = aiBook.data.searchServices.firstOrNull { it.id == id } ?: return "服务不存在"
+        return try { val l = app.yejian.english.ai.web.WebTools.pullModelList(s.baseUrl, searchKey(id)); updateSearchService(id) { it.copy(availModels = l) }; "拉取到 " + l.size + " 个模型" }
+        catch (e: app.yejian.english.ai.web.WebToolError) { "拉取失败：" + e.message } }
     suspend fun testSearch(id: String): app.yejian.english.ai.config.ConnResult { val s = aiBook.data.searchServices.firstOrNull { it.id == id } ?: return app.yejian.english.ai.config.ConnResult(false, "服务不存在")
         val (svc, key) = resolvedService(s); return app.yejian.english.ai.web.WebTools.testService(svc, key) }
     fun updateSearchService(id: String, f: (app.yejian.english.ai.web.SearchService) -> app.yejian.english.ai.web.SearchService) { setSearchServices(aiBook.data.searchServices.map { if (it.id == id) f(it) else it }); searchTests.remove(id) }

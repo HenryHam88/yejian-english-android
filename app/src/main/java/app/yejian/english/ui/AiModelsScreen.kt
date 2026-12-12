@@ -486,11 +486,27 @@ private fun SearchServiceCard(state: AppState, svc: app.yejian.english.ai.web.Se
         if (svc.k == K.custom || svc.k == K.model) SettingsTextField("名称（可选）", svc.name, "name-" + svc.id, "多个同类服务时用来区分") { t -> onUpdate { it.copy(name = t) } }
         when (svc.k) {
             K.model -> {
-                Text("模型（取自已添加的服务商，密钥沿用该服务商的）", style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(bottom = 6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.aiBook.providers.forEach { p -> p.models.forEach { m -> YChip(p.name + " · " + p.labelOf(m), svc.providerId == p.id && svc.modelId == m) { onUpdate { it.copy(providerId = p.id, modelId = m) } } } }
+                Text("模型来源", style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(bottom = 6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    YChip("已添加的服务商", svc.providerId.isNotEmpty()) { onUpdate { it.copy(providerId = state.aiBook.providers.firstOrNull()?.id.orEmpty().ifEmpty { "_" }) } }
+                    YChip("自定义地址", svc.providerId.isEmpty()) { onUpdate { it.copy(providerId = "", modelId = "") } }
                 }
-                if (state.aiBook.providers.all { it.models.isEmpty() }) Caption("先在上方添加服务商并拉取模型。")
+                Spacer(Modifier.height(8.dp))
+                if (svc.providerId.isNotEmpty()) {
+                    Text("模型（密钥沿用该服务商的）", style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(bottom = 6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.aiBook.providers.forEach { p -> p.models.forEach { m -> YChip(p.name + " · " + p.labelOf(m), svc.providerId == p.id && svc.modelId == m) { onUpdate { it.copy(providerId = p.id, modelId = m) } } } }
+                    }
+                    if (state.aiBook.providers.all { it.models.isEmpty() }) Caption("先在上方添加服务商并拉取模型。")
+                } else {
+                    SettingsTextField("接口地址", svc.baseUrl, "base-" + svc.id, "例如 https://api.perplexity.ai") { t -> onUpdate { it.copy(baseUrl = t.trim()) } }
+                    Caption("到 /v1 为止即可（会自动拼上 /chat/completions；也可直接粘贴完整地址）。", Modifier.padding(bottom = 6.dp))
+                    KeyField("API 密钥", state.searchKey(svc.id), "粘贴密钥", "skey-" + svc.id) { state.setSearchKey(svc.id, it) }
+                    PullRow("拉取模型", "点「拉取」读取 /models 模型列表后选择，也可以直接填写模型名。") { state.pullSearchModels(svc.id) }
+                    if (svc.availModels.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                        svc.availModels.forEach { m -> YChip(m, svc.modelId == m) { onUpdate { it.copy(modelId = m) } } } }
+                    SettingsTextField("模型", svc.modelId, "mid-" + svc.id + svc.modelId.hashCode(), "例如 sonar / qwen-plus") { t -> onUpdate { it.copy(modelId = t.trim()) } }
+                }
                 Spacer(Modifier.height(8.dp))
                 SettingsTextField("额外请求参数（JSON，可选）", svc.extraBody, "extra-" + svc.id + svc.extraBody.length / 1000, "{\"enable_search\":true}") { t -> onUpdate { it.copy(extraBody = t) } }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -536,6 +552,15 @@ private fun SearchServiceCard(state: AppState, svc: app.yejian.english.ai.web.Se
                 if (svc.k.hasCx) SettingsTextField("搜索引擎 ID（cx）", svc.cx, "cx-" + svc.id, "例如 0123456789abcdef0") { t -> onUpdate { it.copy(cx = t.trim()) } }
                 if (svc.k.hasBase) SettingsTextField(if (svc.k == K.searxng) "站点地址" else "接口地址（可留空，默认官方）", svc.baseUrl, "base-" + svc.id,
                     if (svc.k == K.searxng) "例如 https://searx.example.com" else app.yejian.english.ai.web.WebTools.DEFAULT_DEEPSEEK_TOOLS_BASE) { t -> onUpdate { it.copy(baseUrl = t.trim()) } }
+                if (svc.k == K.searxng) {
+                    PullRow("拉取引擎与分类", "点「拉取」从站点读取可用的引擎与分类，勾选要使用的；都不勾选时使用站点默认。") { state.pullSearxng(svc.id) }
+                    if (svc.availCategories.isNotEmpty()) { Text("分类（已选 " + svc.categories.size + "）", style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(bottom = 6.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                            svc.availCategories.forEach { x -> YChip(x, x in svc.categories) { onUpdate { it.copy(categories = if (x in it.categories) it.categories - x else it.categories + x) } } } } }
+                    if (svc.availEngines.isNotEmpty()) { Text("引擎（已选 " + svc.engines.size + "）", style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(bottom = 6.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                            svc.availEngines.forEach { x -> YChip(x, x in svc.engines) { onUpdate { it.copy(engines = if (x in it.engines) it.engines - x else it.engines + x) } } } } }
+                }
             }
         }
         Spacer(Modifier.height(4.dp))
@@ -555,4 +580,18 @@ private fun AddSearchSheet(onDismiss: () -> Unit, onPick: (app.yejian.english.ai
                 Icon(Icons.Default.Add, null, tint = c.text2) } }
         }
     }
+}
+
+
+/** 「拉取」行：带边框按钮 + 转圈 + 结果一句话（ham SearXNG / 联网模型的「拉取」）。 */
+@Composable
+private fun PullRow(label: String, hint: String, run: suspend () -> String) {
+    val c = LocalYejian.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    Caption(hint, Modifier.padding(bottom = 6.dp))
+    YButton(if (busy) "正在读取…" else label, Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, enabled = !busy, icon = Icons.Default.Refresh) {
+        busy = true; msg = null; scope.launch { msg = run(); busy = false } }
+    msg?.let { m -> val ok = !m.startsWith("拉取失败"); Text(m, style = MaterialTheme.typography.bodySmall, color = connColor(ok), modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)) } ?: Spacer(Modifier.height(8.dp))
 }

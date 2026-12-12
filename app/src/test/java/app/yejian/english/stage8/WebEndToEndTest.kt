@@ -66,6 +66,23 @@ class WebEndToEndTest {
         assertTrue(bad is WebToolError && bad.message!!.contains("额外请求参数"))
     }
 
+    @Test fun searxngEnginesAndModelListPull() = runBlocking {
+        val srv = MockWebServer(); srv.start()
+        try {
+            srv.enqueue(MockResponse.Builder().body("{\"engines\":[{\"name\":\"google\",\"categories\":[\"general\"]},{\"name\":\"arxiv\",\"categories\":[\"science\"],\"enabled\":false}],\"categories\":[\"general\",\"science\"]}").build())
+            val (e, cats) = WebTools.pullSearxngConfig(srv.url("/").toString(), "", c)
+            assertEquals(listOf("google", "arxiv"), e); assertEquals(listOf("general", "science"), cats)
+            assertEquals("/config", srv.takeRequest().url.encodedPath)
+            srv.enqueue(MockResponse.Builder().body("{\"results\":[{\"title\":\"X\",\"url\":\"https://x.com\",\"content\":\"c\"}]}").build())
+            WebTools.search(SearchService("searxng", "searxng", baseUrl = srv.url("/").toString(), engines = listOf("google"), categories = listOf("general")), "", "q", 3, c)
+            val q = srv.takeRequest().url
+            assertEquals("google", q.queryParameter("engines")); assertEquals("general", q.queryParameter("categories")); assertEquals("json", q.queryParameter("format"))
+            srv.enqueue(MockResponse.Builder().body("{\"data\":[{\"id\":\"sonar\"},{\"id\":\"sonar-pro\"},{\"id\":\"sonar\"}]}").build())
+            assertEquals(listOf("sonar", "sonar-pro"), WebTools.pullModelList(srv.url("/v1/chat/completions").toString(), "k", c))
+            assertEquals("/v1/models", srv.takeRequest().url.encodedPath)
+        } finally { srv.close() }
+    }
+
     @Test fun chainEmptyResultIsNotAnError() = runBlocking {
         val srv = MockWebServer(); srv.start()
         try {

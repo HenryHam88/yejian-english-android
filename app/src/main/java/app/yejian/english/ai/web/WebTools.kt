@@ -49,7 +49,10 @@ data class CustomApi(
 data class SearchService(val id: String, val kind: String, val enabled: Boolean = true, val baseUrl: String = "", val cx: String = "",
                          val name: String = "", val custom: CustomApi? = null,
                          /** 联网模型：用哪个已添加的服务商 / 模型，以及合并进请求体的额外参数（JSON 对象）。 */
-                         val providerId: String = "", val modelId: String = "", val extraBody: String = "") {
+                         val providerId: String = "", val modelId: String = "", val extraBody: String = "",
+                         /** SearXNG：勾选使用的引擎 / 分类，以及上次「拉取」到的可选项；联网模型（自定义地址）：上次拉取到的模型。 */
+                         val engines: List<String> = emptyList(), val categories: List<String> = emptyList(),
+                         val availEngines: List<String> = emptyList(), val availCategories: List<String> = emptyList(), val availModels: List<String> = emptyList()) {
     val k: SearchKind get() = runCatching { SearchKind.valueOf(kind) }.getOrDefault(SearchKind.deepseek)
     val label: String get() = name.trim().ifEmpty { k.label }
     companion object {
@@ -235,7 +238,8 @@ object WebTools {
             SearchKind.custom, SearchKind.model -> emptyList()
             SearchKind.searxng -> { if (svc.baseUrl.isBlank()) throw WebToolError(L + " 还没有填写站点地址", "not_configured")
                 val base = svc.baseUrl.trim().trimEnd('/').removeSuffix("/search")
-                requestJson(L, base + "/search?q=" + enc(q) + "&format=json", "GET", if (key.isNotBlank()) bearer else emptyMap(), c = c).arr("results").take(n).map { r ->
+                val extra = (if (svc.engines.isNotEmpty()) "&engines=" + enc(svc.engines.joinToString(",")) else "") + (if (svc.categories.isNotEmpty()) "&categories=" + enc(svc.categories.joinToString(",")) else "")
+                requestJson(L, base + "/search?q=" + enc(q) + "&format=json" + extra, "GET", if (key.isNotBlank()) bearer else emptyMap(), c = c).arr("results").take(n).map { r ->
                     WebSearchResult(r["title"].str(), r["url"].str(), clip(r["content"].str(), SNIPPET), clip(r["content"].str(), CONTENT).ifEmpty { null }, r["engine"].str().ifEmpty { null }, r["publishedDate"].str().ifEmpty { null }) } }
         }
     }
@@ -369,6 +373,17 @@ object WebTools {
             if (search.ok) ConnResult(false, "抓取：" + e.message, e.status, deepseekToolsUrl(svc.baseUrl, "fetch"), typeOf(e), ms(), ChannelTestError.summarizeDetail(ChannelTestError.extractErrorMessage(e.body)), svc.label)
             else search.copy(message = "搜索：" + search.message + "；抓取：" + e.message, latencyMs = ms())
         }
+    }
+
+    /** ham pullSearxngConfig：读取站点 /config 的引擎与分类（引擎名后带「（停用）」表示站点里已停用）。 */
+    suspend fun pullSearxngConfig(baseUrl: String, key: String, c: OkHttpClient = client): Pair<List<String>, List<String>> {
+        val base = modelBase(baseUrl).removeSuffix("/search")
+        val d = requestJson("SearXNG", base + "/config", "GET", if (key.isNotBlank()) mapOf("Authorization" to "Bearer " + key.trim()) else emptyMap(), c = c)
+        val engines = ((d as? JsonObject)?.get("engines") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val names = engines.mapNotNull { e -> e["name"].str().takeIf { it.isNotEmpty() } }.distinct()
+        val cats = (((d as? JsonObject)?.get("categories") as? JsonArray)?.map { it.str() } ?: engines.flatMap { (it["categories"] as? JsonArray).orEmpty().map { x -> x.str() } }).filter { it.isNotEmpty() }.distinct()
+        if (names.isEmpty() && cats.isEmpty()) throw WebToolError("SearXNG 的 /config 没有返回引擎或分类（是否填成了别的站点？）", "empty")
+        return names to cats
     }
 
     /** 拉取 OpenAI 兼容接口的模型列表（联网模型用）。 */
