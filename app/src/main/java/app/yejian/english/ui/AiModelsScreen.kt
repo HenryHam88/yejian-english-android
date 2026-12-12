@@ -1,0 +1,340 @@
+package app.yejian.english.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewModelScope
+import app.yejian.english.AppState
+import app.yejian.english.ai.config.*
+import app.yejian.english.ui.theme.LocalYejian
+import kotlinx.coroutines.launch
+
+/**
+ * 「AI 模型」：与 ai-flashcards 的 AI 模型页同一流程——
+ * 添加服务商（预设一键填地址）→ 填密钥 → 拉取 / 手动添加模型 → 给每个功能选模型（可跟随通用文本）→ 认识的模型才显示思考强度。
+ */
+@Composable
+fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
+    val c = LocalYejian.current
+    val v by state.aiVersion.collectAsState()
+    val book = state.aiBook
+    var adding by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf<ProviderPreset?>(null) }
+    var renaming by remember { mutableStateOf<AiProvider?>(null) }
+    var deleting by remember { mutableStateOf<AiProvider?>(null) }
+    var managing by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<Pair<String, String?>?>(null) } // providerId, modelId(null=新增)
+    var picking by remember { mutableStateOf<AiUse?>(null) }
+    var testing by remember { mutableStateOf<Pair<String, suspend () -> ConnResult>?>(null) }
+    var toast by remember { mutableStateOf<String?>(null) }
+    val fetching = remember { mutableStateListOf<String>() }
+    val providers = remember(v) { book.providers }
+    BackHandler(onBack = onBack)
+
+    Column(Modifier.verticalScroll(rememberScrollState())) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onBack, Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
+            Text("AI 模型", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            HelpTooltipIcon("密钥只存在本机 Keystore，不进备份、不进日志。请求体只发标准字段（model、messages 等）；思考强度只在你选过档位、且模型支持时才会发送。", "关于 AI 模型")
+        }
+        Caption("先添加服务商、填写密钥，再点「拉取模型」。然后给通用文本、视觉、联网、生图各自选一个模型。视觉和联网可以跟随通用文本模型。")
+        Spacer(Modifier.height(12.dp))
+        providers.forEach { p ->
+            ProviderCard(state, p, fetching.contains(p.id),
+                onRename = { renaming = p }, onDelete = { deleting = p },
+                onFetch = { fetching += p.id; state.viewModelScope.launch {
+                    val (list, err) = ModelCatalog.fetchList(p.baseUrl, state.providerKey(p.id))
+                    if (err == null) { book.applyFetched(p.id, list); state.saveAiBook(); toast = "已拉取 " + list.size + " 个模型" } else toast = err
+                    fetching -= p.id } },
+                onManual = { editing = p.id to null }, onManage = { managing = p.id })
+            Spacer(Modifier.height(12.dp))
+        }
+        YButton("添加服务商", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = Icons.Default.Add) { adding = true }
+        toast?.let { Caption(it, Modifier.padding(top = 8.dp)) }
+        Spacer(Modifier.height(20.dp))
+
+        AiUse.entries.forEach { u ->
+            UseRow(state, u, v, onPick = { picking = u }, onTest = { testing = (u.title + " · 测试") to { state.testUse(u, if (u == AiUse.VISION) TestAssets.redTrianglePngBase64 else null) } })
+            if (u == AiUse.TEXT) {
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("deepseek-flash", "deepseek-v4-pro").forEach { m -> YChip(m, book.resolved(AiUse.TEXT).model == m && book.providerById(book.resolved(AiUse.TEXT).providerId)?.isDeepSeek == true) {
+                        val p = book.providers.firstOrNull { it.isDeepSeek } ?: book.addPreset(ProviderPreset.of("deepseek"))
+                        book.addModel(p.id, m, p.modelNames[m].orEmpty()); book.setAssignment(AiUse.TEXT, ModelChoice(p.id, m)); state.saveAiBook(); toast = "通用文本模型已切换为 " + m } }
+                }
+                Caption("日常用 deepseek-flash 更省；难题可以切到 deepseek-v4-pro。", Modifier.padding(top = 4.dp))
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+        OcrGroup(state, v) { testing = "OCR 解析 · 测试" to { state.testOcr() } }
+        Spacer(Modifier.height(40.dp))
+    }
+
+    if (adding) PresetSheet({ adding = false }) { preset -> adding = false
+        if (preset.kind == "custom") naming = preset else { book.addPreset(preset); state.saveAiBook() } }
+    naming?.let { preset -> NameDialog("添加服务商", "", { naming = null }) { name -> naming = null; book.addPreset(preset, name = name); state.saveAiBook() } }
+    renaming?.let { p -> NameDialog("重命名服务商", p.name, { renaming = null }) { name -> renaming = null; book.renameProvider(p.id, name); state.saveAiBook() } }
+    deleting?.let { p -> AlertDialog({ deleting = null }, containerColor = c.surface, title = { Text("删除这个服务商？") },
+        text = { Text("密钥会一起从本机去掉。正在用它的功能会改回跟随通用文本模型。") },
+        confirmButton = { TextButton({ deleting = null; state.vault.remove(p.keyRef); book.removeProvider(p.id); state.saveAiBook() }, Modifier.heightIn(min = 48.dp)) { Text("删除", color = c.warn) } },
+        dismissButton = { TextButton({ deleting = null }, Modifier.heightIn(min = 48.dp)) { Text("取消", color = c.text2) } }) }
+    managing?.let { pid -> ModelListSheet(state, pid, v, { managing = null }, onEdit = { m -> editing = pid to m }, onAdd = { editing = pid to null }) }
+    editing?.let { (pid, m) -> ModelEditDialog(state, pid, m, { editing = null }, onTest = { id -> testing = ("测试 " + id) to { state.testModel(pid, id) } }) }
+    picking?.let { u -> ModelPickerSheet(state, u, { picking = null }) { choice -> picking = null; book.setAssignment(u, choice); state.saveAiBook() } }
+    testing?.let { (title, run) -> ConnTestSheet(title, run) { testing = null } }
+}
+
+@Composable
+private fun ProviderCard(state: AppState, p: AiProvider, fetching: Boolean, onRename: () -> Unit, onDelete: () -> Unit, onFetch: () -> Unit, onManual: () -> Unit, onManage: () -> Unit) {
+    val c = LocalYejian.current
+    val preset = ProviderPreset.of(p.kind)
+    YCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clickable(onClick = onRename).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(p.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold); Spacer(Modifier.width(6.dp))
+                Icon(Icons.Default.Edit, "重命名", Modifier.size(16.dp), tint = c.text2)
+            }
+            IconActionButton(Icons.Default.Delete, "删除服务商", tint = c.text2, onClick = onDelete)
+        }
+        if (p.kind == "custom" || p.baseUrl != preset.baseUrl || preset.baseUrl.isEmpty()) {
+            var url by remember(p.id) { mutableStateOf(p.baseUrl) }
+            OutlinedTextField(url, { url = it }, label = { Text("接口地址") }, placeholder = { Text(if (preset.baseUrl.isEmpty()) "https://…/v1" else preset.baseUrl) }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth(),
+                trailingIcon = { if (url.trim() != p.baseUrl) TextButton({ state.setProviderBaseUrl(p.id, url) }) { Text("保存", color = c.text) } })
+        } else Text(p.baseUrl, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(bottom = 8.dp))
+        KeyField(if (preset.keyOptional) "API 密钥（可留空）" else "API 密钥", state.providerKey(p.id), if (preset.keyOptional) "本地服务通常不用填" else "sk-...") { state.setProviderKey(p.id, it) }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            YButton(if (fetching) "正在拉取…" else "拉取模型", Modifier.weight(1f), kind = ButtonKind.SECONDARY, enabled = !fetching, icon = Icons.Default.Refresh, onClick = onFetch)
+            YButton("手动添加", kind = ButtonKind.GHOST, icon = Icons.Default.Edit, onClick = onManual)
+        }
+        if (p.models.isNotEmpty()) Row(Modifier.fillMaxWidth().clickable(onClick = onManage).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("已有 " + p.models.size + " 个模型", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.weight(1f))
+            Text("管理模型", style = MaterialTheme.typography.bodySmall, color = c.text, fontWeight = FontWeight.SemiBold)
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = c.text)
+        }
+    }
+}
+
+/** 密钥输入：显示已保存（脱敏），输入新值点「保存」。 */
+@Composable
+fun KeyField(label: String, saved: String, hint: String, onSave: (String) -> Unit) {
+    val c = LocalYejian.current
+    var input by remember(saved) { mutableStateOf("") }
+    OutlinedTextField(input, { input = it }, label = { Text(label) }, placeholder = { Text(if (saved.isNotEmpty()) "已保存 " + Masking.mask(saved) else hint) }, singleLine = true,
+        visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+        trailingIcon = { if (input.isNotBlank()) TextButton({ onSave(input); input = "" }) { Text("保存", color = c.text) } })
+}
+
+@Composable
+private fun UseRow(state: AppState, u: AiUse, v: Int, onPick: () -> Unit, onTest: () -> Unit) {
+    val c = LocalYejian.current
+    val book = state.aiBook
+    val r = remember(v) { book.resolved(u) }
+    val provider = book.providerById(r.providerId)
+    val shown = provider?.labelOf(r.model) ?: r.model
+    val label = if (r.follow) "跟随通用文本模型（" + shown.ifEmpty { "未选" } + "）" else if (r.model.isEmpty()) "还没选模型" else shown
+    val spec = if (u == AiUse.IMAGE) null else Reasoning.of(r.kind, r.model)
+    YCard {
+        Text(u.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(u.intro, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+        YCard(onClick = onPick, padding = 12.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                    if (!r.follow && provider != null && r.model.isNotEmpty()) Text(provider.name, style = MaterialTheme.typography.bodySmall, color = c.text2)
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2)
+            }
+        }
+        if (!r.follow && provider != null && spec != null) {
+            Text("思考强度", style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+            val stored = book.reasoningOf(u)
+            val current = if (stored != null && spec.levels.any { it.id == stored }) stored else spec.defaultId
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                spec.levels.forEach { l -> YChip(l.label, current == l.id) { book.setReasoning(u, provider.id, r.model, l.id); state.saveAiBook() } }
+            }
+            if (stored == null) Caption("没改过时不发送思考参数，由服务商按默认处理。", Modifier.padding(top = 4.dp))
+        }
+        if (r.follow && spec != null) Caption("思考强度跟随通用文本模型的设置。", Modifier.padding(top = 8.dp))
+        if (r.model.isNotEmpty()) TextButton(onTest, Modifier.heightIn(min = 48.dp)) { Text("测试能不能用", color = c.text) }
+    }
+}
+
+@Composable
+private fun OcrGroup(state: AppState, v: Int, onTest: () -> Unit) {
+    val c = LocalYejian.current
+    val ocr = remember(v) { state.aiBook.data.ocr }
+    var advanced by remember { mutableStateOf(false) }
+    YCard {
+        Text("OCR 解析", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text("扫描版 PDF / 图片识别，用 DeepSeek OCR（官方 /v1/tools/ocr，按页计费约 $0.225 / 1000 页）。只要有 DeepSeek 密钥就能用。", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+        val dsKey = state.aiBook.providers.firstOrNull { it.isDeepSeek }?.let { state.providerKey(it.id) }.orEmpty()
+        KeyField("OCR 密钥（可留空）", if (ocr.ownKey) state.ocrKey() else "", if (dsKey.isNotEmpty()) "留空则用 DeepSeek 服务商的密钥" else "sk-...") { state.setOcrKey(it) }
+        if (ocr.ownKey) TextButton({ state.setOcrKey("") }, Modifier.heightIn(min = 48.dp)) { Text("改回使用 DeepSeek 服务商的密钥", color = c.text2) }
+        TextButton({ advanced = !advanced }, Modifier.heightIn(min = 48.dp)) { Text(if (advanced) "收起高级设置" else "高级设置（接口地址）", color = c.text2) }
+        if (advanced) {
+            var url by remember(ocr.baseUrl) { mutableStateOf(ocr.baseUrl) }
+            OutlinedTextField(url, { url = it }, label = { Text("接口地址") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                trailingIcon = { if (url.trim() != ocr.baseUrl) TextButton({ state.aiBook.data = state.aiBook.data.copy(ocr = ocr.copy(baseUrl = url.trim())); state.saveAiBook() }) { Text("保存", color = c.text) } })
+            Text("实际请求：POST " + app.yejian.english.ai.ocr.OcrEndpoint.normalize(ocr.baseUrl), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = c.text2)
+        }
+        TextButton(onTest, Modifier.heightIn(min = 48.dp)) { Text("测试能不能用", color = c.text) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PresetSheet(onDismiss: () -> Unit, onPick: (ProviderPreset) -> Unit) {
+    val c = LocalYejian.current
+    ModalBottomSheet(onDismiss, containerColor = c.surface) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState())) {
+            SheetTitle("添加服务商", "点一下就会填好接口地址，然后只要填写密钥、拉取模型。")
+            ProviderPreset.all.forEach { p ->
+                Row(Modifier.fillMaxWidth().clickable { onPick(p) }.heightIn(min = 56.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text(p.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                        Text(if (p.kind == "custom") "自己填写接口地址" else p.baseUrl, style = MaterialTheme.typography.bodySmall, color = c.text2) }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2)
+                }
+                GroupDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
+    val c = LocalYejian.current
+    var name by remember { mutableStateOf(initial) }
+    AlertDialog(onDismiss, containerColor = c.surface, title = { Text(title) },
+        text = { OutlinedTextField(name, { name = it }, label = { Text("名称") }, placeholder = { Text("例如 火山引擎、公司接口") }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+        confirmButton = { TextButton({ onOk(name) }, Modifier.heightIn(min = 48.dp), enabled = name.isNotBlank()) { Text(if (initial.isEmpty()) "添加" else "保存", color = c.text) } },
+        dismissButton = { TextButton(onDismiss, Modifier.heightIn(min = 48.dp)) { Text("取消", color = c.text2) } })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModelListSheet(state: AppState, providerId: String, v: Int, onDismiss: () -> Unit, onEdit: (String) -> Unit, onAdd: () -> Unit) {
+    val c = LocalYejian.current
+    val p = remember(v) { state.aiBook.providerById(providerId) } ?: return
+    var q by remember { mutableStateOf("") }
+    val key = q.trim().lowercase()
+    val list = p.models.filter { key.isEmpty() || it.lowercase().contains(key) || p.labelOf(it).lowercase().contains(key) }
+    ModalBottomSheet(onDismiss, containerColor = c.surface) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            SheetTitle(p.name + " 的模型", "点一个模型可以起名字、测试能不能用，或者删掉。")
+            if (p.models.size > 8) OutlinedTextField(q, { q = it }, placeholder = { Text("搜索模型") }, leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                items(list) { m ->
+                    Row(Modifier.fillMaxWidth().clickable { onEdit(m) }.heightIn(min = 52.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(p.labelOf(m), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                            if (p.labelOf(m) != m) Text(m, style = MaterialTheme.typography.bodySmall, color = c.text2) }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2)
+                    }
+                    GroupDivider()
+                }
+            }
+            if (list.isEmpty()) Caption("没有找到。", Modifier.padding(16.dp))
+            Spacer(Modifier.height(8.dp))
+            YButton("添加模型", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = Icons.Default.Add, onClick = onAdd)
+        }
+    }
+}
+
+@Composable
+private fun ModelEditDialog(state: AppState, providerId: String, modelId: String?, onDismiss: () -> Unit, onTest: (String) -> Unit) {
+    val c = LocalYejian.current
+    val p = state.aiBook.providerById(providerId) ?: return
+    var id by remember { mutableStateOf(modelId.orEmpty()) }
+    var nick by remember { mutableStateOf(modelId?.let { p.modelNames[it] }.orEmpty()) }
+    AlertDialog(onDismiss, containerColor = c.surface, title = { Text(if (modelId == null) "添加模型" else "编辑模型") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(id, { id = it }, label = { Text("模型 ID") }, placeholder = { Text("例如 deepseek-flash") }, singleLine = true, enabled = modelId == null, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(nick, { nick = it }, label = { Text("昵称（可不填）") }, placeholder = { Text("例如 我的 DeepSeek") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton({ onTest(id.trim()) }, Modifier.heightIn(min = 48.dp), enabled = id.isNotBlank()) { Text("测试能不能用", color = c.text) }
+                if (modelId != null) TextButton({ state.aiBook.removeModel(providerId, modelId); state.saveAiBook(); onDismiss() }, Modifier.heightIn(min = 48.dp)) { Text("删除这个模型", color = c.warn) }
+            }
+        } },
+        confirmButton = { TextButton({ state.aiBook.addModel(providerId, id, nick); state.saveAiBook(); onDismiss() }, Modifier.heightIn(min = 48.dp), enabled = id.isNotBlank()) { Text(if (modelId == null) "添加" else "保存", color = c.text) } },
+        dismissButton = { TextButton(onDismiss, Modifier.heightIn(min = 48.dp)) { Text("取消", color = c.text2) } })
+}
+
+/** 选一个已拉取（或手动添加）的模型，按服务商分组。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModelPickerSheet(state: AppState, u: AiUse, onDismiss: () -> Unit, onPick: (ModelChoice) -> Unit) {
+    val c = LocalYejian.current
+    val groups = state.aiBook.providers.filter { it.models.isNotEmpty() }
+    ModalBottomSheet(onDismiss, containerColor = c.surface) {
+        LazyColumn(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            item { SheetTitle("选择模型 · " + u.title, if (groups.isEmpty()) "请先在上面的服务商里拉取或手动添加模型。" else "只显示已经拉取或手动添加过的模型。") }
+            if (u.canFollow) item { Row(Modifier.fillMaxWidth().clickable { onPick(ModelChoice()) }.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("跟随通用文本模型", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold) }; GroupDivider() }
+            groups.forEach { p ->
+                item { Text(p.name, style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)) }
+                items(p.models) { m ->
+                    Row(Modifier.fillMaxWidth().clickable { onPick(ModelChoice(p.id, m)) }.heightIn(min = 52.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text(p.labelOf(m), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                            if (p.labelOf(m) != m) Text(m, style = MaterialTheme.typography.bodySmall, color = c.text2) }
+                        val cur = state.aiBook.assignment(u)
+                        if (cur.providerId == p.id && cur.modelId == m) Icon(Icons.Default.Check, "当前", tint = c.text)
+                    }
+                    GroupDivider()
+                }
+            }
+        }
+    }
+}
+
+/** 测试结果：成功只给「完成 / 重新测试」；失败才给「复制脱敏诊断」。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ConnTestSheet(title: String, run: suspend () -> ConnResult, onClose: () -> Unit) {
+    val c = LocalYejian.current
+    val clip = LocalClipboardManager.current
+    var round by remember { mutableIntStateOf(0) }
+    var result by remember { mutableStateOf<ConnResult?>(null) }
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(round) { result = null; copied = false; result = runCatching { run() }.getOrElse { ConnTest.network(it) } }
+    ModalBottomSheet(onClose, containerColor = c.surface) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            SheetTitle(title)
+            val r = result
+            if (r == null) { Text("正在测试…", style = MaterialTheme.typography.bodyLarge); Spacer(Modifier.height(8.dp)); LinearProgressIndicator(Modifier.fillMaxWidth(), color = c.text, trackColor = c.line) }
+            else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (r.ok) Icons.Default.CheckCircle else Icons.Default.Warning, null, tint = if (r.ok) c.text else c.warn); Spacer(Modifier.width(8.dp))
+                    Text(if (r.ok) "通过" else "没有通过", style = MaterialTheme.typography.titleMedium)
+                }
+                Text(r.message, style = MaterialTheme.typography.bodyMedium, color = c.text2, modifier = Modifier.padding(top = 8.dp))
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (r.ok) YButton("完成", Modifier.weight(1f), onClick = onClose)
+                    else YButton(if (copied) "已复制" else "复制脱敏诊断", Modifier.weight(1f), kind = ButtonKind.SECONDARY) {
+                        clip.setText(AnnotatedString("页间 AI 测试诊断\n项目：" + title + "\n地址：" + Diagnostics.redact(r.target) + "\nHTTP：" + (r.httpCode?.toString() ?: "无") + "\n结果：" + r.message)); copied = true }
+                    YButton("重新测试", Modifier.weight(1f), kind = ButtonKind.GHOST) { round++ }
+                }
+            }
+        }
+    }
+}

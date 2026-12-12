@@ -66,7 +66,7 @@ fun SettingsScreen(state: AppState) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
     val back = { page = SettingsPage.MAIN }
     when (page) {
-        SettingsPage.AI -> { AiServicesScreen(state, back); BackHandler(onBack = back); return }
+        SettingsPage.AI -> { AiModelsScreen(state, back); return }
         SettingsPage.PROMPTS -> { PromptsScreen(state, back); BackHandler(onBack = back); return }
         SettingsPage.STATS -> { StatsScreen(state, back); BackHandler(onBack = back); return }
         SettingsPage.READING -> { ReadingSettingsPage(state, back); return }
@@ -95,7 +95,7 @@ fun SettingsScreen(state: AppState) {
         }
         val configured = remember(av) { app.yejian.english.ai.config.Capability.entries.count { state.aiCenter.resolve(it, null) != null } }
         SettingsGroup("AI") {
-            NavRow("AI 服务", "已配置 " + configured + "/5", Icons.Default.Build) { page = SettingsPage.AI }
+            NavRow("AI 模型", "已配置 " + configured + "/5", Icons.Default.Build) { page = SettingsPage.AI }
             GroupDivider()
             NavRow("提示词", null, Icons.Default.Create) { page = SettingsPage.PROMPTS }
             GroupDivider()

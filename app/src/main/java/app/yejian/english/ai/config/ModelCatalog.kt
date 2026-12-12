@@ -48,4 +48,29 @@ object ModelCatalog {
             val list = parse(body); if (list.isEmpty()) Result.Fail(FailureKind.STRUCTURE, "没有读到模型，可以手动输入") else Result.Ok(list) } }
             .getOrElse { e -> val k = FailureClassifier.fromException(e); Result.Fail(k, k.zh) }
     }
+
+    /** ai-flashcards 同款：GET {base}/models（去掉尾部 /chat/completions），返回（模型 ID，接口给的显示名）。 */
+    fun modelsUrlOf(baseUrl: String): String { var b = baseUrl.trim().trimEnd('/'); listOf("/chat/completions", "/images/generations").forEach { b = b.removeSuffix(it) }; return b.trimEnd('/') + "/models" }
+    fun parseNamed(body: String): List<Pair<String, String?>> {
+        val j = runCatching { Json.parseToJsonElement(body) }.getOrNull() ?: return emptyList()
+        val arr = when (j) { is JsonArray -> j; is JsonObject -> (j["data"] ?: j["models"]) as? JsonArray; else -> null } ?: return emptyList()
+        val seen = HashSet<String>()
+        return arr.mapNotNull { x -> when (x) {
+            is JsonObject -> { val id = (x["id"]?.jsonPrimitive?.contentOrNull ?: x["name"]?.jsonPrimitive?.contentOrNull ?: x["model"]?.jsonPrimitive?.contentOrNull)?.trim()
+                val n = (x["display_name"] ?: x["displayName"] ?: (if (x["id"] != null) x["name"] else null))?.jsonPrimitive?.contentOrNull?.trim()
+                id?.let { it to n?.takeIf { s -> s.isNotEmpty() && s != it && s.length <= 80 && (s.contains(' ') || Regex("[\\u4e00-\\u9fff]").containsMatchIn(s)) } } }
+            is JsonPrimitive -> x.contentOrNull?.trim()?.let { it to null }
+            else -> null } }.filter { it.first.isNotEmpty() && seen.add(it.first) }
+    }
+    /** 失败时返回 Fail，文字提示可以手动添加。 */
+    suspend fun fetchList(baseUrl: String, apiKey: String, client: OkHttpClient = ConnTest.defaultClient): Pair<List<Pair<String, String?>>, String?> = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) return@withContext emptyList<Pair<String, String?>>() to "还没有填写接口地址"
+        runCatching {
+            val rb = Request.Builder().url(modelsUrlOf(baseUrl)).get().header("Content-Type", "application/json")
+            if (apiKey.isNotBlank()) rb.header("Authorization", "Bearer " + apiKey.trim())
+            client.newCall(rb.build()).execute().use { r -> val body = r.body.string()
+                if (!r.isSuccessful) emptyList<Pair<String, String?>>() to "拉取失败（" + r.code + "）。可以手动添加模型名称"
+                else { val l = parseNamed(body); if (l.isEmpty()) l to "接口没有返回模型。可以手动添加模型名称" else l to null } }
+        }.getOrElse { emptyList<Pair<String, String?>>() to "拉取失败。可以手动添加模型名称" }
+    }
 }

@@ -1,6 +1,7 @@
 package app.yejian.english
 
 import android.app.Application
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
@@ -48,6 +49,32 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     // —— 阶段 3 ——
     val vault: app.yejian.english.ai.config.CredentialVault = app.yejian.english.data.KeystoreVault(ctx)
     val aiCenter = app.yejian.english.ai.config.AiConfigCenter()
+    /** AI 模型配置（与 ai-flashcards 同一结构：服务商 → 模型 → 功能分配 → 思考强度）。 */
+    val aiBook = app.yejian.english.ai.config.AiBook()
+    private fun hostKeyOf(url: String): String = url.trim().toHttpUrlOrNull()?.let { it.host + ":" + it.port } ?: ""
+    fun providerKey(id: String): String = aiBook.providerById(id)?.let { vault.get(it.keyRef) }.orEmpty()
+    fun setProviderKey(id: String, key: String) { val p = aiBook.providerById(id) ?: return
+        if (key.isBlank()) vault.remove(p.keyRef) else vault.put(p.keyRef, key.trim(), hostKeyOf(p.baseUrl)); saveAiBook() }
+    fun ocrKey(): String = aiBook.ocrKeyRef()?.let { vault.get(it) }.orEmpty()
+    fun setOcrKey(key: String) { if (key.isBlank()) { vault.remove("ocr_key"); aiBook.data = aiBook.data.copy(ocr = aiBook.data.ocr.copy(ownKey = false)) }
+        else { vault.put("ocr_key", key.trim(), hostKeyOf(aiBook.data.ocr.baseUrl)); aiBook.data = aiBook.data.copy(ocr = aiBook.data.ocr.copy(ownKey = true)) }; saveAiBook() }
+    /** 改了服务商地址后，密钥跟着绑定到新主机（用户自己改的地址）。 */
+    fun setProviderBaseUrl(id: String, url: String) { aiBook.setBaseUrl(id, url); aiBook.providerById(id)?.let { p -> if (vault.get(p.keyRef) != null) vault.rebind(p.keyRef, hostKeyOf(p.baseUrl)) }; saveAiBook() }
+    fun saveAiBook() { syncAiCenter(); aiVersion.value++; val s = app.yejian.english.ai.config.AiBook.encode(aiBook); viewModelScope.launch { repo.putKv("ai:book", s) } }
+    private fun syncAiCenter() { aiCenter.all().forEach { aiCenter.remove(it.id) }
+        aiBook.toServiceConfigs().forEach { aiCenter.upsert(it); aiCenter.setCapabilityDefault(it.capability, it.id) } }
+    suspend fun testUse(u: app.yejian.english.ai.config.AiUse, imagePngBase64: String? = null): app.yejian.english.ai.config.ConnResult {
+        val r = aiBook.resolved(u); val p = aiBook.providerById(r.providerId) ?: return app.yejian.english.ai.config.ConnResult(false, "还没选模型")
+        val key = providerKey(p.id); val opt = app.yejian.english.ai.config.ProviderPreset.of(p.kind).keyOptional
+        return when (u) {
+            app.yejian.english.ai.config.AiUse.IMAGE -> app.yejian.english.ai.config.ConnTest.image(r.baseUrl, key, r.model)
+            app.yejian.english.ai.config.AiUse.VISION -> app.yejian.english.ai.config.ConnTest.llm(r.baseUrl, key, r.model, opt, imagePngBase64)
+            else -> app.yejian.english.ai.config.ConnTest.llm(r.baseUrl, key, r.model, opt)
+        }
+    }
+    suspend fun testModel(providerId: String, model: String): app.yejian.english.ai.config.ConnResult { val p = aiBook.providerById(providerId) ?: return app.yejian.english.ai.config.ConnResult(false, "服务商不存在")
+        return app.yejian.english.ai.config.ConnTest.llm(p.baseUrl, providerKey(p.id), model, app.yejian.english.ai.config.ProviderPreset.of(p.kind).keyOptional) }
+    suspend fun testOcr() = app.yejian.english.ai.config.ConnTest.deepseekOcr(aiBook.data.ocr.baseUrl, ocrKey())
     val prompts = app.yejian.english.domain.prompts.PromptCenter()
     val practiceAi = app.yejian.english.ai.fake.FakePracticeAi()
     val practiceAttempts = MutableStateFlow<List<app.yejian.english.domain.practice.PracticeAttempt>>(emptyList())
@@ -210,7 +237,18 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         kv["prompt:center"]?.let { v -> runCatching { prompts.import(kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v)) } }
         kv["strategy:policy"]?.let { v -> runCatching { policy.import(v.lines().filter { it.isNotBlank() }) } }
         practiceAttempts.value = kv.filterKeys { it.startsWith("pos:attempt:") }.values.mapNotNull { v -> runCatching { kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.domain.practice.PracticeAttempt.serializer(), v) }.getOrNull() }
-        kv.filterKeys { it.startsWith("ai:default:") }.forEach { (k, id) -> runCatching { aiCenter.setCapabilityDefault(app.yejian.english.ai.config.Capability.valueOf(k.removePrefix("ai:default:")), id) } }
+        // AI 模型配置：新结构优先；旧版五能力配置一次性迁移为「服务商 + 模型」
+        val bookRaw = kv["ai:book"]
+        if (!bookRaw.isNullOrBlank()) aiBook.data = app.yejian.english.ai.config.AiBook.decode(bookRaw).data
+        else if (aiCenter.all().isNotEmpty()) {
+            val (nb, keyMap) = app.yejian.english.ai.config.AiBook.migrate(aiCenter.all())
+            aiBook.data = nb.data
+            keyMap.forEach { (old, new) -> val oldRef = old.removeSuffix("#ocr"); vault.get(oldRef)?.let { secret ->
+                val host = if (new == "ocr_key") hostKeyOf(aiBook.data.ocr.baseUrl) else hostKeyOf(aiBook.providers.firstOrNull { it.keyRef == new }?.baseUrl.orEmpty())
+                if (vault.get(new) == null) vault.put(new, secret, host) } }
+            repo.putKv("ai:book", app.yejian.english.ai.config.AiBook.encode(aiBook))
+        }
+        syncAiCenter()
         kv.filterKeys { it.startsWith("ai:task:") }.forEach { (k, id) -> if (id.isNotBlank()) aiCenter.setTaskDefault(k.removePrefix("ai:task:"), id) }
         kv.filterKeys { it.startsWith("ai:taskeffort:") }.forEach { (k, v) -> if (v.isNotBlank()) taskEffort[k.removePrefix("ai:taskeffort:")] = v }
         kv.filterKeys { it.startsWith("ai:taskthink:") }.forEach { (k, m) -> runCatching { taskThinking[k.removePrefix("ai:taskthink:")] = app.yejian.english.ai.config.ThinkingMode.valueOf(m) } }
