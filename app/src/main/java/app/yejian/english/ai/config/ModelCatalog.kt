@@ -1,5 +1,6 @@
 package app.yejian.english.ai.config
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
@@ -63,14 +64,45 @@ object ModelCatalog {
             else -> null } }.filter { it.first.isNotEmpty() && seen.add(it.first) }
     }
     /** 失败时返回 Fail，文字提示可以手动添加。 */
-    suspend fun fetchList(baseUrl: String, apiKey: String, client: OkHttpClient = ConnTest.defaultClient): Pair<List<Pair<String, String?>>, String?> = withContext(Dispatchers.IO) {
-        if (baseUrl.isBlank()) return@withContext emptyList<Pair<String, String?>>() to "还没有填写接口地址"
-        runCatching {
-            val rb = Request.Builder().url(modelsUrlOf(baseUrl)).get().header("Content-Type", "application/json")
+    /** ham FetchModelsResult：成功与否、一句提示（「成功获取 N 个模型」或归一化错误）、模型列表、以及带用时 / 状态码的测试结果。 */
+    data class FetchModelsResult(val success: Boolean, val message: String, val models: List<Pair<String, String?>>, val result: ConnResult)
+
+    /** 与 ham 相同的模型列表地址：DeepSeek 用 {origin}/models，Kimi 用 {origin}/v1/models，其余 OpenAI 兼容 {base}/models。 */
+    fun modelsUrlFor(kind: String, baseUrl: String): String {
+        val u = baseUrl.trim().toHttpUrlOrNull()
+        val origin = u?.let { it.scheme + "://" + it.host + (if (it.port != okhttp3.HttpUrl.defaultPort(it.scheme)) ":" + it.port else "") }
+        return when {
+            origin != null && (kind == "deepseek" || u.host.endsWith("deepseek.com")) -> "$origin/models"
+            origin != null && (kind == "kimi" || u.host.endsWith("moonshot.cn") || u.host.endsWith("moonshot.ai")) -> "$origin/v1/models"
+            else -> modelsUrlOf(baseUrl)
+        }
+    }
+
+    suspend fun fetchModels(baseUrl: String, apiKey: String, kind: String = "custom", client: OkHttpClient = ConnTest.defaultClient): FetchModelsResult = withContext(Dispatchers.IO) {
+        ConnTest.checkUrl(baseUrl)?.let { return@withContext FetchModelsResult(false, it, emptyList(), ConnTest.finish(ConnResult(false, it), 0, null)) }
+        val url = modelsUrlFor(kind, baseUrl)
+        val t0 = System.nanoTime()
+        fun ms() = (System.nanoTime() - t0) / 1_000_000
+        try {
+            val rb = Request.Builder().url(url).get()
             if (apiKey.isNotBlank()) rb.header("Authorization", "Bearer " + apiKey.trim())
             client.newCall(rb.build()).execute().use { r -> val body = r.body.string()
-                if (!r.isSuccessful) emptyList<Pair<String, String?>>() to "拉取失败（" + r.code + "）。可以手动添加模型名称"
-                else { val l = parseNamed(body); if (l.isEmpty()) l to "接口没有返回模型。可以手动添加模型名称" else l to null } }
-        }.getOrElse { emptyList<Pair<String, String?>>() to "拉取失败。可以手动添加模型名称" }
+                if (!r.isSuccessful) {
+                    val type = ChannelTestError.classifyHttpStatus(r.code, body)
+                    val detail = ChannelTestError.summarizeDetail(ChannelTestError.extractErrorMessage(body).ifEmpty { r.message })
+                    val msg = type.label + " (" + r.code + ")" + (detail?.let { "：$it" } ?: "") + "。可以手动添加模型名称"
+                    FetchModelsResult(false, msg, emptyList(), ConnResult(false, msg, r.code, url, type, ms(), detail))
+                } else {
+                    val l = parseNamed(body).sortedBy { it.first.lowercase() }
+                    if (l.isEmpty()) FetchModelsResult(false, "接口没有返回模型。可以手动添加模型名称", l, ConnResult(false, "接口没有返回模型", r.code, url, ChannelTestErrorType.unknown, ms()))
+                    else FetchModelsResult(true, "成功获取 " + l.size + " 个模型", l, ConnResult(true, "成功获取 " + l.size + " 个模型", r.code, url, null, ms()))
+                }
+            }
+        } catch (e: Exception) { val n = ConnTest.network(e).copy(target = url, latencyMs = ms()); FetchModelsResult(false, n.errorLabel + "：" + n.message, emptyList(), n) }
+    }
+
+    suspend fun fetchList(baseUrl: String, apiKey: String, client: OkHttpClient = ConnTest.defaultClient): Pair<List<Pair<String, String?>>, String?> {
+        if (baseUrl.isBlank()) return emptyList<Pair<String, String?>>() to "还没有填写接口地址"
+        val r = fetchModels(baseUrl, apiKey, "custom", client); return r.models to (if (r.success) null else r.message)
     }
 }

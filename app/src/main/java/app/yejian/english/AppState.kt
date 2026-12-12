@@ -56,12 +56,12 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     private fun hostKeyOf(url: String): String = url.trim().toHttpUrlOrNull()?.let { it.host + ":" + it.port } ?: ""
     fun providerKey(id: String): String = aiBook.providerById(id)?.let { vault.get(it.keyRef) }.orEmpty()
     fun setProviderKey(id: String, key: String) { val p = aiBook.providerById(id) ?: return
-        if (key.isBlank()) vault.remove(p.keyRef) else vault.put(p.keyRef, key.trim(), hostKeyOf(p.baseUrl)); saveAiBook() }
+        if (key.isBlank()) vault.remove(p.keyRef) else vault.put(p.keyRef, key.trim(), hostKeyOf(p.baseUrl)); providerTests.remove(id); saveAiBook() }
     fun ocrKey(): String = aiBook.ocrKeyRef()?.let { vault.get(it) }.orEmpty()
     fun setOcrKey(key: String) { if (key.isBlank()) { vault.remove("ocr_key"); aiBook.data = aiBook.data.copy(ocr = aiBook.data.ocr.copy(ownKey = false)) }
         else { vault.put("ocr_key", key.trim(), hostKeyOf(aiBook.data.ocr.baseUrl)); aiBook.data = aiBook.data.copy(ocr = aiBook.data.ocr.copy(ownKey = true)) }; saveAiBook() }
     /** 改了服务商地址后，密钥跟着绑定到新主机（用户自己改的地址）。 */
-    fun setProviderBaseUrl(id: String, url: String) { aiBook.setBaseUrl(id, url); aiBook.providerById(id)?.let { p -> if (vault.get(p.keyRef) != null) vault.rebind(p.keyRef, hostKeyOf(p.baseUrl)) }; saveAiBook() }
+    fun setProviderBaseUrl(id: String, url: String) { aiBook.setBaseUrl(id, url); providerTests.remove(id); aiBook.providerById(id)?.let { p -> if (vault.get(p.keyRef) != null) vault.rebind(p.keyRef, hostKeyOf(p.baseUrl)) }; saveAiBook() }
     fun kimiKey(): String = aiBook.kimiKeyRef()?.let { vault.get(it) }.orEmpty()
     fun setKimiKey(key: String) { if (key.isBlank()) { vault.remove("kimi_key"); aiBook.data = aiBook.data.copy(ocr = aiBook.data.ocr.copy(kimiOwnKey = false)) }
         else { vault.put("kimi_key", key.trim(), hostKeyOf(aiBook.data.ocr.kimiBaseUrl)); aiBook.data = aiBook.data.copy(ocr = aiBook.data.ocr.copy(kimiOwnKey = true)) }; saveAiBook() }
@@ -89,6 +89,42 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     }
     suspend fun testModel(providerId: String, model: String): app.yejian.english.ai.config.ConnResult { val p = aiBook.providerById(providerId) ?: return app.yejian.english.ai.config.ConnResult(false, "服务商不存在")
         return app.yejian.english.ai.config.ConnTest.llm(p.baseUrl, providerKey(p.id), model, app.yejian.english.ai.config.ProviderPreset.of(p.kind).keyOptional) }
+    /** 最近一次测试结果（服务商卡片 / 用途卡片上直接显示），密钥或地址改动后清掉。 */
+    val providerTests = androidx.compose.runtime.mutableStateMapOf<String, app.yejian.english.ai.config.ConnResult>()
+    val useTests = androidx.compose.runtime.mutableStateMapOf<String, app.yejian.english.ai.config.ConnResult>()
+    /** 服务商卡片上的「测试连接」：优先测通用文本正在用的模型，其次第一个模型；还没有模型时探测模型列表接口。 */
+    suspend fun testProvider(providerId: String): app.yejian.english.ai.config.ConnResult {
+        val p = aiBook.providerById(providerId) ?: return app.yejian.english.ai.config.ConnResult(false, "服务商不存在")
+        val opt = app.yejian.english.ai.config.ProviderPreset.of(p.kind).keyOptional
+        val text = aiBook.resolved(app.yejian.english.ai.config.AiUse.TEXT)
+        val model = if (text.providerId == p.id && text.model.isNotEmpty()) text.model else p.models.firstOrNull()
+        return if (model == null) app.yejian.english.ai.config.ConnTest.modelsProbe(p.baseUrl, providerKey(p.id), opt)
+        else app.yejian.english.ai.config.ConnTest.llm(p.baseUrl, providerKey(p.id), model, opt)
+    }
+    // ===== 联网搜索 / 网页抓取（ham web-tools 同款） =====
+    val searchTests = androidx.compose.runtime.mutableStateMapOf<String, app.yejian.english.ai.config.ConnResult>()
+    val providerFetch = androidx.compose.runtime.mutableStateMapOf<String, app.yejian.english.ai.config.ConnResult>()
+    val fetchTest = MutableStateFlow<app.yejian.english.ai.config.ConnResult?>(null)
+    fun searchKey(id: String): String = vault.get("search_key_" + id).orEmpty()
+    fun setSearchKey(id: String, key: String) { val s = aiBook.data.searchServices.firstOrNull { it.id == id } ?: return
+        if (key.isBlank()) vault.remove("search_key_" + id) else vault.put("search_key_" + id, key.trim(), hostKeyOf(if (s.baseUrl.isNotBlank()) s.baseUrl else "https://" + s.k.site.substringBefore('/')))
+        searchTests.remove(id) }
+    fun setSearchServices(list: List<app.yejian.english.ai.web.SearchService>) { aiBook.data = aiBook.data.copy(searchServices = list); saveAiBook() }
+    /** 官方 DeepSeek 服务商的密钥（只给官方地址的 DeepSeek 搜索 / 抓取复用）。 */
+    fun officialDeepSeekKey(): String = aiBook.providers.filter { it.kind == "deepseek" && app.yejian.english.ai.web.WebTools.isOfficialDeepSeekBase(it.baseUrl.ifBlank { null }) }
+        .map { providerKey(it.id) }.firstOrNull { it.isNotBlank() }.orEmpty()
+    fun resolvedSearchKey(s: app.yejian.english.ai.web.SearchService): String =
+        if (s.k == app.yejian.english.ai.web.SearchKind.deepseek) app.yejian.english.ai.web.WebTools.resolveDeepSeekKey(searchKey(s.id), s.baseUrl.ifBlank { null }, officialDeepSeekKey()) else searchKey(s.id)
+    /** 当前生效的搜索链：已启用且配置完整的服务，按设置顺序。 */
+    fun searchChain(): List<Pair<app.yejian.english.ai.web.SearchService, String>> = aiBook.data.searchServices.filter { it.enabled }.map { it to resolvedSearchKey(it) }.filter { (s, k) ->
+        (!s.k.needsKey || k.isNotBlank()) && (!s.k.hasCx || s.cx.isNotBlank()) && (s.k != app.yejian.english.ai.web.SearchKind.searxng || s.baseUrl.isNotBlank()) }
+    suspend fun webSearch(query: String, count: Int = 8) = app.yejian.english.ai.web.WebTools.searchChain(searchChain(), query, count)
+    private fun deepseekFetchEndpoint(): Pair<String, String?> { val s = aiBook.data.searchServices.firstOrNull { it.k == app.yejian.english.ai.web.SearchKind.deepseek }
+        return (s?.let { resolvedSearchKey(it) } ?: officialDeepSeekKey()) to s?.baseUrl?.ifBlank { null } }
+    suspend fun webFetch(url: String): app.yejian.english.ai.web.FetchedPage { val (k, b) = deepseekFetchEndpoint(); return app.yejian.english.ai.web.WebTools.fetchPage(url, k, b) }
+    suspend fun testSearch(id: String): app.yejian.english.ai.config.ConnResult { val s = aiBook.data.searchServices.firstOrNull { it.id == id } ?: return app.yejian.english.ai.config.ConnResult(false, "服务不存在")
+        return app.yejian.english.ai.web.WebTools.testService(s, resolvedSearchKey(s)) }
+    suspend fun testFetch(): app.yejian.english.ai.config.ConnResult { val (k, b) = deepseekFetchEndpoint(); return app.yejian.english.ai.web.WebTools.testFetch(k, b) }
     suspend fun testOcr() = app.yejian.english.ai.config.ConnTest.deepseekOcr(aiBook.data.ocr.baseUrl, ocrKey(), aiBook.ocrModes.first())
     suspend fun testKimi() = app.yejian.english.ai.config.ConnTest.kimiFile(aiBook.data.ocr.kimiBaseUrl, kimiKey())
     val prompts = app.yejian.english.domain.prompts.PromptCenter()

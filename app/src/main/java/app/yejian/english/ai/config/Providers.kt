@@ -192,6 +192,8 @@ data class AiBookData(
     val ocrProvider: String = "deepseek",
     val ocrModes: List<String> = listOf(OcrModes.TEXT),
     val ocrBatchPages: Int = 30,
+    /** 搜索服务链（ham 同款，按顺序，失败自动换下一个）。密钥存在 Keystore：search_key_<id>。 */
+    val searchServices: List<app.yejian.english.ai.web.SearchService> = app.yejian.english.ai.web.SearchService.defaults,
 )
 
 class AiBook(var data: AiBookData = AiBookData()) {

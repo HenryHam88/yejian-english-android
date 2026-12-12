@@ -91,7 +91,7 @@ fun OcrSettingsScreen(state: AppState, onBack: () -> Unit) {
         YCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("每批页数", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                IconActionButton(Icons.Default.Clear, "减少 10 页", enabled = batch > 10) { book.setOcrBatchPages(batch - 10); state.saveAiBook() }
+                IconActionButton(YIcons.Minus, "减少 10 页", enabled = batch > 10) { book.setOcrBatchPages(batch - 10); state.saveAiBook() }
                 Text(batch.toString(), fontWeight = FontWeight.Bold, modifier = Modifier.widthIn(min = 40.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 IconActionButton(Icons.Default.Add, "增加 10 页", enabled = batch < 200) { book.setOcrBatchPages(batch + 10); state.saveAiBook() }
             }
