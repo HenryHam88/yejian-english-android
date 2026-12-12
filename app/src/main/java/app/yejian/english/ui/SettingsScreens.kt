@@ -65,6 +65,7 @@ fun SettingsScreen(state: AppState) {
     val c = LocalYejian.current
     var page by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
     val back = { page = SettingsPage.MAIN }
+    LaunchedEffect(page) { state.settingsSubPage.value = page != SettingsPage.MAIN }
     when (page) {
         SettingsPage.AI -> { AiModelsScreen(state, back); return }
         SettingsPage.OCR -> { OcrSettingsScreen(state, back); return }
@@ -106,7 +107,7 @@ fun SettingsScreen(state: AppState) {
                 Icon(Icons.Default.Lock, null, tint = c.text2, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(14.dp))
                 Text("补义授权", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 Text(when { state.consent.isLocalOnly -> "仅本地"; state.consent.remembered != null -> "已记住"; else -> "每次询问" } + if (tick < 0) "" else "", style = MaterialTheme.typography.bodyMedium, color = c.text2)
-                GhostButton("撤销") { state.consent.revoke(); tick++ }
+                YButton("撤销", kind = ButtonKind.SECONDARY, compact = true) { state.consent.revoke(); tick++ }
             }
         }
         SettingsGroup("数据") {
@@ -115,7 +116,7 @@ fun SettingsScreen(state: AppState) {
             NavRow("开发与测试", if (!state.online || state.senseAi.mode != app.yejian.english.ai.fake.FakeMode.entries.first()) "已开启模拟" else "正常", Icons.Default.Settings) { page = SettingsPage.DEV }
         }
         SettingsGroup("关于") {
-            SettingsRow("词典", state.dict.sourceLabel, Icons.Default.Info); GroupDivider(); SettingsRow("页间 · 从一篇文章学英语", "v1.0.3", Icons.Default.Star)
+            SettingsRow("词典", state.dict.sourceLabel, Icons.Default.Info); GroupDivider(); SettingsRow("页间 · 从一篇文章学英语", "v1.0.4", Icons.Default.Star)
         }
         Spacer(Modifier.height(40.dp))
     }

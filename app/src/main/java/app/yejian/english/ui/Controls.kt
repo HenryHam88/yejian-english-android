@@ -99,7 +99,7 @@ fun YChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onCli
     val fg by animateColorAsState(if (selected) c.onPrimary else c.text2, label = "chipFg")
     Box(modifier.heightIn(min = 48.dp).clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Tab, onClick = onClick).semantics { this.selected = selected },
         contentAlignment = Alignment.Center) {
-        Text(label, Modifier.clip(RoundedCornerShape(999.dp)).background(bg).padding(horizontal = 14.dp, vertical = 8.dp),
+        Text(label, Modifier.clip(RoundedCornerShape(999.dp)).background(if (selected) bg else c.surface).border(1.dp, if (selected) bg else c.line, RoundedCornerShape(999.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
             style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, lineHeight = 18.sp), color = fg, maxLines = 1)
     }
 }

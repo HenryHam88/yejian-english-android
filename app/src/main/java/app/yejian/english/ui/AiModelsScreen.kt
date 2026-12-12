@@ -2,6 +2,7 @@ package app.yejian.english.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
@@ -30,6 +31,7 @@ import app.yejian.english.AppState
 import app.yejian.english.ai.config.*
 import app.yejian.english.ui.theme.LocalYejian
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 
 /**
  * 「AI 模型」：与 ai-flashcards 的 AI 模型页同一流程——
@@ -47,7 +49,6 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
     var managing by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Pair<String, String?>?>(null) } // providerId, modelId(null=新增)
     var picking by remember { mutableStateOf<AiUse?>(null) }
-    var testing by remember { mutableStateOf<Pair<String, suspend () -> ConnResult>?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
     val fetching = remember { mutableStateListOf<String>() }
     val providers = remember(v) { book.providers }
@@ -76,8 +77,8 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
         Spacer(Modifier.height(20.dp))
 
         AiUse.entries.forEach { u ->
-            if (u == AiUse.WEB) { WebGroup(state, v, onPick = { picking = AiUse.WEB }, onTest = { testing = "联网 · 测试" to { state.testUse(AiUse.WEB) } }, onChange = { state.saveAiBook() }); Spacer(Modifier.height(16.dp)); return@forEach }
-            UseRow(state, u, v, onPick = { picking = u }, onTest = { testing = (u.title + " · 测试") to { state.testUse(u, if (u == AiUse.VISION) TestAssets.redTrianglePngBase64 else null) } })
+            if (u == AiUse.WEB) { WebGroup(state, v, onPick = { picking = AiUse.WEB }, onChange = { state.saveAiBook() }); Spacer(Modifier.height(16.dp)); return@forEach }
+            UseRow(state, u, v, onPick = { picking = u })
             if (u == AiUse.TEXT) {
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("deepseek-flash", "deepseek-v4-pro").forEach { m -> YChip(m, book.resolved(AiUse.TEXT).model == m && book.providerById(book.resolved(AiUse.TEXT).providerId)?.isDeepSeek == true) {
@@ -100,9 +101,8 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
         confirmButton = { TextButton({ deleting = null; state.vault.remove(p.keyRef); book.removeProvider(p.id); state.saveAiBook() }, Modifier.heightIn(min = 48.dp)) { Text("删除", color = c.warn) } },
         dismissButton = { TextButton({ deleting = null }, Modifier.heightIn(min = 48.dp)) { Text("取消", color = c.text2) } }) }
     managing?.let { pid -> ModelListSheet(state, pid, v, { managing = null }, onEdit = { m -> editing = pid to m }, onAdd = { editing = pid to null }) }
-    editing?.let { (pid, m) -> ModelEditDialog(state, pid, m, { editing = null }, onTest = { id -> testing = ("测试 " + id) to { state.testModel(pid, id) } }) }
+    editing?.let { (pid, m) -> ModelEditDialog(state, pid, m, { editing = null }) }
     picking?.let { u -> ModelPickerSheet(state, u, { picking = null }) { choice -> picking = null; book.setAssignment(u, choice); state.saveAiBook() } }
-    testing?.let { (title, run) -> ConnTestSheet(title, run) { testing = null } }
 }
 
 @Composable
@@ -118,16 +118,13 @@ private fun ProviderCard(state: AppState, p: AiProvider, fetching: Boolean, onRe
             IconActionButton(Icons.Default.Delete, "删除服务商", tint = c.text2, onClick = onDelete)
         }
         if (p.kind == "custom" || p.baseUrl != preset.baseUrl || preset.baseUrl.isEmpty()) {
-            var url by remember(p.id) { mutableStateOf(p.baseUrl) }
-            OutlinedTextField(url, { url = it }, label = { Text("接口地址") }, placeholder = { Text(if (preset.baseUrl.isEmpty()) "https://…/v1" else preset.baseUrl) }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth(),
-                trailingIcon = { if (url.trim() != p.baseUrl) TextButton({ state.setProviderBaseUrl(p.id, url) }) { Text("保存", color = c.text) } })
+            SettingsTextField("接口地址", p.baseUrl, p.id, if (preset.baseUrl.isEmpty()) "https://…/v1" else preset.baseUrl) { state.setProviderBaseUrl(p.id, it) }
         } else Text(p.baseUrl, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(bottom = 8.dp))
-        KeyField(if (preset.keyOptional) "API 密钥（可留空）" else "API 密钥", state.providerKey(p.id), if (preset.keyOptional) "本地服务通常不用填" else "sk-...") { state.setProviderKey(p.id, it) }
+        KeyField(if (preset.keyOptional) "API 密钥（可留空）" else "API 密钥", state.providerKey(p.id), if (preset.keyOptional) "本地服务通常不用填" else "sk-...", "key-" + p.id) { state.setProviderKey(p.id, it) }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             YButton(if (fetching) "正在拉取…" else "拉取模型", Modifier.weight(1f), kind = ButtonKind.SECONDARY, enabled = !fetching, icon = Icons.Default.Refresh, onClick = onFetch)
-            YButton("手动添加", kind = ButtonKind.GHOST, icon = Icons.Default.Edit, onClick = onManual)
+            YButton("手动添加", kind = ButtonKind.SECONDARY, icon = Icons.Default.Edit, compact = true, onClick = onManual)
         }
         if (p.models.isNotEmpty()) Row(Modifier.fillMaxWidth().clickable(onClick = onManage).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("已有 " + p.models.size + " 个模型", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.weight(1f))
@@ -137,18 +134,54 @@ private fun ProviderCard(state: AppState, p: AiProvider, fetching: Boolean, onRe
     }
 }
 
-/** 密钥输入：显示已保存（脱敏），输入新值点「保存」。 */
+/** 密钥输入（与 ai-flashcards KeyField 一致）：已保存的密钥以圆点显示，右侧眼睛切换明文；输入即保存，清空即删除。 */
 @Composable
-fun KeyField(label: String, saved: String, hint: String, onSave: (String) -> Unit) {
+fun KeyField(label: String, saved: String, hint: String, key: Any, onSave: (String) -> Unit) {
     val c = LocalYejian.current
-    var input by remember(saved) { mutableStateOf("") }
-    OutlinedTextField(input, { input = it }, label = { Text(label) }, placeholder = { Text(if (saved.isNotEmpty()) "已保存 " + Masking.mask(saved) else hint) }, singleLine = true,
-        visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
-        trailingIcon = { if (input.isNotBlank()) TextButton({ onSave(input); input = "" }) { Text("保存", color = c.text) } })
+    var text by remember(key) { mutableStateOf(saved) }
+    var obscure by remember(key) { mutableStateOf(true) }
+    OutlinedTextField(text, { text = it; onSave(it) }, label = { Text(label) }, placeholder = { Text(hint) }, singleLine = true,
+        visualTransformation = if (obscure) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+        trailingIcon = { IconButton({ obscure = !obscure }) { Icon(if (obscure) YIcons.Visibility else YIcons.VisibilityOff, if (obscure) "显示密钥" else "隐藏密钥", Modifier.size(20.dp), tint = c.text2) } })
+}
+
+/** 地址等文本设置：输入即保存（ai-flashcards settingsTextField）。 */
+@Composable
+fun SettingsTextField(label: String, value: String, key: Any, hint: String? = null, onChange: (String) -> Unit) {
+    var text by remember(key) { mutableStateOf(value) }
+    OutlinedTextField(text, { text = it; onChange(it) }, label = { Text(label) }, placeholder = hint?.let { h -> { Text(h) } }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+}
+
+/** 测试行（ai-flashcards ConnTestRow）：整宽带边框按钮，结果直接显示在下方，不弹窗；失败时可复制脱敏诊断。 */
+@Composable
+fun ConnTestRow(label: String = "测试", resetKey: Any? = null, run: suspend () -> ConnResult) {
+    val c = LocalYejian.current
+    val scope = rememberCoroutineScope()
+    val clip = LocalClipboardManager.current
+    var running by remember { mutableStateOf(false) }
+    var result by remember(resetKey) { mutableStateOf<ConnResult?>(null) }
+    var copied by remember(result) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        YButton(if (running) "正在测试…" else label, Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, enabled = !running, icon = YIcons.NetworkCheck) {
+            running = true; result = null
+            scope.launch { val r = runCatching { run() }.getOrElse { ConnTest.network(it) }; result = r; running = false }
+        }
+        result?.let { r ->
+            Row(Modifier.padding(start = 4.dp, top = 8.dp, end = 4.dp), verticalAlignment = Alignment.Top) {
+                Icon(if (r.ok) Icons.Default.CheckCircle else Icons.Default.Warning, null, Modifier.size(18.dp), tint = if (r.ok) c.text else c.warn)
+                Spacer(Modifier.width(6.dp))
+                Text(r.message, style = MaterialTheme.typography.bodySmall, color = if (r.ok) c.text else c.warn)
+            }
+            if (!r.ok) YButton(if (copied) "已复制" else "复制脱敏诊断", Modifier.padding(top = 8.dp), kind = ButtonKind.SECONDARY, compact = true) {
+                clip.setText(AnnotatedString("页间 AI 测试诊断\n项目：" + label + "\n地址：" + Diagnostics.redact(r.target) + "\nHTTP：" + (r.httpCode?.toString() ?: "无") + "\n结果：" + r.message)); copied = true }
+        }
+    }
 }
 
 @Composable
-private fun UseRow(state: AppState, u: AiUse, v: Int, onPick: () -> Unit, onTest: () -> Unit) {
+private fun UseRow(state: AppState, u: AiUse, v: Int, onPick: () -> Unit) {
     val c = LocalYejian.current
     val book = state.aiBook
     val r = remember(v) { book.resolved(u) }
@@ -175,10 +208,8 @@ private fun UseRow(state: AppState, u: AiUse, v: Int, onPick: () -> Unit, onTest
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 spec.levels.forEach { l -> YChip(l.label, current == l.id) { book.setReasoning(u, provider.id, r.model, l.id); state.saveAiBook() } }
             }
-            if (stored == null) Caption("没改过时不发送思考参数，由服务商按默认处理。", Modifier.padding(top = 4.dp))
         }
         if (r.follow && spec != null) Caption("思考强度跟随通用文本模型的设置。", Modifier.padding(top = 8.dp))
-        if (r.model.isNotEmpty()) TextButton(onTest, Modifier.heightIn(min = 48.dp)) { Text("测试能不能用", color = c.text) }
     }
 }
 
@@ -241,7 +272,7 @@ private fun ModelListSheet(state: AppState, providerId: String, v: Int, onDismis
 }
 
 @Composable
-private fun ModelEditDialog(state: AppState, providerId: String, modelId: String?, onDismiss: () -> Unit, onTest: (String) -> Unit) {
+private fun ModelEditDialog(state: AppState, providerId: String, modelId: String?, onDismiss: () -> Unit) {
     val c = LocalYejian.current
     val p = state.aiBook.providerById(providerId) ?: return
     var id by remember { mutableStateOf(modelId.orEmpty()) }
@@ -250,10 +281,8 @@ private fun ModelEditDialog(state: AppState, providerId: String, modelId: String
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(id, { id = it }, label = { Text("模型 ID") }, placeholder = { Text("例如 deepseek-flash") }, singleLine = true, enabled = modelId == null, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(nick, { nick = it }, label = { Text("昵称（可不填）") }, placeholder = { Text("例如 我的 DeepSeek") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton({ onTest(id.trim()) }, Modifier.heightIn(min = 48.dp), enabled = id.isNotBlank()) { Text("测试能不能用", color = c.text) }
-                if (modelId != null) TextButton({ state.aiBook.removeModel(providerId, modelId); state.saveAiBook(); onDismiss() }, Modifier.heightIn(min = 48.dp)) { Text("删除这个模型", color = c.warn) }
-            }
+            if (id.isNotBlank()) ConnTestRow("测试能不能用", resetKey = id) { state.testModel(providerId, id.trim()) }
+            if (modelId != null) YButton("删除这个模型", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = Icons.Default.Delete) { state.aiBook.removeModel(providerId, modelId); state.saveAiBook(); onDismiss() }
         } },
         confirmButton = { TextButton({ state.aiBook.addModel(providerId, id, nick); state.saveAiBook(); onDismiss() }, Modifier.heightIn(min = 48.dp), enabled = id.isNotBlank()) { Text(if (modelId == null) "添加" else "保存", color = c.text) } },
         dismissButton = { TextButton(onDismiss, Modifier.heightIn(min = 48.dp)) { Text("取消", color = c.text2) } })
@@ -321,7 +350,7 @@ fun ConnTestSheet(title: String, run: suspend () -> ConnResult, onClose: () -> U
 
 /** AI 联网：与 ai-flashcards 的 AI 联网块一致——总开关、深度 / 联网搜索两张模式卡、联网模型选择卡。 */
 @Composable
-private fun WebGroup(state: AppState, v: Int, onPick: () -> Unit, onTest: () -> Unit, onChange: () -> Unit) {
+private fun WebGroup(state: AppState, v: Int, onPick: () -> Unit, onChange: () -> Unit) {
     val c = LocalYejian.current
     val book = state.aiBook
     val on = remember(v) { book.data.webSearch }
@@ -331,7 +360,7 @@ private fun WebGroup(state: AppState, v: Int, onPick: () -> Unit, onTest: () -> 
     val shown = provider?.labelOf(r.model) ?: r.model
     @Composable fun modeCard(m: String, title: String, sub: String, modifier: Modifier) {
         val sel = on && mode == m
-        Column(modifier.heightIn(min = 64.dp).background(if (sel) c.text else c.surface, RoundedCornerShape(Radii.control)).clickable(enabled = on) { book.setWebMode(m); onChange() }.padding(horizontal = 12.dp, vertical = 10.dp),
+        Column(modifier.heightIn(min = 64.dp).background(if (sel) c.text else c.surface, RoundedCornerShape(Radii.control)).border(1.dp, if (sel) c.text else c.line, RoundedCornerShape(Radii.control)).clickable(enabled = on) { book.setWebMode(m); onChange() }.padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Text(title, fontWeight = FontWeight.Bold, color = if (sel) c.bg else c.text)
             Text(sub, style = MaterialTheme.typography.labelSmall, color = if (sel) c.bg else c.text2)
@@ -359,6 +388,5 @@ private fun WebGroup(state: AppState, v: Int, onPick: () -> Unit, onTest: () -> 
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2)
             }
         }
-        if (r.model.isNotEmpty()) TextButton(onTest, Modifier.heightIn(min = 48.dp)) { Text("测试能不能用", color = c.text) }
     }
 }

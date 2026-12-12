@@ -41,6 +41,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val banks = app.yejian.english.domain.vocab.BankRegistry()
     /** 内置词典 / 考试词表加载完成后为 true。 */
     val dictReady = MutableStateFlow(false)
+    /** 设置的二级页面全屏显示（隐藏底部导航），与 ai-flashcards 一致。 */
+    val settingsSubPage = MutableStateFlow(false)
     val bankImporter = app.yejian.english.domain.vocab.PersonalBankImporter(banks)
     val policy = app.yejian.english.domain.strategy.CrossSourcePolicy()
     val backupCodec = app.yejian.english.domain.backup.BackupCodec()

@@ -15,8 +15,8 @@ android {
         applicationId = "app.yejian.english"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.0.3"
+        versionCode = 4
+        versionName = "1.0.4"
     }
 
     buildTypes {
@@ -41,6 +41,7 @@ android {
     testOptions {
         unitTests.all { it.useJUnitPlatform() }
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -74,9 +75,17 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(platform(libs.junit.bom))
+    testImplementation(platform(libs.compose.bom))
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation("com.squareup.okhttp3:mockwebserver3:5.5.1")
     testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")
+    // 截图：Robolectric 在 JVM 上渲染 Compose（不需要模拟器）
+    testImplementation("org.robolectric:robolectric:4.16")
+    testImplementation("junit:junit:4.13.2")
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("androidx.test:core:1.7.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

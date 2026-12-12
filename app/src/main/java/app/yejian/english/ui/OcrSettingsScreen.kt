@@ -1,6 +1,8 @@
 package app.yejian.english.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -27,7 +29,7 @@ fun OcrSettingsScreen(state: AppState, onBack: () -> Unit) {
     val modes = remember(v) { book.ocrModes }
     val ocr = remember(v) { book.data.ocr }
     val batch = remember(v) { book.data.ocrBatchPages }
-    var testing by remember { mutableStateOf<Pair<String, suspend () -> ConnResult>?>(null) }
+    var advanced by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     BackHandler(onBack = onBack)
     Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -63,22 +65,22 @@ fun OcrSettingsScreen(state: AppState, onBack: () -> Unit) {
                 }
                 Text(if (modes.size > 1) "已开启混合模式：文字很少的页或带图注的页用版面模式，其余页用文字模式。" else if (modes.first() == OcrModes.RICH) "全部页面用版面模式，保留图表和插图位置。" else "全部页面用文字模式，适合纯文字教材。两个都选可开启混合模式。",
                     style = MaterialTheme.typography.bodySmall, color = c.text, modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
-                UrlField("接口地址", ocr.baseUrl) { book.data = book.data.copy(ocr = ocr.copy(baseUrl = it)); state.saveAiBook() }
-                Spacer(Modifier.height(8.dp))
-                KeyField("OCR 密钥（留空则使用默认模型的密钥）", if (ocr.ownKey) state.ocrKey() else "", "sk-...") { state.setOcrKey(it) }
-                if (ocr.ownKey) TextButton({ state.setOcrKey("") }, Modifier.heightIn(min = 48.dp)) { Text("清除 OCR 密钥，改用默认模型的密钥", color = c.text2) }
-                TextButton({ testing = "测试 OCR" to { state.testOcr() } }, Modifier.heightIn(min = 48.dp)) { Text("测试 OCR", color = c.text) }
-                Caption("测试会传一页很小的文件给 OCR，只试能不能用。")
+                KeyField("OCR 密钥（留空则使用默认模型的密钥）", if (ocr.ownKey) state.ocrKey() else "", "sk-...", "ocr-key") { state.setOcrKey(it) }
+                AdvancedRow(advanced) { advanced = !advanced }
+                if (advanced) SettingsTextField("接口地址", ocr.baseUrl, "ocr-url", "https://api.deepseek.com/v1") { u -> book.data = book.data.copy(ocr = book.data.ocr.copy(baseUrl = u.trim())); state.saveAiBook() }
+                Spacer(Modifier.height(4.dp))
+                ConnTestRow("测试 OCR", resetKey = modes) { state.testOcr() }
+                Caption("测试会传一页很小的文件给 OCR，只试能不能用。", Modifier.padding(top = 4.dp))
             }
             OcrProvider.kimi -> YCard {
                 Text("Kimi 文件解析", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text("上传后由 Kimi 抽取文字（目前免费），支持 PDF 和 Word。PDF 每批的文字会记在该批首页；Word 按标题切成小节。", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
-                UrlField("接口地址", ocr.kimiBaseUrl) { book.data = book.data.copy(ocr = ocr.copy(kimiBaseUrl = it)); state.saveAiBook() }
-                Spacer(Modifier.height(8.dp))
-                KeyField("Kimi API 密钥（留空则使用 Kimi 服务商的密钥）", if (ocr.kimiOwnKey) state.kimiKey() else "", "sk-...") { state.setKimiKey(it) }
-                if (ocr.kimiOwnKey) TextButton({ state.setKimiKey("") }, Modifier.heightIn(min = 48.dp)) { Text("清除 Kimi 密钥，改用 Kimi 服务商的密钥", color = c.text2) }
-                TextButton({ testing = "测试 Kimi 文件解析" to { state.testKimi() } }, Modifier.heightIn(min = 48.dp)) { Text("测试连接", color = c.text) }
-                Caption("测试会传一个很小的文本文件，试完就删掉。")
+                KeyField("Kimi API 密钥（留空则使用 Kimi 服务商的密钥）", if (ocr.kimiOwnKey) state.kimiKey() else "", "sk-...", "kimi-key") { state.setKimiKey(it) }
+                AdvancedRow(advanced) { advanced = !advanced }
+                if (advanced) SettingsTextField("接口地址", ocr.kimiBaseUrl, "kimi-url", "https://api.moonshot.cn/v1") { u -> book.data = book.data.copy(ocr = book.data.ocr.copy(kimiBaseUrl = u.trim())); state.saveAiBook() }
+                Spacer(Modifier.height(4.dp))
+                ConnTestRow("测试连接") { state.testKimi() }
+                Caption("测试会传一个很小的文本文件，试完就删掉。", Modifier.padding(top = 4.dp))
             }
             OcrProvider.local -> YCard {
                 Text("直接读取 PDF 自带的文字层，不花钱、不联网；扫描版 PDF 没有文字层，读不出内容，公式也可能变成普通字符。不支持 Word：上传的 Word 会提示切换到 DeepSeek OCR 或 Kimi。", style = MaterialTheme.typography.bodyMedium, color = c.text2)
@@ -96,13 +98,17 @@ fun OcrSettingsScreen(state: AppState, onBack: () -> Unit) {
         }
         Spacer(Modifier.height(40.dp))
     }
-    testing?.let { (t, run) -> ConnTestSheet(t, run) { testing = null } }
 }
 
+/** 「高级设置（接口地址）」：带边框的可展开行。 */
 @Composable
-private fun UrlField(label: String, value: String, onSave: (String) -> Unit) {
+private fun AdvancedRow(open: Boolean, onToggle: () -> Unit) {
     val c = LocalYejian.current
-    var url by remember(value) { mutableStateOf(value) }
-    OutlinedTextField(url, { url = it }, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-        trailingIcon = { if (url.trim() != value) TextButton({ onSave(url.trim()) }) { Text("保存", color = c.text) } })
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 48.dp)
+        .border(1.dp, c.line, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).clickable(onClick = onToggle).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Default.Settings, null, Modifier.size(18.dp), tint = c.text2); Spacer(Modifier.width(8.dp))
+        Text("高级设置（接口地址）", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = c.text)
+        Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, tint = c.text2)
+    }
 }

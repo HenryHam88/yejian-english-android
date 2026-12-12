@@ -41,8 +41,9 @@ fun AppRoot(state: AppState) {
     val sp = openSpace
     if (top == Top.ARTICLES && sp != null) { SpaceDetailScreen(state, sp, onBack = { openSpace = null }, onImport = { t -> importTarget = t; importing = true }, onOpen = { openArticle = it }); return }
     val importInbox = { importTarget = app.yejian.english.domain.space.DEFAULT_SPACE_ID; importing = true }
+    val settingsSub by state.settingsSubPage.collectAsState()
     Scaffold(containerColor = c.bg, bottomBar = {
-        NavigationBar(containerColor = c.bg, tonalElevation = 0.dp) {
+        if (!(top == Top.SETTINGS && settingsSub)) NavigationBar(containerColor = c.bg, tonalElevation = 0.dp) {
             Top.entries.forEach { t ->
                 val icon = when (t) { Top.TODAY -> Icons.Default.Home; Top.ARTICLES -> Icons.AutoMirrored.Filled.List; Top.VOCAB -> Icons.Default.Star; Top.SETTINGS -> Icons.Default.Settings }
                 NavigationBarItem(selected = top == t, onClick = { top = t }, icon = { Icon(icon, null) }, label = { Text(t.zh) },
