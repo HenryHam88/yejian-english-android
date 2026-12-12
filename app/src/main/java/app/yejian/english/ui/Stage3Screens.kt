@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
@@ -34,14 +35,23 @@ fun PracticeHub(state: AppState, article: Article) {
     var fullText by remember { mutableStateOf(true) }
     var session by remember(article.id) { mutableStateOf<PracticeSession<Any>?>(null) }
     var tick by remember { mutableIntStateOf(0) }
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PracticeKind.entries.forEach { k -> FilterChip(kind == k, { kind = k; session = null }, { Text(k.zh) }, Modifier.heightIn(min = 48.dp)) } }
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(1, 3, 5).forEach { n -> FilterChip(count == n, { count = n }, { Text("$n 题") }, Modifier.heightIn(min = 48.dp)) }
-        Difficulty.entries.forEach { d -> FilterChip(diff == d, { diff = d }, { Text(mapOf(Difficulty.EASY to "易", Difficulty.MEDIUM to "中", Difficulty.HARD to "难")[d]!!) }, Modifier.heightIn(min = 48.dp)) } }
-    if (kind == PracticeKind.READING) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(fullText, { fullText = true }, { Text("全文") }, Modifier.heightIn(min = 48.dp))
-        FilterChip(!fullText, { fullText = false }, { Text("仅第 1 段") }, Modifier.heightIn(min = 48.dp)) }
+    PracticeKind.entries.forEach { k ->
+        Spacer(Modifier.height(8.dp))
+        YCard(onClick = { kind = k; session = null }, emphasized = kind == k, padding = 14.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text(k.zh, style = MaterialTheme.typography.titleMedium)
+                    Text(when (k) { PracticeKind.PARAPHRASE -> "用 AI 新例句考本文卡片的同一义项"; PracticeKind.ERROR_RETRY -> "针对翻译批改中的错因出新句再练"; PracticeKind.READING -> "主旨 / 细节 / 推断，答后回到原文证据" }, style = MaterialTheme.typography.bodySmall, color = LocalYejian.current.text2) }
+                if (kind == k) Pill("已选", Tone.STRONG)
+            }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    Text("题数", style = MaterialTheme.typography.labelSmall, color = LocalYejian.current.text2)
+    Segmented(listOf(1 to "1 题", 3 to "3 题", 5 to "5 题"), count, { count = it })
+    Spacer(Modifier.height(8.dp)); Text("难度", style = MaterialTheme.typography.labelSmall, color = LocalYejian.current.text2)
+    Segmented(listOf(Difficulty.EASY to "易", Difficulty.MEDIUM to "中", Difficulty.HARD to "难"), diff, { diff = it })
+    if (kind == PracticeKind.READING) { Spacer(Modifier.height(8.dp)); Text("范围", style = MaterialTheme.typography.labelSmall, color = LocalYejian.current.text2)
+        Segmented(listOf(true to "全文", false to "仅第 1 段"), fullText, { fullText = it }) }
     val articleCards = state.book.cards.values.filter { card -> card.occurrences.any { it.articleId == article.id } }
     PrimaryButton("练一下", Modifier.fillMaxWidth().padding(top = 8.dp)) {
         val covered = if (fullText) article.current.paragraphs.map { it.id }.toSet() else setOf(article.current.paragraphs.first().id)
@@ -73,7 +83,8 @@ private fun QuestionCard(state: AppState, article: Article, s: PracticeSession<A
         val a = s.answer(qid, when (kind) { PracticeKind.READING -> AttemptKind.READING; PracticeKind.PARAPHRASE -> AttemptKind.NEW_SENTENCE; else -> AttemptKind.ERROR_RETEST }, ok,
             readingType = rt, full = if (rt != null) s.request.scopeIds.size == article.current.paragraphs.size else null, now = System.currentTimeMillis())
         state.addAttempt(a) }
-    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+    Spacer(Modifier.height(10.dp))
+    YCard {
         when (q) {
             is ReadingQuestion -> {
                 Caption(q.type.zh + "题"); Text(q.stem, style = MaterialTheme.typography.titleMedium)
@@ -103,7 +114,6 @@ private fun QuestionCard(state: AppState, article: Article, s: PracticeSession<A
         if (result == false) Caption("答错只生成加练建议，需在下方确认后才执行。")
         TextButton({ s.reportProblem(qid, "用户报错")?.let { v -> state.addAttempt(v) }; onChange() }) { Text("题目有问题，换一题（不计错）", color = c.text2) }
     }
-    Hairline()
 }
 
 // ———————————— A41–A43 学习小结 ————————————
@@ -112,13 +122,16 @@ fun StatsScreen(state: AppState, onBack: () -> Unit) {
     var range by remember { mutableStateOf(StatRange.WEEK) }
     var drill by remember { mutableStateOf<Metric?>(null) }
     val today = LocalDate.now()
-    val (from, to) = Ranges.of(range, today, today.minusDays(13) to today)
-    val eng = remember(range) { StatsEngine(state.statEvents()) }   // 只读：不建卡、不发起付费任务
+    var custom by remember { mutableStateOf(today.minusDays(13) to today) }
+    var picking by remember { mutableStateOf(false) }
+    val (from, to) = Ranges.of(range, today, custom)
+    val eng = remember(range, custom) { StatsEngine(state.statEvents()) }
+    if (picking) CustomRangeDialog(custom, { custom = it; range = StatRange.CUSTOM; picking = false }) { picking = false }   // 只读：不建卡、不发起付费任务
     Column(Modifier.verticalScroll(rememberScrollState())) {
         TextButton(onBack) { Text("← 返回", color = LocalYejian.current.text) }
         PageTitle("学习小结")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatRange.entries.forEach { r -> FilterChip(range == r, { range = r; drill = null }, { Text(r.zh + if (r == StatRange.CUSTOM) "(近14天)" else "") }, Modifier.heightIn(min = 48.dp)) } }
+            StatRange.entries.forEach { r -> FilterChip(range == r, { drill = null; if (r == StatRange.CUSTOM) picking = true else range = r }, { Text(if (r == StatRange.CUSTOM && range == r) custom.first.toString().substring(5) + " – " + custom.second.toString().substring(5) else r.zh) }, Modifier.heightIn(min = 48.dp)) } }
         Caption("$from 至 $to · 示例、已撤销与报错作废记录不计入")
         val due = eng.due(from, to)
         SectionTitle("复习"); Text("到期 " + due.dueCards + " · 完成 " + due.completedCards + " · 重学 " + due.relearnCount, style = MaterialTheme.typography.bodyLarge)
@@ -129,83 +142,6 @@ fun StatsScreen(state: AppState, onBack: () -> Unit) {
             Text(m.name, style = MaterialTheme.typography.bodyLarge); Caption(m.display) }; Hairline() }
         drill?.let { m -> SectionTitle("依据：" + m.name); m.evidence.take(30).forEach { Caption(it) } }
         Spacer(Modifier.height(32.dp))
-    }
-}
-
-// ———————————— A21–A26 AI 服务 ————————————
-@Composable
-fun AiServicesScreen(state: AppState, onBack: () -> Unit) {
-    val c = LocalYejian.current
-    val v by state.aiVersion.collectAsState()
-    var editing by remember { mutableStateOf<ServiceConfig?>(null) }
-    var keyInput by remember { mutableStateOf("") }
-    var confirmTest by remember { mutableStateOf<TestPlan?>(null) }
-    var msg by remember { mutableStateOf<String?>(null) }
-    val clip = LocalClipboardManager.current
-    val tester = remember { CapabilityTester(state.vault) }
-    Column(Modifier.verticalScroll(rememberScrollState())) {
-        TextButton(onBack) { Text("← 返回", color = c.text) }
-        PageTitle("AI 服务")
-        Caption("密钥仅保存在本机 Android Keystore，界面只显示掩码，不进入备份、日志或诊断。默认要求 HTTPS。")
-        Capability.entries.forEach { cap ->
-            SectionTitle(cap.zh)
-            val list = remember(v) { state.aiCenter.all().filter { it.capability == cap } }
-            if (list.isEmpty()) Caption("未配置")
-            list.forEach { cfg ->
-                val st = state.aiCenter.status(cfg.id)
-                Column(Modifier.fillMaxWidth().clickable { editing = cfg; keyInput = "" }.padding(vertical = 8.dp)) {
-                    Text(cfg.name + (if (!cfg.enabled) "（已停用）" else ""), style = MaterialTheme.typography.bodyLarge)
-                    Caption(runCatching { UrlResolver.resolve(cfg).toString() }.getOrElse { "地址无效：" + it.message } + " · " + cfg.model + " · 密钥 " + Masking.mask(cfg.credentialRef?.let { state.vault.get(it) }) + " · " + st.status.zh)
-                }
-                Hairline()
-            }
-            QuietButton("添加" + cap.zh + "配置") { editing = ServiceConfig("cfg-" + cap.name.lowercase() + "-" + System.currentTimeMillis(), cap, cap.zh + "服务", "https://"); keyInput = "" }
-        }
-        msg?.let { Caption(it, Modifier.padding(top = 8.dp)) }
-        Spacer(Modifier.height(32.dp))
-    }
-    editing?.let { e0 ->
-        var e by remember(e0.id) { mutableStateOf(e0) }
-        val affected = state.aiCenter.affectedTasks(e.id)
-        AlertDialog({ editing = null }, containerColor = c.surface, title = { Text(e.capability.zh + "配置") }, text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-            if (affected.size > 1) Warn("这条配置被共用：" + affected.joinToString("、") + "。修改会影响它们，可先「复制为新配置」。")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { FilterChip(!e.advanced, { e = e.copy(advanced = false) }, { Text("基础") }); FilterChip(e.advanced, { e = e.copy(advanced = true) }, { Text("高级") }) }
-            OutlinedTextField(e.name, { e = e.copy(name = it) }, label = { Text("名称") }, singleLine = true)
-            OutlinedTextField(e.baseUrl, { e = e.copy(baseUrl = it) }, label = { Text("服务地址（含端口与路径前缀）") }, singleLine = true)
-            OutlinedTextField(e.model, { e = e.copy(model = it) }, label = { Text("模型") }, singleLine = true)
-            OutlinedTextField(keyInput, { keyInput = it }, label = { Text("密钥（" + Masking.mask(e.credentialRef?.let { state.vault.get(it) }) + "）") }, singleLine = true,
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
-            if (e.advanced) {
-                OutlinedTextField(e.path, { e = e.copy(path = it) }, label = { Text("接口路径") }, singleLine = true)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { EndpointMode.entries.forEach { m -> FilterChip(e.mode == m, { e = e.copy(mode = m) }, { Text(if (m == EndpointMode.FULL_ENDPOINT) "完整端点" else "地址+路径") }) } }
-                if (e.capability == Capability.TEXT) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ThinkingMode.entries.forEach { m -> FilterChip(e.thinking == m, { e = e.copy(thinking = m) }, { Text(mapOf(ThinkingMode.FOLLOW to "思考:跟随", ThinkingMode.OFF to "关", ThinkingMode.ON to "开")[m]!!) }) } }
-            }
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Switch(e.enabled, { e = e.copy(enabled = it) }); Text(" 启用") }
-            val chk = runCatching { state.vault.checkFor(e) }.getOrNull()
-            if (chk is CredentialCheck.NeedsRebind) Warn("主机或端口已从 " + chk.from + " 改为 " + chk.to + "：请重新输入密钥绑定。")
-        } }, confirmButton = { Column {
-            TextButton({
-                val bad = runCatching { UrlResolver.resolve(e) }.exceptionOrNull()
-                if (bad != null) msg = "未保存：" + bad.message else {
-                    var cfg = e
-                    if (keyInput.isNotBlank()) { val ref = cfg.credentialRef ?: ("cred:" + cfg.id); state.vault.put(ref, keyInput, UrlResolver.hostKey(cfg)); cfg = cfg.copy(credentialRef = ref) }
-                    state.saveAiConfig(cfg); editing = null; msg = "已保存。关键字段变化会把旧测试结果标为「需重测」。" } }) { Text("保存", color = c.text) }
-            TextButton({ confirmTest = runCatching { tester.plan(e) }.getOrNull(); if (confirmTest == null) msg = "地址无效，无法测试" }) { Text("测试…", color = c.text) }
-            TextButton({ state.saveAiConfig(e); val n = state.aiCenter.copyAddress(e.id, e.id + "-copy", e.capability); state.saveAiConfig(n); editing = null }) { Text("复制为新配置", color = c.text) }
-            TextButton({ clip.setText(AnnotatedString(Diagnostics.report(e, null, null, e.credentialRef?.let { state.vault.get(it) }))); msg = "已复制脱敏诊断" }) { Text("复制诊断（已脱敏）", color = c.text2) }
-        } }, dismissButton = { TextButton({ editing = null }) { Text("取消", color = c.text2) } })
-    }
-    confirmTest?.let { p ->
-        AlertDialog({ confirmTest = null }, containerColor = c.surface, title = { Text("确认发起测试？") },
-            text = { Text("目标：" + p.target + "\n样例：" + p.sample + "\n费用：" + p.cost) },
-            confirmButton = { TextButton({ confirmTest = null; val cfg = p.config
-                state.viewModelScope.launch {
-                    val out = when (cfg.capability) {
-                        Capability.TEXT -> tester.testText(cfg); Capability.VISION -> tester.testVision(cfg, TestAssets.redTrianglePngBase64)
-                        Capability.OCR -> tester.testOcr(cfg, TestAssets.ocrPdf()); Capability.IMAGE -> tester.testImage(cfg, pollDelayMs = 2000, maxPolls = 60); Capability.WEB -> tester.testWeb(cfg) }
-                    state.aiCenter.recordTest(cfg.id, TestRecord(out.status, cfg.fingerprint, out.detail, out.subItems)); state.aiVersion.value++
-                    msg = cfg.name + "：" + out.status.zh + " · " + out.detail + (out.failure?.let { " · 建议：" + it.advice } ?: "") } }) { Text("开始测试", color = c.text) } },
-            dismissButton = { TextButton({ confirmTest = null }) { Text("取消", color = c.text2) } })
     }
 }
 
@@ -226,14 +162,18 @@ fun PromptsScreen(state: AppState, onBack: () -> Unit) {
                     Text(x.zh, style = MaterialTheme.typography.bodyLarge); Caption("当前 v" + state.prompts.active(x).version + if (state.prompts.active(x).builtin) "（内置）" else "（自定义）") }; Hairline() } }
         } else key(tick) {
             PageTitle(t.zh)
-            var text by remember(t) { mutableStateOf(state.prompts.active(t).text) }
+            var tf by remember(t) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(state.prompts.active(t).text)) }
+            val text = tf.text
             var note by remember { mutableStateOf<String?>(null) }
             var style by remember { mutableStateOf(state.prompts.active(t).basic.style) }
             SectionTitle("基础")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Style.entries.forEach { s -> FilterChip(style == s, { style = s }, { Text(s.zh) }, Modifier.heightIn(min = 48.dp)) } }
             SectionTitle("高级")
-            Caption("可用变量：" + t.vars.joinToString(" ") { "{{" + it + "}}" })
-            OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp), textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
+            Caption("点变量胶囊插入到光标处（仅白名单变量，按纯文本替换）")
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                t.vars.forEach { vn -> AssistChip({ val ins = "{{" + vn + "}}"; val st = tf.selection.start; val en = tf.selection.end
+                    tf = androidx.compose.ui.text.input.TextFieldValue(tf.text.substring(0, st) + ins + tf.text.substring(en), androidx.compose.ui.text.TextRange(st + ins.length)) }, { Text("{{" + vn + "}}", fontFamily = FontFamily.Monospace) }, Modifier.heightIn(min = 48.dp)) } }
+            OutlinedTextField(tf, { tf = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp), textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
             when (val chk = TemplateEngine.check(t, text)) { TemplateCheck.Ok -> Caption("校验通过"); is TemplateCheck.UnknownVars -> Warn("未知变量：" + chk.vars.joinToString()); is TemplateCheck.Invalid -> Warn(chk.reason) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 QuietButton("保存为新版本") { val (nv, chk) = state.prompts.saveDraft(t, text, BasicOptions(style = style)); note = if (nv != null) "已保存 v" + nv.version + "（待试运行）" else "未保存：" + chk; state.savePrompts(); }
@@ -244,11 +184,48 @@ fun PromptsScreen(state: AppState, onBack: () -> Unit) {
                 QuietButton("试运行（替身）") { state.prompts.markTrialResult(t, latest.version, structureOk = true); note = "v" + latest.version + " 试运行结构合格，可启用"; state.savePrompts() }
                 QuietButton("启用") { note = if (state.prompts.activate(t, latest.version)) "已启用 v" + latest.version + "（缓存按版本隔离）" else "需先试运行通过"; state.savePrompts() } }
             note?.let { Caption(it) }
+            val diff = remember(text, t, tick) { TemplateEngine.diff(state.prompts.active(t).text, text) }
+            if (diff.isNotEmpty()) { SectionTitle("与当前生效版本的差异")
+                YCard(padding = 12.dp) { diff.take(40).forEach { l -> Text(l, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = if (l.startsWith("-")) c.warn else c.text) } } }
             SectionTitle("版本历史（只追加，不改写）")
             state.prompts.versions(t).sortedByDescending { it.version }.forEach { pv -> Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Caption("v" + pv.version + (if (pv.builtin) " 内置" else "") + (if (pv.validated) " · 已验证" else " · 未试运行") + (if (state.prompts.active(t).version == pv.version) " · 当前" else ""), Modifier.weight(1f))
                 TextButton({ if (state.prompts.activate(t, pv.version)) { state.savePrompts(); tick++ } }) { Text("回滚到此", color = c.text2) } }; Hairline() }
             Spacer(Modifier.height(32.dp))
         }
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CustomRangeDialog(init: Pair<LocalDate, LocalDate>, onPick: (Pair<LocalDate, LocalDate>) -> Unit, onDismiss: () -> Unit) {
+    val c = LocalYejian.current
+    val zone = java.time.ZoneOffset.UTC
+    val st = rememberDateRangePickerState(initialSelectedStartDateMillis = init.first.atStartOfDay(zone).toInstant().toEpochMilli(), initialSelectedEndDateMillis = init.second.atStartOfDay(zone).toInstant().toEpochMilli())
+    DatePickerDialog(onDismiss, confirmButton = { TextButton({ val a = st.selectedStartDateMillis; val b = st.selectedEndDateMillis ?: a
+        if (a != null && b != null) onPick(java.time.Instant.ofEpochMilli(a).atZone(zone).toLocalDate() to java.time.Instant.ofEpochMilli(b).atZone(zone).toLocalDate()) }, enabled = st.selectedStartDateMillis != null) { Text("确定", color = c.text) } },
+        dismissButton = { TextButton(onDismiss) { Text("取消", color = c.text2) } }) {
+        DateRangePicker(st, Modifier.weight(1f), title = { Text("自选起止日期", Modifier.padding(start = 24.dp, top = 16.dp)) })
+    }
+}
+
+/** 卡片背面的「换句考同义」快捷入口：AI 例句明确标注、按意思判对、答错只记录不改排期。 */
+@Composable
+fun ParaphraseQuick(state: AppState, card: app.yejian.english.domain.cards.StoredCard) {
+    val c = LocalYejian.current
+    var q by remember(card.id) { mutableStateOf<ParaphraseQuestion?>(null) }
+    var input by remember(card.id) { mutableStateOf("") }
+    var res by remember(card.id) { mutableStateOf<Boolean?>(null) }
+    if (q == null) { TextButton({ q = state.practiceAi.paraphrase(card) }, Modifier.heightIn(min = 48.dp)) { Text("换句考同义 →", color = c.text) }; return }
+    val qq = q!!
+    Spacer(Modifier.height(8.dp))
+    YCard(padding = 12.dp) {
+        Pill("AI 例句 · 非原文出处", Tone.ACCENT)
+        Text(qq.sentence, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif), modifier = Modifier.padding(vertical = 6.dp))
+        OutlinedTextField(input, { input = it }, label = { Text("这里 " + qq.point.headword + " 是什么意思？") }, singleLine = true, enabled = res == null, modifier = Modifier.fillMaxWidth())
+        if (res == null) TextButton({ val ok = MeaningJudge.judge(input, qq.acceptableMeanings); res = ok
+            state.addAttempt(PracticeAttempt("att:" + qq.id, qq.id, AttemptKind.NEW_SENTENCE, ok, false, true, epochMillis = System.currentTimeMillis())) }, Modifier.heightIn(min = 48.dp)) { Text("提交", color = c.text) }
+        else Text((if (res == true) "意思对了" else "意思不对") + " · 参考：" + qq.acceptableMeanings.first().replace("|", " / "), style = MaterialTheme.typography.bodySmall, color = c.text2)
     }
 }

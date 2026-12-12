@@ -99,6 +99,10 @@ class AiConfigCenter {
     val taskUses = HashMap<String, MutableSet<String>>() // configId -> tasks
 
     fun all(): List<ServiceConfig> = configs.values.toList()
+    fun taskDefaultOf(task: String): String? = taskDefault[task]
+    fun clearTaskDefault(task: String) { taskDefault.remove(task)?.let { id -> taskUses[id]?.remove(task) } }
+    fun capabilityDefaultOf(cap: Capability): String? = capabilityDefault[cap]
+    fun remove(id: String) { configs.remove(id); tests.remove(id); capabilityDefault.entries.removeIf { it.value == id }; taskDefault.entries.removeIf { it.value == id } }
     fun upsert(c: ServiceConfig) { configs[c.id] = c; if (capabilityDefault[c.capability] == null) capabilityDefault[c.capability] = c.id }
     fun setCapabilityDefault(cap: Capability, id: String) { capabilityDefault[cap] = id }
     fun setTaskDefault(task: String, id: String) { taskDefault[task] = id; taskUses.getOrPut(id) { mutableSetOf() } += task }

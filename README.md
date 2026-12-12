@@ -40,6 +40,8 @@ app/src/main/java/app/yejian/english/
 ```
 
 ## 视觉
+完整设计系统与 AI 配置交互说明见 **docs/UI-DESIGN.md**（参考 ham / proma-android / ai-flashcards 的设置原语、渠道配置与连接测试体验）。
+
 不使用旧原型绿色。浅色：纸白 #FAF9F6、正文炭黑 #181817、次级 #575652、细线 #E6E4DD、选词米砂 #EFE7D6、警示陶土 #B44C38（始终配图标+文字）。
 深色：炭墨 #131312、浮层 #1C1C1A、正文米白 #EDEDEA。英文正文衬线 21sp / 行高 1.65（可调）。
 

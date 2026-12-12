@@ -44,6 +44,21 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val practiceAi = app.yejian.english.ai.fake.FakePracticeAi()
     val practiceAttempts = MutableStateFlow<List<app.yejian.english.domain.practice.PracticeAttempt>>(emptyList())
     val aiVersion = MutableStateFlow(0)
+    val taskThinking = HashMap<String, app.yejian.english.ai.config.ThinkingMode>()
+    fun removeAiConfig(id: String) { aiCenter.remove(id); aiVersion.value++; viewModelScope.launch { repo.putKv("ai:cfg:" + id, "") } }
+    fun setCapabilityDefault(cap: app.yejian.english.ai.config.Capability, id: String) { aiCenter.setCapabilityDefault(cap, id); aiVersion.value++; viewModelScope.launch { repo.putKv("ai:default:" + cap.name, id) } }
+    fun setTaskOverride(task: String, id: String?) { if (id == null) aiCenter.clearTaskDefault(task) else aiCenter.setTaskDefault(task, id); aiVersion.value++; viewModelScope.launch { repo.putKv("ai:task:" + task, id ?: "") } }
+    fun setTaskThinking(task: String, m: app.yejian.english.ai.config.ThinkingMode) { taskThinking[task] = m; aiVersion.value++; viewModelScope.launch { repo.putKv("ai:taskthink:" + task, m.name) } }
+    var openTab = 0
+    private var tts: android.speech.tts.TextToSpeech? = null
+    /** 本机系统 TTS 发音（不联网、不外发）。 */
+    fun speak(text: String) { val t = tts ?: android.speech.tts.TextToSpeech(getApplication()) { st -> if (st == android.speech.tts.TextToSpeech.SUCCESS) tts?.let { it.language = java.util.Locale.US; it.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") } }.also { tts = it; return }
+        t.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") }
+    override fun onCleared() { tts?.shutdown(); super.onCleared() }
+    val readProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
+    val lastOpened = MutableStateFlow<String?>(null)
+    fun setReadProgress(id: String, f: Float) { if ((readProgress.value[id] ?: -1f) == f) return; readProgress.value = readProgress.value + (id to f); viewModelScope.launch { repo.putKv("pos:read:" + id, f.toString()) } }
+    fun markOpened(id: String) { lastOpened.value = id; viewModelScope.launch { repo.putKv("pos:last", id) } }
     val retryIssues = MutableStateFlow<List<Triple<app.yejian.english.domain.translation.Issue, String, String>>>(emptyList())
     fun saveAiConfig(c: app.yejian.english.ai.config.ServiceConfig) { aiCenter.upsert(c); aiVersion.value++
         viewModelScope.launch { repo.putKv("ai:cfg:" + c.id, kotlinx.serialization.json.Json.encodeToString(app.yejian.english.ai.config.ServiceConfig.serializer(), c)) } }
@@ -104,10 +119,15 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         prefs.value = ReadingPrefs(kv["serif"]?.toBoolean() ?: true, kv["size"]?.toIntOrNull() ?: 21, kv["lh"]?.toFloatOrNull() ?: 1.65f)
         kv["dark"]?.let { dark.value = it.toBooleanStrictOrNull() }
         lastExport.value = kv["lastExport"]
-        kv.filterKeys { it.startsWith("ai:cfg:") }.values.forEach { v -> runCatching { aiCenter.upsert(kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.ai.config.ServiceConfig.serializer(), v)) } }
+        kv.filterKeys { it.startsWith("pos:read:") }.forEach { (k, x) -> x.toFloatOrNull()?.let { readProgress.value = readProgress.value + (k.removePrefix("pos:read:") to it) } }
+        lastOpened.value = kv["pos:last"]
+        kv.filterKeys { it.startsWith("ai:cfg:") }.values.filter { it.isNotBlank() }.forEach { v -> runCatching { aiCenter.upsert(kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.ai.config.ServiceConfig.serializer(), v)) } }
         kv["prompt:center"]?.let { v -> runCatching { prompts.import(kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v)) } }
         kv["strategy:policy"]?.let { v -> runCatching { policy.import(v.lines().filter { it.isNotBlank() }) } }
         practiceAttempts.value = kv.filterKeys { it.startsWith("pos:attempt:") }.values.mapNotNull { v -> runCatching { kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.domain.practice.PracticeAttempt.serializer(), v) }.getOrNull() }
+        kv.filterKeys { it.startsWith("ai:default:") }.forEach { (k, id) -> runCatching { aiCenter.setCapabilityDefault(app.yejian.english.ai.config.Capability.valueOf(k.removePrefix("ai:default:")), id) } }
+        kv.filterKeys { it.startsWith("ai:task:") }.forEach { (k, id) -> if (id.isNotBlank()) aiCenter.setTaskDefault(k.removePrefix("ai:task:"), id) }
+        kv.filterKeys { it.startsWith("ai:taskthink:") }.forEach { (k, m) -> runCatching { taskThinking[k.removePrefix("ai:taskthink:")] = app.yejian.english.ai.config.ThinkingMode.valueOf(m) } }
         aiVersion.value++
         kv.filterKeys { it.startsWith("bank:") }.forEach { (k, v) -> runCatching {
             val entries = kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(app.yejian.english.domain.vocab.BankEntry.serializer()), v)

@@ -62,53 +62,6 @@ fun AppRoot(state: AppState) {
 @Composable fun PageTitle(t: String) { Text(t, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 24.dp, bottom = 12.dp).semantics { heading() }) }
 
 @Composable
-fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit) {
-    var stats by remember { mutableStateOf(false) }
-    if (stats) { StatsScreen(state) { stats = false }; return }
-    val articles by state.articles.collectAsState()
-    val v by state.cardsVersion.collectAsState()
-    val real = articles.filter { !it.isDemo }
-    Column(Modifier.verticalScroll(rememberScrollState())) {
-        PageTitle("今天")
-        if (real.isEmpty()) {
-            Text("从一篇文章开始。", style = MaterialTheme.typography.bodyLarge)
-            Caption("粘贴一篇你想读懂的英文，读、记、译、练都围绕它展开。")
-            Spacer(Modifier.height(20.dp))
-            PrimaryButton("导入第一篇", Modifier.fillMaxWidth(), onClick = onImport)
-            Spacer(Modifier.height(12.dp))
-            QuietButton("先体验示例短文", Modifier.fillMaxWidth()) { onOpen(state.openDemo().id) }
-            Caption("示例内容不计入正式学习统计。", Modifier.padding(top = 8.dp))
-        } else {
-            val now = System.currentTimeMillis()
-            val due = remember(v) { state.scheduler.queue(QueueKind.DUE_TODAY, state.book.cards.values.filter { !it.isDemo }.map { it.id }, emptySet(), now, now + 86_400_000L).size }
-            Text("今日到期 $due 张", style = MaterialTheme.typography.titleMedium)
-            Caption("正式复习 ${state.events.formalReviewCount()} 次 · 首次独立答对 ${state.events.firstIndependentCorrect()} 项")
-            QuietButton("学习小结", Modifier.fillMaxWidth()) { stats = true }
-            SectionTitle("继续阅读")
-            real.take(3).forEach { a -> ArticleRow(a.title, "${a.current.segments.size} 句 · 第 ${a.current.versionNo} 版") { onOpen(a.id) } }
-            Spacer(Modifier.height(16.dp)); QuietButton("导入新文章", Modifier.fillMaxWidth(), onClick = onImport)
-        }
-    }
-}
-
-@Composable fun ArticleRow(title: String, sub: String, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 56.dp).padding(vertical = 12.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium); Caption(sub)
-    }
-    Hairline()
-}
-
-@Composable
-fun ArticlesScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit) {
-    val articles by state.articles.collectAsState()
-    LazyColumn {
-        item { Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { PageTitle("文章"); Spacer(Modifier.weight(1f)); IconButton(onImport, Modifier.size(48.dp)) { Icon(Icons.Default.Add, "导入文章") } } }
-        if (articles.isEmpty()) item { Caption("还没有文章。点右上角 + 粘贴导入。") }
-        items(articles, key = { it.id }) { a -> ArticleRow(a.title + if (a.isDemo) "（示例）" else "", "${a.current.paragraphs.size} 段 · ${a.current.segments.size} 句") { onOpen(a.id) } }
-    }
-}
-
-@Composable
 fun ImportScreen(state: AppState, onCancel: () -> Unit, onDone: (String) -> Unit) {
     var raw by rememberSaveable { mutableStateOf("") }
     var title by rememberSaveable { mutableStateOf("") }
@@ -162,46 +115,6 @@ fun VocabScreen(state: AppState) {
             }
             Hairline()
         }
-    }
-}
-
-@Composable
-fun SettingsScreen(state: AppState) {
-    var sub by remember { mutableStateOf(0) }
-    if (sub == 1) { AiServicesScreen(state) { sub = 0 }; return }
-    if (sub == 2) { PromptsScreen(state) { sub = 0 }; return }
-    val prefs by state.prefs.collectAsState()
-    val ret by state.retention.collectAsState()
-    val dark by state.dark.collectAsState()
-    var tick by remember { mutableIntStateOf(0) }
-    Column(Modifier.verticalScroll(rememberScrollState())) {
-        PageTitle("设置")
-        SectionTitle("外观")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf<Pair<String, Boolean?>>("跟随系统" to null, "浅色" to false, "深色" to true).forEach { (l, v) ->
-                FilterChip(dark == v, { state.setDark(v) }, { Text(l) }, Modifier.heightIn(min = 48.dp)) }
-        }
-        SectionTitle("阅读")
-        ReadingPrefsEditor(prefs) { state.setPrefs(it) }
-        SectionTitle("复习")
-        Text("目标保留率 ${(ret * 100).toInt()}%", style = MaterialTheme.typography.bodyLarge)
-        Slider(ret.toFloat(), { state.setRetention((it * 100).toInt() / 100.0) }, valueRange = 0.8f..0.97f)
-        SectionTitle("AI 服务")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { QuietButton("服务配置（五项能力）") { sub = 1 }; QuietButton("提示词") { sub = 2 } }
-        Caption("未配置真实服务时使用本地测试替身（模拟正常/慢响应/乱序/泄题/断网）。")
-        Caption("补义授权：" + when { state.consent.isLocalOnly -> "仅本地"; state.consent.remembered != null -> "已记住 ${state.consent.remembered}"; else -> "每次询问" } + " ($tick)")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            QuietButton("撤销授权") { state.consent.revoke(); tick++ }
-            QuietButton(if (state.online) "模拟断网" else "恢复联网") { state.online = !state.online; tick++ }
-        }
-        Text("替身模式", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 12.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            app.yejian.english.ai.fake.FakeMode.entries.forEach { m -> FilterChip(state.senseAi.mode == m, { state.senseAi.mode = m; state.translationAi.mode = m; tick++ }, { Text(m.name) }, Modifier.heightIn(min = 48.dp)) }
-        }
-        BackupSection(state)
-        SectionTitle("词典")
-        Caption(state.dict.sourceLabel)
-        Spacer(Modifier.height(32.dp))
     }
 }
 

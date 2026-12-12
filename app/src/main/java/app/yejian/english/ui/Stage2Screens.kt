@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -117,14 +118,28 @@ fun BanksScreen(state: AppState) {
         if (importing) { WordListImport(state) { importing = false }; return@Column }
         val bank = open?.let { state.banks.banks[it] }
         if (bank != null) { BankDetail(state, bank, cardsVer + ver) { open = null }; return@Column }
-        PageTitle("词库")
-        Caption("我的卡片 ${state.book.cards.size} 张。入库 ≠ 制卡 ≠ 掌握。")
-        SectionTitle("考试词库")
-        state.banks.banks.values.filter { it.status != BankStatus.PERSONAL }.forEach { b ->
-            ArticleRow(b.name, "${b.status.zh} · ${b.source} · ${b.version} · ${b.entries.size} 词") { open = b.id } }
-        SectionTitle("个人词库")
-        state.banks.banks.values.filter { it.status == BankStatus.PERSONAL }.forEach { b -> ArticleRow(b.name, "${b.entries.size} 词") { open = b.id } }
-        Spacer(Modifier.height(12.dp)); PrimaryButton("导入词表", Modifier.fillMaxWidth()) { importing = true }
+        var bq by remember { mutableStateOf("") }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp)) {
+            Text("词库", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            FilledTonalButton({ importing = true }, Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(Radii.control), colors = ButtonDefaults.filledTonalButtonColors(containerColor = c.primary, contentColor = c.onPrimary)) { Text("导入词表") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatTile(state.book.cards.size.toString(), "我的卡片", Modifier.weight(1f))
+            StatTile(state.banks.banks.values.sumOf { it.entries.size }.toString(), "词库词条", Modifier.weight(1f))
+            StatTile(state.banks.banks.size.toString(), "词库", Modifier.weight(1f))
+        }
+        Caption("入库 ≠ 制卡 ≠ 掌握。", Modifier.padding(top = 6.dp))
+        OutlinedTextField(bq, { bq = it }, Modifier.fillMaxWidth().padding(top = 8.dp), placeholder = { Text("检索词库名称") }, singleLine = true, shape = RoundedCornerShape(Radii.card))
+        val match = { b: WordBank -> bq.isBlank() || b.name.contains(bq, true) }
+        SettingsGroup("考试词库", "CET-4/6、TEM-4/8 为演示样本，待接入正式授权词库") {
+            state.banks.banks.values.filter { it.status != BankStatus.PERSONAL && match(it) }.forEachIndexed { i, b -> if (i > 0) GroupDivider()
+                SettingsRow(b.name, b.source + " · " + b.version + " · " + b.entries.size + " 词", onClick = { open = b.id }, trailing = { Pill(b.status.zh, Tone.OUTLINE) }) }
+        }
+        val personal = state.banks.banks.values.filter { it.status == BankStatus.PERSONAL && match(it) }
+        SettingsGroup("自建词库") {
+            if (personal.isEmpty()) SettingsRow("还没有自建词库", "支持粘贴 / TXT / CSV / TSV / xlsx / PDF / Word，导入前预览列映射与冲突", onClick = { importing = true })
+            personal.forEachIndexed { i, b -> if (i > 0) GroupDivider(); SettingsRow(b.name, b.entries.size.toString() + " 词", onClick = { open = b.id }) }
+        }
         Spacer(Modifier.height(32.dp))
     }
 }
@@ -244,7 +259,7 @@ fun BackupSection(state: AppState) {
     var msg by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<RestorePreview?>(null) }
     val manager = remember { RestoreManager(state.backupCodec, state.localStore) }
-    SectionTitle("数据与备份")
+    Text("数据与备份", style = MaterialTheme.typography.labelLarge, color = c.text2, modifier = Modifier.padding(top = 24.dp, start = 4.dp, bottom = 4.dp))
     Caption("本机：文章 ${articles.count { !it.isDemo }} 篇 · 词库 ${state.banks.banks.size} 个 · 卡片 ${state.book.cards.size} 张 · 复习事件 ${state.events.formalReviewCount()} 次 · 附件 0 B ($v)")
     Caption("上次成功导出并校验：" + (last ?: "从未"))
     Warn("数据仅保存在本机：卸载应用可能删除数据，单机保存无法防止设备丢失。请定期导出加密备份。")
