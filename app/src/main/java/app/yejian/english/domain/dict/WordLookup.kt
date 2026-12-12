@@ -1,0 +1,70 @@
+package app.yejian.english.domain.dict
+
+data class Token(val text: String, val start: Int, val end: Int)
+
+object Tokenizer {
+    private val word = Regex("[A-Za-z]+(?:['’][A-Za-z]+)?")
+    fun tokens(s: String): List<Token> = word.findAll(s).map { Token(it.value, it.range.first, it.range.last + 1) }.toList()
+}
+
+/** 本地查词结果：短语优先，可切回单词或调边界。 */
+data class LocalLookup(
+    val surface: String,
+    val start: Int,
+    val end: Int,
+    val entry: DictEntry?,
+    val isPhrase: Boolean,
+    val alternatives: List<LocalLookup> = emptyList(),
+    val sourceLabel: String,
+)
+
+class WordLookup(private val dict: LocalDictionary) {
+    /** 点 tokenIndex 处单词：优先返回覆盖该词的短语（允许中间隔一个词，如 broke the talks down 暂不支持则相邻匹配）。 */
+    fun lookupAt(sentence: String, tokenIndex: Int): LocalLookup? {
+        val toks = Tokenizer.tokens(sentence)
+        val t = toks.getOrNull(tokenIndex) ?: return null
+        val single = singleLookup(sentence, t)
+        val phrases = findPhrases(sentence, toks, tokenIndex)
+        if (phrases.isEmpty()) return single
+        val best = phrases.first()
+        return best.copy(alternatives = phrases.drop(1) + single)
+    }
+
+    fun singleLookup(sentence: String, t: Token): LocalLookup {
+        val entry = Lemmatizer.candidates(t.text).firstNotNullOfOrNull { l -> dict.lookup(l).firstOrNull() }
+        return LocalLookup(t.text, t.start, t.end, entry, false, sourceLabel = dict.sourceLabel)
+    }
+
+    /** 调整边界：按用户选择的 token 区间查找（可选短语或单词）。 */
+    fun lookupRange(sentence: String, fromToken: Int, toToken: Int): LocalLookup? {
+        val toks = Tokenizer.tokens(sentence)
+        if (fromToken < 0 || toToken >= toks.size || fromToken > toToken) return null
+        if (fromToken == toToken) return singleLookup(sentence, toks[fromToken])
+        val span = toks.subList(fromToken, toToken + 1)
+        val lemmaSeqs = span.map { Lemmatizer.candidates(it.text) }
+        val entry = dict.allEntries().filter { it.isPhrase && it.tokens.size == span.size }.firstOrNull { e ->
+            e.tokens.indices.all { i -> e.tokens[i] in lemmaSeqs[i] }
+        }
+        return LocalLookup(sentence.substring(span.first().start, span.last().end), span.first().start, span.last().end, entry, true, sourceLabel = dict.sourceLabel)
+    }
+
+    private fun findPhrases(sentence: String, toks: List<Token>, idx: Int): List<LocalLookup> {
+        val lemmas = Lemmatizer.candidates(toks[idx].text)
+        val cands = lemmas.flatMap { dict.phrasesContaining(it) }.distinct()
+        val found = mutableListOf<LocalLookup>()
+        for (e in cands) {
+            val n = e.tokens.size
+            for (pos in e.tokens.indices) {
+                if (e.tokens[pos] !in lemmas) continue
+                val begin = idx - pos
+                if (begin < 0 || begin + n > toks.size) continue
+                val ok = (0 until n).all { k -> e.tokens[k] in Lemmatizer.candidates(toks[begin + k].text) }
+                if (ok) {
+                    val s = toks[begin].start; val en = toks[begin + n - 1].end
+                    found += LocalLookup(sentence.substring(s, en), s, en, e, true, sourceLabel = dict.sourceLabel)
+                }
+            }
+        }
+        return found.distinctBy { it.start to it.end }.sortedByDescending { it.end - it.start }
+    }
+}

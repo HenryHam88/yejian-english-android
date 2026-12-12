@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- open book: two pages, charcoal on paper -->
+    <path android:fillColor="#181817" android:pathData="M30,38 C38,35 46,35 53,39 L53,72 C46,68 38,68 30,71 Z" />
+    <path android:fillColor="#181817" android:pathData="M78,38 C70,35 62,35 55,39 L55,72 C62,68 70,68 78,71 Z" />
+    <path android:fillColor="#FAF9F6" android:pathData="M35,46 L48,45 L48,47 L35,48 Z M35,52 L48,51 L48,53 L35,54 Z M60,45 L73,46 L73,48 L60,47 Z" />
+</vector>

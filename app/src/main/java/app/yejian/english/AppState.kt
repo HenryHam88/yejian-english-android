@@ -1,0 +1,116 @@
+package app.yejian.english
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.room.Room
+import app.yejian.english.ai.fake.*
+import app.yejian.english.data.Repository
+import app.yejian.english.data.db.YejianDb
+import app.yejian.english.domain.article.*
+import app.yejian.english.domain.cards.*
+import app.yejian.english.domain.demo.DemoArticle
+import app.yejian.english.domain.dict.*
+import app.yejian.english.domain.events.*
+import app.yejian.english.domain.lookup.*
+import app.yejian.english.domain.srs.*
+import app.yejian.english.domain.suggestion.*
+import app.yejian.english.domain.text.ImportDraft
+import app.yejian.english.domain.translation.*
+import app.yejian.english.ui.theme.ReadingPrefs
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import java.time.ZoneId
+import java.util.UUID
+
+/** 应用状态容器（阶段 1）：AI 使用明确标注的本地测试替身，尚未接入真实服务。 */
+class AppState(app: Application) : AndroidViewModel(app) {
+    private val repo = Repository(Room.databaseBuilder(app, YejianDb::class.java, "yejian.db").build().dao())
+    val dict: LocalDictionary = BuiltinDictionary()
+    val wordLookup = WordLookup(dict)
+    val candidateGen = CandidateGenerator(dict)
+    val senseAi = FakeSenseAi()
+    val translationAi = FakeTranslationAi()
+    val rankAi = FakeRankAi()
+    val consent = ConsentManager()
+    var online = true
+    val lookup = LookupCoordinator(viewModelScope, senseAi, consent) { online }
+    val scheduler = ReviewScheduler()
+    var book = CardBook()
+    val drafts = DraftStore()
+    val events = LearningEventLog()
+    val suggestions = SuggestionGate { }
+
+    val articles = MutableStateFlow<List<Article>>(emptyList())
+    val cardsVersion = MutableStateFlow(0)
+    val loaded = MutableStateFlow(false)
+    val dark = MutableStateFlow<Boolean?>(null)
+    val prefs = MutableStateFlow(ReadingPrefs())
+    val retention = MutableStateFlow(0.9)
+
+    init { viewModelScope.launch {
+        articles.value = repo.loadArticles()
+        val cs = repo.loadCards()
+        book = CardBook(cs.map { it.first }); cs.forEach { scheduler.states[it.first.id] = it.second }
+        repo.loadDrafts().forEach { d -> runCatching { kotlinx.serialization.json.Json.decodeFromString<DraftKey>(d.key) }.getOrNull()?.let { k -> drafts.save(k, d.text); if (d.done) drafts.markDone(k) } }
+        repo.loadEvents().forEach { events.record(it) }
+        val kv = repo.kv()
+        kv["retention"]?.toDoubleOrNull()?.let { setRetention(it, persist = false) }
+        prefs.value = ReadingPrefs(kv["serif"]?.toBoolean() ?: true, kv["size"]?.toIntOrNull() ?: 21, kv["lh"]?.toFloatOrNull() ?: 1.65f)
+        kv["dark"]?.let { dark.value = it.toBooleanStrictOrNull() }
+        loaded.value = true
+    } }
+
+    fun article(id: String) = articles.value.firstOrNull { it.id == id }
+
+    fun importArticle(d: ImportDraft, isDemo: Boolean = false): Article {
+        val a = ArticleFactory.create(UUID.randomUUID().toString(), d.title, d.paragraphs, isDemo, System.currentTimeMillis())
+        articles.value = listOf(a) + articles.value
+        viewModelScope.launch { repo.saveArticle(a) }
+        return a
+    }
+    fun openDemo(): Article = articles.value.firstOrNull { it.isDemo } ?: run {
+        val a = ArticleFactory.create("demo", DemoArticle.TITLE, DemoArticle.PARAGRAPHS, true, System.currentTimeMillis())
+        articles.value = articles.value + a; viewModelScope.launch { repo.saveArticle(a) }; a
+    }
+    fun updateArticle(a: Article) { articles.value = articles.value.map { if (it.id == a.id) a else it }; viewModelScope.launch { repo.saveArticle(a) } }
+
+    fun commitCards(batchId: String, plan: DedupPlan, mode: CardMode, isDemo: Boolean): BatchResult {
+        val r = book.commit(batchId, plan, mode)
+        persistCards(r.created + r.reusedLinks.map { it.first })
+        r.created.forEach { record(EventType.CARD_CREATED, it, null, isDemo, correct = null, idKey = "create:$it") }
+        cardsVersion.value++
+        return r
+    }
+    fun undoBatch(batchId: String, r: BatchResult) {
+        book.undo(batchId)
+        viewModelScope.launch { r.created.forEach { repo.deleteCard(it) } }
+        persistCards(r.reusedLinks.map { it.first }); cardsVersion.value++
+    }
+    private fun persistCards(ids: Collection<String>) = viewModelScope.launch { ids.distinct().forEach { id -> book.cards[id]?.let { repo.saveCard(it, scheduler.state(id)) } } }
+
+    fun rate(cardId: String, r: Rating, kind: QueueKind, articleId: String?, isDemo: Boolean, helped: Boolean): ReviewRecord? {
+        val rec = scheduler.rate(cardId, r, System.currentTimeMillis(), kind)
+        if (rec != null) { persistCards(listOf(cardId)); record(EventType.CARD_REVIEW, cardId, articleId, isDemo, r != Rating.AGAIN, helped = helped, first = rec.before.isNew) }
+        cardsVersion.value++
+        return rec
+    }
+    private var lastEventId: String? = null
+    fun undoRate() {
+        val rec = scheduler.undoLast() ?: return
+        persistCards(listOf(rec.cardId))
+        lastEventId?.let { prev -> record(EventType.CARD_REVIEW, rec.cardId, null, false, null, undoes = prev) }
+        cardsVersion.value++
+    }
+    fun record(type: EventType, item: String, articleId: String?, isDemo: Boolean, correct: Boolean?, helped: Boolean = false, first: Boolean = false, undoes: String? = null, idKey: String? = null) {
+        val e = LearningEvent(idKey ?: UUID.randomUUID().toString(), type, item, articleId, first, helped, isDemo, System.currentTimeMillis(), ZoneId.systemDefault().id, correct, undoes)
+        if (events.record(e)) { if (undoes == null && type == EventType.CARD_REVIEW) lastEventId = e.eventId; viewModelScope.launch { repo.recordEvent(e) } }
+    }
+
+    fun saveDraft(k: DraftKey, text: String) { drafts.save(k, text); viewModelScope.launch { repo.saveDraft(kotlinx.serialization.json.Json.encodeToString(DraftKey.serializer(), k), text, k in drafts.completed) } }
+    fun markDone(k: DraftKey) { drafts.markDone(k); saveDraft(k, drafts.get(k)) }
+
+    fun setRetention(v: Double, persist: Boolean = true) { retention.value = v; scheduler.fsrs = Fsrs(v); if (persist) viewModelScope.launch { repo.putKv("retention", v.toString()) } }
+    fun setPrefs(p: ReadingPrefs) { prefs.value = p; viewModelScope.launch { repo.putKv("serif", p.serif.toString()); repo.putKv("size", p.sizeSp.toString()); repo.putKv("lh", p.lineHeight.toString()) } }
+    fun setDark(v: Boolean?) { dark.value = v; viewModelScope.launch { repo.putKv("dark", v.toString()) } }
+}
