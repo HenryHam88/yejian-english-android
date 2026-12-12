@@ -37,6 +37,14 @@ class CrossSourcePolicy {
         for (s in sources.ifEmpty { listOf(LearnSource.Global) }) for (m in modesOf(s)) by.putIfAbsent(m, label(s))
         return ModeDecision(point, by.keys, by, by.keys - existingModes)
     }
+    /** 备份：来源策略与锁定词项（不含任何服务配置）。 */
+    fun export(): List<String> = perSource.map { (s, p) -> "src|" + key(s) + "|" + p.modes.orEmpty().joinToString(",") } + itemLocks.map { (p, m) -> "lock|" + p.headword + "|" + p.pos + "|" + (p.senseId ?: "") + "|" + m.joinToString(",") }
+    fun import(lines: List<String>) { perSource.clear(); itemLocks.clear(); lines.forEach { l -> val f = l.split("|")
+        val modes = { s: String -> s.split(",").filter { it.isNotEmpty() }.map { CardMode.valueOf(it) }.toSet() }
+        when (f[0]) { "src" -> perSource[unkey(f[1])] = SourcePolicy(modes(f[2])); "lock" -> itemLocks[TestPoint(f[1], f[2], f[3].ifEmpty { null })] = modes(f[4]) } } }
+    private fun key(s: LearnSource) = when (s) { LearnSource.Global -> "global"; is LearnSource.ArticleSrc -> "article:" + s.id; is LearnSource.BankSrc -> "bank:" + s.id }
+    private fun unkey(k: String): LearnSource = when { k.startsWith("article:") -> LearnSource.ArticleSrc(k.removePrefix("article:")); k.startsWith("bank:") -> LearnSource.BankSrc(k.removePrefix("bank:")); else -> LearnSource.Global }
+
     private fun label(s: LearnSource) = when (s) { LearnSource.Global -> "全局默认"; is LearnSource.ArticleSrc -> "文章 ${s.id}"; is LearnSource.BankSrc -> "词库 ${s.id}" }
 
     /** 开启“排除旧项”时：已有理解卡的考点不再新建理解卡，但仍提示缺少的考法（如拼写）。 */

@@ -37,6 +37,38 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val backupCodec = app.yejian.english.domain.backup.BackupCodec()
     val lastExport = MutableStateFlow<String?>(null)
     val banksVersion = MutableStateFlow(0)
+    // —— 阶段 3 ——
+    val vault: app.yejian.english.ai.config.CredentialVault = app.yejian.english.data.KeystoreVault(ctx)
+    val aiCenter = app.yejian.english.ai.config.AiConfigCenter()
+    val prompts = app.yejian.english.domain.prompts.PromptCenter()
+    val practiceAi = app.yejian.english.ai.fake.FakePracticeAi()
+    val practiceAttempts = MutableStateFlow<List<app.yejian.english.domain.practice.PracticeAttempt>>(emptyList())
+    val aiVersion = MutableStateFlow(0)
+    val retryIssues = MutableStateFlow<List<Triple<app.yejian.english.domain.translation.Issue, String, String>>>(emptyList())
+    fun saveAiConfig(c: app.yejian.english.ai.config.ServiceConfig) { aiCenter.upsert(c); aiVersion.value++
+        viewModelScope.launch { repo.putKv("ai:cfg:" + c.id, kotlinx.serialization.json.Json.encodeToString(app.yejian.english.ai.config.ServiceConfig.serializer(), c)) } }
+    fun savePrompts() { viewModelScope.launch { repo.putKv("prompt:center", kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), prompts.export())) } }
+    fun saveStrategies() { viewModelScope.launch { repo.putKv("strategy:policy", policy.export().joinToString("\n")) } }
+    fun addAttempt(a: app.yejian.english.domain.practice.PracticeAttempt) { practiceAttempts.value = practiceAttempts.value + a
+        viewModelScope.launch { repo.putKv("pos:attempt:" + a.id, kotlinx.serialization.json.Json.encodeToString(app.yejian.english.domain.practice.PracticeAttempt.serializer(), a)) } }
+    fun statEvents(): List<app.yejian.english.domain.stats.StatEvent> {
+        val zone = java.time.ZoneId.systemDefault()
+        val fromLog = events.all().map { e -> val day = java.time.Instant.ofEpochMilli(e.epochMillis).atZone(zone).toLocalDate()
+            val undone = events.all().any { it.undoesEventId == e.eventId }
+            when (e.type) {
+                EventType.CARD_REVIEW -> app.yejian.english.domain.stats.StatEvent(e.eventId, app.yejian.english.domain.stats.StatKind.CARD_REVIEW, e.itemKey, day, firstAttempt = e.firstIndependent, helped = e.helped,
+                    selfRating = if (e.correct == true) 3 else 1, isDemo = e.isDemo, undone = undone || e.undoesEventId != null, due = true)
+                EventType.TRANSLATION_SUBMIT -> app.yejian.english.domain.stats.StatEvent(e.eventId, app.yejian.english.domain.stats.StatKind.FIRST_DRAFT, e.itemKey, day, correct = e.correct, granularity = "SENTENCE", isDemo = e.isDemo)
+                else -> null
+            } }.filterNotNull()
+        val fromPractice = practiceAttempts.value.map { p -> val day = java.time.Instant.ofEpochMilli(p.epochMillis).atZone(zone).toLocalDate()
+            val kind = when (p.kind) { app.yejian.english.domain.practice.AttemptKind.NEW_SENTENCE -> app.yejian.english.domain.stats.StatKind.NEW_SENTENCE
+                app.yejian.english.domain.practice.AttemptKind.ERROR_RETEST -> app.yejian.english.domain.stats.StatKind.ERROR_RETEST
+                app.yejian.english.domain.practice.AttemptKind.READING -> app.yejian.english.domain.stats.StatKind.READING
+                else -> app.yejian.english.domain.stats.StatKind.CARD_REVIEW }
+            app.yejian.english.domain.stats.StatEvent(p.id, kind, p.questionId, day, firstAttempt = p.firstAttempt, helped = p.helped, correct = p.correct, readingType = p.readingType?.name, fullCoverage = p.fullCoverage, voided = p.voided) }
+        return fromLog + fromPractice
+    }
     val dict: LocalDictionary = BuiltinDictionary()
     val wordLookup = WordLookup(dict)
     val candidateGen = CandidateGenerator(dict)
@@ -72,6 +104,11 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         prefs.value = ReadingPrefs(kv["serif"]?.toBoolean() ?: true, kv["size"]?.toIntOrNull() ?: 21, kv["lh"]?.toFloatOrNull() ?: 1.65f)
         kv["dark"]?.let { dark.value = it.toBooleanStrictOrNull() }
         lastExport.value = kv["lastExport"]
+        kv.filterKeys { it.startsWith("ai:cfg:") }.values.forEach { v -> runCatching { aiCenter.upsert(kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.ai.config.ServiceConfig.serializer(), v)) } }
+        kv["prompt:center"]?.let { v -> runCatching { prompts.import(kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v)) } }
+        kv["strategy:policy"]?.let { v -> runCatching { policy.import(v.lines().filter { it.isNotBlank() }) } }
+        practiceAttempts.value = kv.filterKeys { it.startsWith("pos:attempt:") }.values.mapNotNull { v -> runCatching { kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.domain.practice.PracticeAttempt.serializer(), v) }.getOrNull() }
+        aiVersion.value++
         kv.filterKeys { it.startsWith("bank:") }.forEach { (k, v) -> runCatching {
             val entries = kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(app.yejian.english.domain.vocab.BankEntry.serializer()), v)
             val id = k.removePrefix("bank:")

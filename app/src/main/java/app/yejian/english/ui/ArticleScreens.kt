@@ -379,6 +379,8 @@ fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.un
                     SectionTitle(when (f.overall) { Verdict.CORRECT -> "意思准确，直接通过"; Verdict.POLISH_OPTIONAL -> "意思没错，可选润色"; else -> "有实质误译，请改译" })
                     if (f.rejected > 0) Caption("已拦截 ${f.rejected} 条不合规的模型反馈（可能含答案）")
                     f.issues.forEach { iss -> IssueRow(iss, session, tick) { tick++ } }
+                if (f.issues.any { it.verdict == Verdict.SUBSTANTIVE_ERROR }) QuietButton("按错因再练（到「练习」页开始）", Modifier.fillMaxWidth()) {
+                    state.retryIssues.value = state.retryIssues.value + f.issues.filter { it.verdict == Verdict.SUBSTANTIVE_ERROR && !it.disputed }.map { Triple(it, source, text) } }
                     PrimaryButton(if (f.overall == Verdict.CORRECT) "完成并查看参考" else "提交改译", Modifier.fillMaxWidth().padding(top = 8.dp)) {
                         scope.launch { runCatching {
                             val raw = state.translationAi.critique(source, text, 2)
@@ -417,7 +419,8 @@ fun IssueRow(iss: Issue, session: TranslationSession, tick: Int, onChange: () ->
 fun PracticeTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.Dp) {
     Column(Modifier.fillMaxSize().padding(horizontal = edge).verticalScroll(rememberScrollState())) {
         SectionTitle("练习")
-        Caption("阶段 1：基于本文卡片的自由练习入口在「闪卡 → 自由练习」，不改变排期。题型练习（拼写、选词、复述）将在阶段 2 提供。")
+        Caption("自由练习不改变排期。下列题型都由你点「练一下」开始，答题前不显示解析。")
+        PracticeHub(state, article)
         SuggestionSummary(state)
     }
 }

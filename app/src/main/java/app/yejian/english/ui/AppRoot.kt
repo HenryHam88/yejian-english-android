@@ -63,6 +63,8 @@ fun AppRoot(state: AppState) {
 
 @Composable
 fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit) {
+    var stats by remember { mutableStateOf(false) }
+    if (stats) { StatsScreen(state) { stats = false }; return }
     val articles by state.articles.collectAsState()
     val v by state.cardsVersion.collectAsState()
     val real = articles.filter { !it.isDemo }
@@ -81,6 +83,7 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
             val due = remember(v) { state.scheduler.queue(QueueKind.DUE_TODAY, state.book.cards.values.filter { !it.isDemo }.map { it.id }, emptySet(), now, now + 86_400_000L).size }
             Text("今日到期 $due 张", style = MaterialTheme.typography.titleMedium)
             Caption("正式复习 ${state.events.formalReviewCount()} 次 · 首次独立答对 ${state.events.firstIndependentCorrect()} 项")
+            QuietButton("学习小结", Modifier.fillMaxWidth()) { stats = true }
             SectionTitle("继续阅读")
             real.take(3).forEach { a -> ArticleRow(a.title, "${a.current.segments.size} 句 · 第 ${a.current.versionNo} 版") { onOpen(a.id) } }
             Spacer(Modifier.height(16.dp)); QuietButton("导入新文章", Modifier.fillMaxWidth(), onClick = onImport)
@@ -164,6 +167,9 @@ fun VocabScreen(state: AppState) {
 
 @Composable
 fun SettingsScreen(state: AppState) {
+    var sub by remember { mutableStateOf(0) }
+    if (sub == 1) { AiServicesScreen(state) { sub = 0 }; return }
+    if (sub == 2) { PromptsScreen(state) { sub = 0 }; return }
     val prefs by state.prefs.collectAsState()
     val ret by state.retention.collectAsState()
     val dark by state.dark.collectAsState()
@@ -181,7 +187,8 @@ fun SettingsScreen(state: AppState) {
         Text("目标保留率 ${(ret * 100).toInt()}%", style = MaterialTheme.typography.bodyLarge)
         Slider(ret.toFloat(), { state.setRetention((it * 100).toInt() / 100.0) }, valueRange = 0.8f..0.97f)
         SectionTitle("AI 服务")
-        Caption("阶段 1 使用本地测试替身（模拟正常/慢响应/乱序/泄题/断网），未接入真实接口。")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { QuietButton("服务配置（五项能力）") { sub = 1 }; QuietButton("提示词") { sub = 2 } }
+        Caption("未配置真实服务时使用本地测试替身（模拟正常/慢响应/乱序/泄题/断网）。")
         Caption("补义授权：" + when { state.consent.isLocalOnly -> "仅本地"; state.consent.remembered != null -> "已记住 ${state.consent.remembered}"; else -> "每次询问" } + " ($tick)")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             QuietButton("撤销授权") { state.consent.revoke(); tick++ }

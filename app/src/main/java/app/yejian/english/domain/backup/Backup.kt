@@ -39,7 +39,7 @@ data class BackupHeader(val format: String, val version: Int, val createdAt: Lon
 
 object PrefsFilter {
     private val allow = setOf("serif", "size", "lh", "dark", "retention")
-    private val deny = Regex("(?i)key|token|secret|auth|password|endpoint|url|cookie|bearer")
+    private val deny = Regex("(?i)key|token|secret|auth|password|endpoint|url|cookie|bearer|^ai:|credential")
     fun safe(prefs: Map<String, String>) = prefs.filter { (k, v) -> k in allow && !deny.containsMatchIn(k) && !v.contains("sk-") }
 }
 

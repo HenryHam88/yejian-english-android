@@ -1,6 +1,6 @@
 # 页间 · 从一篇文章学英语（Android）
 
-围绕一篇英文文章完成「阅读 → 闪卡 → 翻译 → 练习」。已完成 **阶段 1 · 学完一篇**、**阶段 2 · 使用自己的材料**（PDF/Word/OCR 导入与校对、考试词库框架与自导词表、跨来源策略、整库加密备份恢复）。验收见 docs/STAGE1.md、docs/STAGE2.md。
+围绕一篇英文文章完成「阅读 → 闪卡 → 翻译 → 练习」。v1.0 三个阶段全部完成：**阶段 1 · 学完一篇**；**阶段 2 · 使用自己的材料**（PDF/Word/OCR 导入与校对、考试词库框架与自导词表、跨来源策略、整库加密备份恢复）；**阶段 3 · 练习、AI 配置、提示词与统计**（三种题型练习、五能力 AI 配置中心、提示词中心、本地学习小结）。A01–A43 逐项验收见 **docs/ACCEPTANCE-MATRIX.md**，分阶段说明见 docs/STAGE1.md、docs/STAGE2.md。
 
 ## 技术栈
 Kotlin 2.5 · Jetpack Compose（Material 3 定制极简素色主题）· Room（KSP）· Coroutines/Flow · OkHttp · Kotlinx Serialization · JUnit 5。
@@ -11,6 +11,8 @@ AGP 9.5.3 / Gradle 9.9.3 / JDK 17 / compileSdk 37.1 / minSdk 26。
 source env.sh            # 本机路径：JDK 17 与 Android SDK
 ./gradlew testDebugUnitTest
 ./gradlew assembleDebug  # app/build/outputs/apk/debug/app-debug.apk
+# 完整回归：./gradlew clean testDebugUnitTest assembleDebug
+# 发布副本：releases/yejian-english-v1.0-debug.apk（APK 不入 Git）
 ```
 
 ## 结构
@@ -28,8 +30,12 @@ app/src/main/java/app/yejian/english/
     events/      可去重学习事件表（示例/撤销不计入正式统计）
     translation/ 分粒度草稿、结构化批改硬校验（防泄题）、两轮对照、质疑不计错
     layout/      浮层防遮挡定位
-  ai/       OpenAI 兼容客户端（未真实联调）+ fake/ 明确标注的本地测试替身
-  data/     Room 数据库与仓库（本地优先）
+    importer/ vocab/ backup/   阶段 2：文档导入校对、词库、加密备份恢复
+    practice/    阶段 3：换句考同义、翻译错因再练、整篇阅读（覆盖标签、证据回链、报错不计错）
+    prompts/     阶段 3：提示词任务、白名单变量纯文本替换、版本/试运行/回滚、按版本隔离缓存
+    stats/       阶段 3：学习小结（分子和÷分母和、去重、排除、样本不足、证据下钻）
+  ai/       OpenAI 兼容客户端 + ocr/ 独立 OCR 协议 + config/ 五能力配置中心（地址解析、思考映射、分能力测试、错误分类、脱敏诊断、内容数据边界）+ fake/ 明确标注的测试替身
+  data/     Room 数据库与仓库（本地优先）、KeystoreVault（凭据仅存 Android Keystore 加密，不入备份）
   ui/       Compose 界面：今天 / 文章 / 词库 / 设置；文章内 阅读 / 闪卡 / 翻译 / 练习
 ```
 
@@ -39,5 +45,6 @@ app/src/main/java/app/yejian/english/
 
 ## 说明
 - 内置词典为自编示例数据，CET-4/6、TEM-4/8 考试词库待接入授权数据。
-- AI 能力在阶段 1 只通过本地测试替身验证（正常/慢响应/乱序/泄题/断网），尚未与真实服务联调。
+- AI 协议通过 OkHttp MockWebServer 双端口（模拟 8443/9443 + /proxy/v1）联调测试验证；尚未与真实中转站、OCR、生图、联网服务联调。
+- 密钥、服务配置与云端授权永远不进入备份、日志、诊断或模板插值。
 - 需求文档应放在 `docs/PRD-v1.0.md`（待补，见 docs/README.md）。
