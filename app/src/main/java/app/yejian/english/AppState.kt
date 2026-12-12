@@ -116,14 +116,32 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun resolvedSearchKey(s: app.yejian.english.ai.web.SearchService): String =
         if (s.k == app.yejian.english.ai.web.SearchKind.deepseek) app.yejian.english.ai.web.WebTools.resolveDeepSeekKey(searchKey(s.id), s.baseUrl.ifBlank { null }, officialDeepSeekKey()) else searchKey(s.id)
     /** 当前生效的搜索链：已启用且配置完整的服务，按设置顺序。 */
-    fun searchChain(): List<Pair<app.yejian.english.ai.web.SearchService, String>> = aiBook.data.searchServices.filter { it.enabled }.map { it to resolvedSearchKey(it) }.filter { (s, k) ->
-        (!s.k.needsKey || k.isNotBlank()) && (!s.k.hasCx || s.cx.isNotBlank()) && (s.k != app.yejian.english.ai.web.SearchKind.searxng || s.baseUrl.isNotBlank()) }
+    /** 联网模型：接口地址和密钥取自所选服务商。 */
+    fun resolvedService(s: app.yejian.english.ai.web.SearchService): Pair<app.yejian.english.ai.web.SearchService, String> =
+        if (s.k == app.yejian.english.ai.web.SearchKind.model) { val p = aiBook.providerById(s.providerId); s.copy(baseUrl = p?.baseUrl.orEmpty()) to (p?.let { providerKey(it.id) }.orEmpty()) }
+        else s to resolvedSearchKey(s)
+    fun searchChain(): List<Pair<app.yejian.english.ai.web.SearchService, String>> = aiBook.data.searchServices.filter { it.enabled }.map { resolvedService(it) }.filter { (s, k) ->
+        when (s.k) {
+            app.yejian.english.ai.web.SearchKind.searxng -> s.baseUrl.isNotBlank()
+            app.yejian.english.ai.web.SearchKind.custom -> s.baseUrl.isNotBlank() && s.custom != null && (s.custom.keyIn == "none" || k.isNotBlank())
+            app.yejian.english.ai.web.SearchKind.model -> s.baseUrl.isNotBlank() && s.modelId.isNotBlank()
+            app.yejian.english.ai.web.SearchKind.google -> k.isNotBlank() && s.cx.isNotBlank()
+            else -> k.isNotBlank()
+        } }
     suspend fun webSearch(query: String, count: Int = 8) = app.yejian.english.ai.web.WebTools.searchChain(searchChain(), query, count)
     private fun deepseekFetchEndpoint(): Pair<String, String?> { val s = aiBook.data.searchServices.firstOrNull { it.k == app.yejian.english.ai.web.SearchKind.deepseek }
         return (s?.let { resolvedSearchKey(it) } ?: officialDeepSeekKey()) to s?.baseUrl?.ifBlank { null } }
     suspend fun webFetch(url: String): app.yejian.english.ai.web.FetchedPage { val (k, b) = deepseekFetchEndpoint(); return app.yejian.english.ai.web.WebTools.fetchPage(url, k, b) }
+    /** 网页链接导入：抓取（本机 → DeepSeek 抓取）并提取英文段落，返回（标题，段落，来源说明）。 */
+    suspend fun importFromUrl(url: String): Triple<String, List<String>, String> {
+        val page = webFetch(url)
+        val (t, ps) = app.yejian.english.domain.importer.WebArticle.extract(page.title, page.url, page.content)
+            ?: throw IllegalStateException("没有在这个网页里找到英文正文段落（可能需要登录、是图片或视频页面）。可以复制正文后用「粘贴文本」导入")
+        return Triple(t, ps, if (page.via == "local") "本机抓取" else "DeepSeek 抓取")
+    }
     suspend fun testSearch(id: String): app.yejian.english.ai.config.ConnResult { val s = aiBook.data.searchServices.firstOrNull { it.id == id } ?: return app.yejian.english.ai.config.ConnResult(false, "服务不存在")
-        return app.yejian.english.ai.web.WebTools.testService(s, resolvedSearchKey(s)) }
+        val (svc, key) = resolvedService(s); return app.yejian.english.ai.web.WebTools.testService(svc, key) }
+    fun updateSearchService(id: String, f: (app.yejian.english.ai.web.SearchService) -> app.yejian.english.ai.web.SearchService) { setSearchServices(aiBook.data.searchServices.map { if (it.id == id) f(it) else it }); searchTests.remove(id) }
     suspend fun testFetch(): app.yejian.english.ai.config.ConnResult { val (k, b) = deepseekFetchEndpoint(); return app.yejian.english.ai.web.WebTools.testFetch(k, b) }
     suspend fun testOcr() = app.yejian.english.ai.config.ConnTest.deepseekOcr(aiBook.data.ocr.baseUrl, ocrKey(), aiBook.ocrModes.first())
     suspend fun testKimi() = app.yejian.english.ai.config.ConnTest.kimiFile(aiBook.data.ocr.kimiBaseUrl, kimiKey())
@@ -243,7 +261,15 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         loaded.second.forEach { (p, entries) -> banks.install(object : app.yejian.english.domain.vocab.BankPackage by p { override fun entries() = entries }) }
         dictReady.value = true; banksVersion.value++
     }
-    val senseAi = FakeSenseAi()
+    val fakeSense = FakeSenseAi()
+    /** 点词补义：配置了通用文本模型时走真实模型（开启 AI 联网搜索时先走搜索链 / 深度搜索读网页），否则用本地替身。 */
+    val senseAi = app.yejian.english.ai.ConfiguredSenseAi(fakeSense, target = {
+        val r = aiBook.resolved(app.yejian.english.ai.config.AiUse.TEXT); val p = aiBook.providerById(r.providerId)
+        if (p == null || r.model.isEmpty()) null else app.yejian.english.ai.ConfiguredSenseAi.Target(r.baseUrl, providerKey(p.id), r.model, r.kind, aiBook.reasoningOf(app.yejian.english.ai.config.AiUse.TEXT), aiBook.data.webSearch && searchChain().isNotEmpty())
+    }, webContext = { q -> webContextFor(q) })
+    /** 联网资料：AI 联网搜索开启时走搜索链；深度搜索再读取前两条结果的网页正文。 */
+    suspend fun webContextFor(query: String): app.yejian.english.ai.web.WebContext? = if (!aiBook.data.webSearch) null
+        else app.yejian.english.ai.web.WebAugment.gather(query, aiBook.webMode == "deep", { q, n -> webSearch(q, n) }, { u -> webFetch(u) })
     val translationAi = FakeTranslationAi()
     val rankAi = FakeRankAi()
     val consent = ConsentManager()

@@ -29,7 +29,7 @@ import java.io.File
 /** 在 JVM 上渲染设置页截图到 screenshots/（不需要模拟器）。 */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w400dp-h2600dp-xhdpi")
+@Config(sdk = [35], qualifiers = "w400dp-h4200dp-xhdpi")
 class SettingsScreenshots {
     @get:Rule val rule = createComposeRule()
 
@@ -53,6 +53,7 @@ class SettingsScreenshots {
             s.providerFetch[pid] = ConnResult(true, "成功获取 2 个模型", 200, "https://api.deepseek.com/models", latencyMs = 205)
             s.useTests[AiUse.TEXT.name] = ConnResult(false, "密钥不对，或者已经失效（401）", 401, "https://api.deepseek.com/chat/completions", ChannelTestErrorType.auth, 287, "Authentication Fails, Your api key: [REDACTED] is invalid", "deepseek-v4-flash")
             s.searchTests["deepseek"] = ConnResult(true, "DeepSeek 搜索 正常，返回 3 条结果；网页抓取正常", 200, "", latencyMs = 640, model = "DeepSeek 搜索")
+            s.setSearchServices(s.aiBook.data.searchServices + app.yejian.english.ai.web.SearchService("custom", "custom", baseUrl = "https://api.example.com/v1/search", custom = app.yejian.english.ai.web.CustomApi()) + app.yejian.english.ai.web.SearchService("model", "model", providerId = pid, modelId = "deepseek-v4-flash"))
             s.searchTests["bocha"] = ConnResult(false, "博查搜索 余额不足（HTTP 402）", 402, "", ChannelTestErrorType.quota, 410, model = "博查搜索")
         }
         rule.setContent { YejianTheme(dark) { androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = LocalYejian.current.bg, contentColor = LocalYejian.current.text) { content(s) } } }
@@ -68,6 +69,8 @@ class SettingsScreenshots {
     @Test fun aiModelsDark() = shoot("ai-models", true) { AiModelsScreen(it) {} }
     @Test fun aiModelsTestedLight() = shoot("ai-models-tested", false, true) { AiModelsScreen(it) {} }
     @Test fun aiModelsTestedDark() = shoot("ai-models-tested", true, true) { AiModelsScreen(it) {} }
+    @Test fun importUrlLight() = shoot("import-url", false) { app.yejian.english.ui.ImportScreen(it, "inbox", {}, app.yejian.english.ui.ImportMode.URL, "https://www.bbc.com/future/article/sleep") {} }
+    @Test fun importUrlDark() = shoot("import-url", true) { app.yejian.english.ui.ImportScreen(it, "inbox", {}, app.yejian.english.ui.ImportMode.URL, "https://www.bbc.com/future/article/sleep") {} }
     @Test fun ocrLight() = shoot("ocr", false) { OcrSettingsScreen(it) {} }
     @Test fun ocrDark() = shoot("ocr", true) { OcrSettingsScreen(it) {} }
 }

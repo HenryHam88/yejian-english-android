@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -15,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import app.yejian.english.AppState
 import app.yejian.english.ai.ocr.OcrPurpose
@@ -28,16 +30,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class ImportMode(val zh: String) { PASTE("粘贴文本"), PDF("PDF"), WORD("Word"), IMAGE("图片 OCR") }
+enum class ImportMode(val zh: String) { PASTE("粘贴文本"), URL("网页链接"), PDF("PDF"), WORD("Word"), IMAGE("图片 OCR") }
 
 /** 独立的导入页（全屏，不显示底部导航）：目标空间 → 来源 → 预览校对 → 入库并直达文章工作区。 */
 @Composable
-fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, onDone: (String) -> Unit) {
+fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, initialMode: ImportMode = ImportMode.PASTE, initialUrl: String = "", onDone: (String) -> Unit) {
     val c = LocalYejian.current
     androidx.activity.compose.BackHandler(onBack = onCancel)
     // 从空间内进入 → 预选该空间；从书架/今天进入 → 收件箱
     var target by rememberSaveable { mutableStateOf(state.spaceBook.resolve(initialTarget)) }
-    var mode by rememberSaveable { mutableStateOf(ImportMode.PASTE) }
+    var mode by rememberSaveable { mutableStateOf(initialMode) }
     var raw by rememberSaveable { mutableStateOf("") }
     var title by rememberSaveable { mutableStateOf("") }
     var undoClean by rememberSaveable { mutableStateOf(false) }
@@ -68,6 +70,7 @@ fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, o
         Spacer(Modifier.height(6.dp))
         when (mode) {
             ImportMode.PASTE -> ModeHint("粘贴英文，自动分段分句", "粘贴后会自动分段、分句，并清理异常空格；清理可以一键撤销。")
+            ImportMode.URL -> { ModeHint("抓取网页正文", "先在本机抓取网页并提取正文，失败或需要脚本渲染时改用 DeepSeek 网页抓取；只保留英文成句的段落，抓取后可在下方校对再入库。不会抓取本机或局域网地址。"); key(mode) { UrlImportSection(state, initialUrl) { t, ps -> title = t; raw = ps.joinToString("\n\n") } } }
             ImportMode.PDF -> { ModeHint("本机提取文字层", "有文字层的页面在本机提取；扫描页或混合页只有在你勾选并确认后，才会单独发送给 OCR 服务识别。"); key(mode) { DocumentImportSection(state, ImportMode.PDF, fill) } }
             ImportMode.WORD -> { ModeHint("本机解析 .docx", "Word（.docx）完全在本机解析，不会外发；旧版 .doc 请先另存为 .docx。"); key(mode) { DocumentImportSection(state, ImportMode.WORD, fill) } }
             ImportMode.IMAGE -> { ModeHint("确认后识别图片文字", "选择图片后会先询问你，确认后才把这一张图发送给 OCR 服务；识别结果进入下方正文框，可对照校对后再入库。"); key(mode) { ImageOcrSection(state, fill) } }
@@ -147,4 +150,37 @@ fun ModeHint(short: String, long: String) {
         Text(short, style = MaterialTheme.typography.bodySmall, color = LocalYejian.current.text2)
         HelpTooltipIcon(long, short)
     }
+}
+
+
+/** 网页链接导入：粘贴 http(s) 链接 → 抓取并提取英文正文 → 填入下方标题与正文供校对 → 「导入并开始阅读」存入所选空间。 */
+@Composable
+fun UrlImportSection(state: AppState, initialUrl: String = "", onText: (String, List<String>) -> Unit) {
+    val c = LocalYejian.current
+    val scope = rememberCoroutineScope()
+    var url by rememberSaveable { mutableStateOf(initialUrl) }
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    Spacer(Modifier.height(8.dp))
+    OutlinedTextField(url, { url = it; msg = null }, label = { Text("网页链接") }, placeholder = { Text("https://…") }, singleLine = true,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
+    Spacer(Modifier.height(8.dp))
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+    val ok = url.trim().startsWith("http://") || url.trim().startsWith("https://")
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(c.surface).border(1.dp, c.line, shape)
+        .clickable(enabled = !busy && ok) { busy = true; msg = null
+            scope.launch {
+                val r = runCatching { state.importFromUrl(url.trim()) }
+                busy = false
+                r.onSuccess { (t, ps, via) -> onText(t, ps); msg = true to ("已抓取「" + t + "」，" + ps.size + " 段（" + via + "）。请在下方校对后点「导入并开始阅读」。") }
+                 .onFailure { msg = false to (it.message ?: "抓取失败") }
+            } }
+        .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = c.text, strokeWidth = 2.dp) else Icon(Icons.Default.Search, null, Modifier.size(18.dp), tint = if (ok) c.text else c.text2)
+        Spacer(Modifier.width(8.dp))
+        Text(if (busy) "正在抓取…" else "抓取并导入", style = MaterialTheme.typography.labelLarge, color = if (ok) c.text else c.text2)
+    }
+    msg?.let { (good, m) -> Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.Top) {
+        Icon(if (good) Icons.Default.CheckCircle else Icons.Default.Warning, null, Modifier.size(16.dp), tint = connColor(good)); Spacer(Modifier.width(6.dp))
+        Text(m, style = MaterialTheme.typography.bodySmall, color = connColor(good)) } }
 }

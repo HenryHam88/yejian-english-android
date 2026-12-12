@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import app.yejian.english.AppState
 import app.yejian.english.ai.config.*
+import app.yejian.english.ai.web.SearchKind as K
 import app.yejian.english.ui.theme.LocalYejian
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
@@ -367,38 +368,6 @@ fun ModelPickerSheet(state: AppState, u: AiUse, onDismiss: () -> Unit, onPick: (
     }
 }
 
-/** 测试结果：成功只给「完成 / 重新测试」；失败才给「复制脱敏诊断」。 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ConnTestSheet(title: String, run: suspend () -> ConnResult, onClose: () -> Unit) {
-    val c = LocalYejian.current
-    val clip = LocalClipboardManager.current
-    var round by remember { mutableIntStateOf(0) }
-    var result by remember { mutableStateOf<ConnResult?>(null) }
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(round) { result = null; copied = false; result = runCatching { run() }.getOrElse { ConnTest.network(it) } }
-    ModalBottomSheet(onClose, containerColor = c.surface) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
-            SheetTitle(title)
-            val r = result
-            if (r == null) { Text("正在测试…", style = MaterialTheme.typography.bodyLarge); Spacer(Modifier.height(8.dp)); LinearProgressIndicator(Modifier.fillMaxWidth(), color = c.text, trackColor = c.line) }
-            else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (r.ok) Icons.Default.CheckCircle else Icons.Default.Warning, null, tint = if (r.ok) c.text else c.warn); Spacer(Modifier.width(8.dp))
-                    Text(if (r.ok) "通过" else "没有通过", style = MaterialTheme.typography.titleMedium)
-                }
-                Text(r.message, style = MaterialTheme.typography.bodyMedium, color = c.text2, modifier = Modifier.padding(top = 8.dp))
-                Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (r.ok) YButton("完成", Modifier.weight(1f), onClick = onClose)
-                    else YButton(if (copied) "已复制" else "复制脱敏诊断", Modifier.weight(1f), kind = ButtonKind.SECONDARY) {
-                        clip.setText(AnnotatedString("页间 AI 测试诊断\n项目：" + title + "\n地址：" + Diagnostics.redact(r.target) + "\nHTTP：" + (r.httpCode?.toString() ?: "无") + "\n结果：" + r.message)); copied = true }
-                    YButton("重新测试", Modifier.weight(1f), kind = ButtonKind.GHOST) { round++ }
-                }
-            }
-        }
-    }
-}
 
 /** AI 联网：与 ai-flashcards 的 AI 联网块一致——总开关、深度 / 联网搜索两张模式卡、联网模型选择卡。 */
 @Composable
@@ -456,7 +425,7 @@ private fun UseTest(state: AppState, u: AiUse, model: String) {
 }
 
 
-/** 搜索服务链 + 网页抓取（ham「设置 → 联网搜索」同款）：每个服务可启停、排序、填密钥、直接测试。 */
+/** 搜索服务链 + 网页读取（ham「设置 → 联网搜索」同款）：启停、上移 / 下移、删除、密钥、自定义接口映射、联网模型、直接测试。 */
 @Composable
 private fun SearchServicesSection(state: AppState) {
     val c = LocalYejian.current
@@ -465,53 +434,124 @@ private fun SearchServicesSection(state: AppState) {
     var adding by remember { mutableStateOf(false) }
     val fetchRes by state.fetchTest.collectAsState()
     fun save(l: List<app.yejian.english.ai.web.SearchService>) { state.setSearchServices(l); v++ }
+    fun upd(id: String, f: (app.yejian.english.ai.web.SearchService) -> app.yejian.english.ai.web.SearchService) { state.updateSearchService(id, f); v++ }
     Spacer(Modifier.height(12.dp))
     Text("搜索服务", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
-    Caption("按顺序使用：前一个失败（密钥无效、余额不足、限流、网络、没有结果）自动换下一个。DeepSeek 搜索的密钥留空时，使用官方 DeepSeek 服务商的密钥。", Modifier.padding(start = 4.dp, top = 2.dp, bottom = 8.dp))
-    list.forEachIndexed { i, svc ->
-        YCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(svc.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                state.searchTests[svc.id]?.let { Spacer(Modifier.width(8.dp)); ConnPill(it) }
-                Spacer(Modifier.weight(1f))
-                if (i > 0) IconActionButton(Icons.Default.KeyboardArrowUp, "上移", tint = c.text2) { save(list.toMutableList().also { l -> l.add(i - 1, l.removeAt(i)) }) }
-                IconActionButton(Icons.Default.Delete, "移除", tint = c.text2) { state.setSearchKey(svc.id, ""); save(list.filter { it.id != svc.id }) }
-                Switch(svc.enabled, { on -> save(list.map { if (it.id == svc.id) it.copy(enabled = on) else it }) })
-            }
-            val keyLabel = when { svc.k == app.yejian.english.ai.web.SearchKind.deepseek -> "API 密钥（留空用服务商密钥）"; !svc.k.needsKey -> "API 密钥（可留空）"; else -> "API 密钥" }
-            KeyField(keyLabel, state.searchKey(svc.id), "在 " + svc.k.site + " 获取", "skey-" + svc.id) { state.setSearchKey(svc.id, it) }
-            if (svc.k.hasCx) SettingsTextField("搜索引擎 ID（cx）", svc.cx, "cx-" + svc.id) { t -> save(state.aiBook.data.searchServices.map { if (it.id == svc.id) it.copy(cx = t.trim()) else it }) }
-            if (svc.k.hasBase) SettingsTextField(if (svc.k == app.yejian.english.ai.web.SearchKind.searxng) "站点地址" else "接口地址（可留空，默认官方）", svc.baseUrl, "base-" + svc.id,
-                if (svc.k == app.yejian.english.ai.web.SearchKind.searxng) "https://searx.example.com" else app.yejian.english.ai.web.WebTools.DEFAULT_DEEPSEEK_TOOLS_BASE) { t -> save(state.aiBook.data.searchServices.map { if (it.id == svc.id) it.copy(baseUrl = t.trim()) else it }) }
-            Spacer(Modifier.height(4.dp))
-            ConnTestRow(if (svc.k == app.yejian.english.ai.web.SearchKind.deepseek) "测试搜索和抓取" else "测试搜索", state.searchTests[svc.id], { r -> if (r == null) state.searchTests.remove(svc.id) else state.searchTests[svc.id] = r }) { state.testSearch(svc.id) }
-        }
-        Spacer(Modifier.height(10.dp))
-    }
+    Caption("从上到下依次尝试；某个服务失败、被限流或没有结果时自动换下一个。用开关停用，用箭头调整顺序。", Modifier.padding(start = 4.dp, top = 2.dp, bottom = 4.dp))
+    val chain = remember(v, state.aiVersion.collectAsState().value) { state.searchChain().map { it.first.label } }
+    if (chain.isEmpty()) Text("当前没有可用的搜索服务：联网时只能读取网页链接。请填写密钥并启用至少一个服务。", style = MaterialTheme.typography.bodySmall, color = c.warn, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+    else Text("当前搜索顺序：" + chain.joinToString(" → "), style = MaterialTheme.typography.bodySmall, color = c.text, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+    list.forEachIndexed { i, svc -> SearchServiceCard(state, svc, i, list.size,
+        onMove = { d -> save(list.toMutableList().also { l -> l.add(i + d, l.removeAt(i)) }) },
+        onDelete = { state.setSearchKey(svc.id, ""); save(list.filter { it.id != svc.id }) },
+        onUpdate = { f -> upd(svc.id, f) }); Spacer(Modifier.height(10.dp)) }
     YButton("添加搜索服务", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = Icons.Default.Add) { adding = true }
     Spacer(Modifier.height(12.dp))
     YCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("网页抓取", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("网页读取", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             fetchRes?.let { Spacer(Modifier.width(8.dp)); ConnPill(it) }
         }
-        Text("先在本机抓取网页并提取正文；失败或正文过短（需要脚本渲染的页面）时改用 DeepSeek 网页抓取。不会抓取本机或局域网地址。", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+        Text("在本机直接抓取网页正文，不另外收费；需要脚本渲染或抓取失败的网页，有 DeepSeek 搜索服务时会改用它的抓取接口。出于安全考虑，不会抓取本机或局域网地址。点词补义的深度搜索和「导入文章 → 网页链接」都用它。", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
         ConnTestRow("测试网页抓取", fetchRes, { state.fetchTest.value = it }) { state.testFetch() }
     }
-    if (adding) AddSearchSheet(list.map { it.kind }.toSet(), { adding = false }) { k -> save(list + app.yejian.english.ai.web.SearchService(k.name, k.name)); adding = false }
+    if (adding) AddSearchSheet({ adding = false }) { k ->
+        val id = k.name + if (list.any { it.id == k.name }) "-" + (list.count { it.kind == k.name } + 1) else ""
+        val textP = state.aiBook.resolved(AiUse.TEXT)
+        save(list + app.yejian.english.ai.web.SearchService(id, k.name, custom = if (k == app.yejian.english.ai.web.SearchKind.custom) app.yejian.english.ai.web.CustomApi() else null,
+            providerId = if (k == app.yejian.english.ai.web.SearchKind.model) textP.providerId.orEmpty() else ""))
+        adding = false }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchServiceCard(state: AppState, svc: app.yejian.english.ai.web.SearchService, i: Int, n: Int, onMove: (Int) -> Unit, onDelete: () -> Unit,
+                              onUpdate: ((app.yejian.english.ai.web.SearchService) -> app.yejian.english.ai.web.SearchService) -> Unit) {
+    val c = LocalYejian.current
+    var mapping by remember { mutableStateOf(false) }
+    YCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(svc.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    state.searchTests[svc.id]?.let { Spacer(Modifier.width(8.dp)); ConnPill(it) }
+                }
+            }
+            if (i > 0) IconActionButton(Icons.Default.KeyboardArrowUp, "上移", tint = c.text2) { onMove(-1) }
+            if (i < n - 1) IconActionButton(Icons.Default.KeyboardArrowDown, "下移", tint = c.text2) { onMove(1) }
+            IconActionButton(Icons.Default.Delete, "删除", tint = c.text2, onClick = onDelete)
+            Switch(svc.enabled, { on -> onUpdate { it.copy(enabled = on) } })
+        }
+        Text(svc.k.desc, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(bottom = 8.dp))
+        if (svc.k == K.custom || svc.k == K.model) SettingsTextField("名称（可选）", svc.name, "name-" + svc.id, "多个同类服务时用来区分") { t -> onUpdate { it.copy(name = t) } }
+        when (svc.k) {
+            K.model -> {
+                Text("模型（取自已添加的服务商，密钥沿用该服务商的）", style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(bottom = 6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    state.aiBook.providers.forEach { p -> p.models.forEach { m -> YChip(p.name + " · " + p.labelOf(m), svc.providerId == p.id && svc.modelId == m) { onUpdate { it.copy(providerId = p.id, modelId = m) } } } }
+                }
+                if (state.aiBook.providers.all { it.models.isEmpty() }) Caption("先在上方添加服务商并拉取模型。")
+                Spacer(Modifier.height(8.dp))
+                SettingsTextField("额外请求参数（JSON，可选）", svc.extraBody, "extra-" + svc.id + svc.extraBody.length / 1000, "{\"enable_search\":true}") { t -> onUpdate { it.copy(extraBody = t) } }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    YChip("填入通义千问", svc.extraBody.contains("enable_search")) { onUpdate { it.copy(extraBody = "{\"enable_search\":true}") } }
+                    YChip("填入 Perplexity", svc.extraBody.contains("search_context_size")) { onUpdate { it.copy(extraBody = "{\"web_search_options\":{\"search_context_size\":\"low\"}}") } }
+                }
+            }
+            K.custom -> {
+                val cfg = svc.custom ?: app.yejian.english.ai.web.CustomApi()
+                fun setCfg(f: (app.yejian.english.ai.web.CustomApi) -> app.yejian.english.ai.web.CustomApi) = onUpdate { it.copy(custom = f(it.custom ?: app.yejian.english.ai.web.CustomApi())) }
+                SettingsTextField("接口地址", svc.baseUrl, "base-" + svc.id, "例如 https://api.example.com/v1/search") { t -> onUpdate { it.copy(baseUrl = t.trim()) } }
+                Text("密钥放在", style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(bottom = 6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("none" to "不需要密钥", "bearer" to "请求头 Authorization: Bearer", "header" to "自定义请求头", "query" to "查询参数").forEach { (k, l) -> YChip(l, cfg.keyIn == k) { setCfg { it.copy(keyIn = k) } } }
+                }
+                if (cfg.keyIn != "none") KeyField("API 密钥", state.searchKey(svc.id), "粘贴密钥", "skey-" + svc.id) { state.setSearchKey(svc.id, it) }
+                if (cfg.keyIn == "header" || cfg.keyIn == "query") SettingsTextField(if (cfg.keyIn == "header") "请求头名称" else "参数名", cfg.keyName, "kn-" + svc.id, if (cfg.keyIn == "header") "X-API-KEY" else "api_key") { t -> setCfg { it.copy(keyName = t) } }
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 48.dp).border(1.dp, c.line, RoundedCornerShape(12.dp)).clickable { mapping = !mapping }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Settings, null, Modifier.size(18.dp), tint = c.text2); Spacer(Modifier.width(8.dp))
+                    Text("请求与结果映射", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Icon(if (mapping) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, tint = c.text2)
+                }
+                if (mapping) {
+                    Text("请求方式", style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(bottom = 6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("GET", "POST").forEach { m -> YChip(m, cfg.method.uppercase() == m) { setCfg { it.copy(method = m) } } } }
+                    Spacer(Modifier.height(8.dp))
+                    if (cfg.method.uppercase() == "GET") {
+                        SettingsTextField("查询词参数名", cfg.queryParam, "qp-" + svc.id, "q") { t -> setCfg { it.copy(queryParam = t) } }
+                        SettingsTextField("数量参数名（可选）", cfg.countParam, "cp-" + svc.id, "例如 count / num") { t -> setCfg { it.copy(countParam = t) } }
+                    } else SettingsTextField("请求体模板（JSON）", cfg.bodyTemplate, "bt-" + svc.id, "{\"q\":\"{query}\",\"num\":{count}}") { t -> setCfg { it.copy(bodyTemplate = t) } }
+                    OutlinedTextField(cfg.headers, { t -> setCfg { it.copy(headers = t) } }, label = { Text("额外请求头（可选）") }, placeholder = { Text("每行一个，格式「名称: 值」。") }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+                    Caption("结果映射：用 JSON 路径指出返回内容里各字段的位置，如 data.items[0].title。根本身是数组时「结果数组」填 $。字段可用 | 写备选，如 snippet|description。", Modifier.padding(bottom = 6.dp))
+                    SettingsTextField("结果数组", cfg.results, "mr-" + svc.id, "results") { t -> setCfg { it.copy(results = t) } }
+                    SettingsTextField("标题", cfg.title, "mt-" + svc.id, "title") { t -> setCfg { it.copy(title = t) } }
+                    SettingsTextField("网址", cfg.url, "mu-" + svc.id, "url") { t -> setCfg { it.copy(url = t) } }
+                    SettingsTextField("摘要（可选）", cfg.snippet, "ms-" + svc.id, "snippet|description") { t -> setCfg { it.copy(snippet = t) } }
+                    SettingsTextField("正文片段（可选）", cfg.content, "mc-" + svc.id, "content") { t -> setCfg { it.copy(content = t) } }
+                }
+            }
+            else -> {
+                val keyLabel = when { svc.k == K.deepseek -> "API 密钥（留空用服务商密钥）"; !svc.k.needsKey -> "API 密钥（可选）"; else -> "API 密钥" }
+                KeyField(keyLabel, state.searchKey(svc.id), "在 " + svc.k.site + " 获取", "skey-" + svc.id) { state.setSearchKey(svc.id, it) }
+                if (svc.k.hasCx) SettingsTextField("搜索引擎 ID（cx）", svc.cx, "cx-" + svc.id, "例如 0123456789abcdef0") { t -> onUpdate { it.copy(cx = t.trim()) } }
+                if (svc.k.hasBase) SettingsTextField(if (svc.k == K.searxng) "站点地址" else "接口地址（可留空，默认官方）", svc.baseUrl, "base-" + svc.id,
+                    if (svc.k == K.searxng) "例如 https://searx.example.com" else app.yejian.english.ai.web.WebTools.DEFAULT_DEEPSEEK_TOOLS_BASE) { t -> onUpdate { it.copy(baseUrl = t.trim()) } }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        ConnTestRow(if (svc.k == K.deepseek) "测试搜索和抓取" else "测试搜索", state.searchTests[svc.id], { r -> if (r == null) state.searchTests.remove(svc.id) else state.searchTests[svc.id] = r }) { state.testSearch(svc.id) }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddSearchSheet(existing: Set<String>, onDismiss: () -> Unit, onPick: (app.yejian.english.ai.web.SearchKind) -> Unit) {
+private fun AddSearchSheet(onDismiss: () -> Unit, onPick: (app.yejian.english.ai.web.SearchKind) -> Unit) {
     val c = LocalYejian.current
     ModalBottomSheet(onDismiss, containerColor = c.surface) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
             Text("添加搜索服务", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
-            val left = app.yejian.english.ai.web.SearchKind.entries.filter { it.name !in existing }
-            if (left.isEmpty()) Caption("全部搜索服务都已添加。")
-            left.forEach { k -> Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { onPick(k) }, verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(k.label, style = MaterialTheme.typography.bodyLarge); Text(k.site, style = MaterialTheme.typography.bodySmall, color = c.text2) }
+            app.yejian.english.ai.web.SearchKind.entries.forEach { k -> Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { onPick(k) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text(k.label, style = MaterialTheme.typography.bodyLarge); Text(k.desc, style = MaterialTheme.typography.bodySmall, color = c.text2) }
                 Icon(Icons.Default.Add, null, tint = c.text2) } }
         }
     }

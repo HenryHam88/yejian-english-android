@@ -191,7 +191,7 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) { Text("本句语境义", style = MaterialTheme.typography.titleMedium); Spacer(Modifier.width(8.dp)); Pill("AI", Tone.STRONG) }
         when (val a = p.ai) {
             AiSenseState.NeedsConsent -> {
-                Caption("将把本句发送给 AI 服务「${state.senseAi.serviceId}」（本地测试替身）以补充语境义。")
+                Caption("将把本句发送给 AI 服务「" + state.senseAi.serviceId + "」" + (if (state.senseAi.isLive) "（" + state.senseAi.modelId + (if (state.senseAi.promptVersion.endsWith("web")) "，会先联网搜索" else "") + "）" else "（本地测试替身）") + "以补充语境义。")
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuietButton("允许本次") { state.lookup.answerConsent(ConsentDecision.ALLOW_ONCE) }
                     QuietButton("记住此服务") { state.lookup.answerConsent(ConsentDecision.REMEMBER_SERVICE) }

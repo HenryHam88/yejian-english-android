@@ -97,7 +97,7 @@ class HamParityTest {
             srv.enqueue(MockResponse.Builder().body("{\"title\":\"Example\",\"content\":\"hello\"}").build())
             val svc = SearchService("deepseek", "deepseek", baseUrl = base)
             val r = WebTools.testService(svc, "sk-k", OkHttpClient())
-            assertTrue(r.ok, r.message); assertTrue(r.message.contains("网页抓取正常")); assertNotNull(r.latencyMs)
+            assertTrue(r.ok, r.message); assertTrue(r.message.contains("抓取可用"), r.message); assertNotNull(r.latencyMs)
             val body = srv.takeRequest().body!!.utf8(); assertTrue(body.contains("\"need_content\":false")); assertTrue(body.contains("\"count\":3"))
             srv.takeRequest()
             srv.enqueue(MockResponse.Builder().code(402).body("{\"error\":{\"message\":\"Insufficient Balance\"}}").build())

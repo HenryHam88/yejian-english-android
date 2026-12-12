@@ -20,17 +20,38 @@ import java.util.concurrent.TimeUnit
  * 多个搜索服务按顺序组成「搜索链」，前一个失败（密钥无效 / 余额不足 / 限流 / 网络 / 无结果）自动换下一个；
  * 网页抓取先在本机抓取并提取正文，失败或正文过短时改用 DeepSeek 抓取接口。
  */
-enum class SearchKind(val label: String, val needsKey: Boolean = true, val hasBase: Boolean = false, val hasCx: Boolean = false, val site: String = "") {
-    deepseek("DeepSeek 搜索", hasBase = true, site = "platform.deepseek.com"), bocha("博查搜索", site = "open.bochaai.com"), tavily("Tavily", site = "tavily.com"),
-    brave("Brave Search", site = "brave.com/search/api"), exa("Exa", site = "exa.ai"), serper("Serper（Google）", site = "serper.dev"),
-    jina("Jina 搜索", site = "jina.ai"), google("Google 自定义搜索", hasCx = true, site = "programmablesearchengine.google.com"),
-    searxng("SearXNG（自建）", needsKey = false, hasBase = true, site = "docs.searxng.org");
+enum class SearchKind(val label: String, val needsKey: Boolean = true, val hasBase: Boolean = false, val hasCx: Boolean = false, val site: String = "", val desc: String = "") {
+    deepseek("DeepSeek 搜索", hasBase = true, site = "platform.deepseek.com", desc = "约 5 元 / 千次。官方接口在未单独填密钥时会复用官方 DeepSeek 服务商的密钥；填了其它接口地址时必须填写该地址自己的密钥。"),
+    bocha("博查搜索", site = "open.bochaai.com", desc = "国内结果好，新用户有免费额度。"),
+    tavily("Tavily", site = "tavily.com", desc = "面向 AI 的搜索，海外。"),
+    brave("Brave Search", site = "brave.com/search/api", desc = "独立索引，隐私友好，有免费档。"),
+    exa("Exa", site = "exa.ai", desc = "语义搜索，结果带正文片段。"),
+    serper("Serper（Google）", site = "serper.dev", desc = "Google 搜索结果的 API，按次计费，有免费额度。"),
+    jina("Jina 搜索", site = "jina.ai", desc = "s.jina.ai，有免费额度。"),
+    google("Google 自定义搜索", hasCx = true, site = "console.cloud.google.com", desc = "Programmable Search Engine：需要 API 密钥和搜索引擎 ID（cx）。每天 100 次免费。"),
+    searxng("SearXNG（自建）", needsKey = false, hasBase = true, site = "docs.searxng.org", desc = "自己部署的 SearXNG，需开启 JSON 格式（settings.yml 的 search.formats 含 json）。密钥可选。"),
+    custom("自定义搜索接口", needsKey = false, hasBase = true, site = "", desc = "任意 HTTP 搜索 API：自己填地址、密钥放哪里、结果字段怎么对应。"),
+    model("联网模型", needsKey = false, site = "", desc = "OpenAI 兼容的联网模型（Perplexity sonar、通义千问 enable_search 等）：搜索时把问题发给模型，用它的回答和引用来源当作结果。");
 }
 
+/** 自定义搜索接口（ham CustomApiConfig）。 */
 @Serializable
-data class SearchService(val id: String, val kind: String, val enabled: Boolean = true, val baseUrl: String = "", val cx: String = "") {
+data class CustomApi(
+    val method: String = "GET", val queryParam: String = "q", val countParam: String = "", val bodyTemplate: String = "",
+    /** none / header / query / bearer */
+    val keyIn: String = "bearer", val keyName: String = "",
+    /** 每行一个「名称: 值」，值里可用 {key}。 */
+    val headers: String = "",
+    val results: String = "results", val title: String = "title", val url: String = "url", val snippet: String = "snippet|description", val content: String = "",
+)
+
+@Serializable
+data class SearchService(val id: String, val kind: String, val enabled: Boolean = true, val baseUrl: String = "", val cx: String = "",
+                         val name: String = "", val custom: CustomApi? = null,
+                         /** 联网模型：用哪个已添加的服务商 / 模型，以及合并进请求体的额外参数（JSON 对象）。 */
+                         val providerId: String = "", val modelId: String = "", val extraBody: String = "") {
     val k: SearchKind get() = runCatching { SearchKind.valueOf(kind) }.getOrDefault(SearchKind.deepseek)
-    val label: String get() = k.label
+    val label: String get() = name.trim().ifEmpty { k.label }
     companion object {
         /** 与 ham 的默认链一致：DeepSeek → 博查 → Tavily（没有密钥的会被跳过）。 */
         val defaults = listOf(SearchService("deepseek", "deepseek"), SearchService("bocha", "bocha"), SearchService("tavily", "tavily"))
@@ -98,6 +119,82 @@ object WebTools {
 
     private fun JsonElement?.str(): String = when (this) { is JsonPrimitive -> if (this is JsonNull) "" else content; is JsonArray -> joinToString(" ") { it.str() }; else -> "" }
     private fun JsonElement?.at(path: String): JsonElement? { var cur = this; for (p in path.split('.')) { cur = (cur as? JsonObject)?.get(p) ?: return null }; return cur }
+    /** ham getPath：a.b[0].c、a.b.0.c、$.a；空路径或 $ 表示根。 */
+    fun getPath(root: JsonElement?, path: String): JsonElement? {
+        val p = path.trim().replace(Regex("""^\$\.?"""), ""); if (p.isEmpty()) return root
+        var cur = root
+        for (part in p.replace(Regex("""\[(\d+)]"""), ".$1").split('.').filter { it.isNotEmpty() }) {
+            cur = when (cur) { is JsonObject -> cur[part]; is JsonArray -> part.toIntOrNull()?.let { cur.getOrNull(it) }; else -> null } ?: return null
+        }
+        return cur
+    }
+    /** 路径可用 | 写多个候选，取第一个有值的。 */
+    fun pick(item: JsonElement?, path: String?): String { if (path.isNullOrBlank()) return ""
+        for (cand in path.split('|')) { val t = getPath(item, cand).str(); if (t.isNotEmpty()) return t }; return "" }
+
+    fun mapCustomResults(data: JsonElement, m: CustomApi, service: String): List<WebSearchResult> {
+        val arr = getPath(data, m.results) as? JsonArray ?: throw WebToolError(service + " 的结果映射不正确：路径「" + m.results.ifBlank { "$" } + "」没有指向数组。请用「测试搜索」核对返回内容与映射", "bad_mapping")
+        val out = arr.mapNotNull { it -> val u = pick(it, m.url); if (u.isEmpty()) null else { val content = pick(it, m.content); val snip = pick(it, m.snippet)
+            WebSearchResult(pick(it, m.title).ifEmpty { u }, u, clip(snip.ifEmpty { content }, SNIPPET), if (content.isNotEmpty()) clip(content, CONTENT) else null) } }
+        if (arr.isNotEmpty() && out.isEmpty()) throw WebToolError(service + " 的结果映射不正确：返回了 " + arr.size + " 条，但按路径「" + m.url + "」取不到网址", "bad_mapping")
+        return out
+    }
+
+    private fun jsonEscape(v: String) = JsonPrimitive(v).toString().let { it.substring(1, it.length - 1) }
+
+    /** ham buildCustomRequest：返回 (url, method, headers, body)。 */
+    fun buildCustomRequest(cfg: CustomApi, baseUrl: String, key: String, query: String, count: Int): Triple<String, Map<String, String>, String?> {
+        val u = baseUrl.trim().toHttpUrlOrNull() ?: throw WebToolError("接口地址不是有效的网址：" + baseUrl, "bad_request")
+        val b = u.newBuilder(); val headers = LinkedHashMap<String, String>()
+        cfg.headers.lines().forEach { l -> val i = l.indexOf(':'); if (i > 0) { val n = l.substring(0, i).trim(); if (n.isNotEmpty()) headers[n] = l.substring(i + 1).trim().replace("{key}", key) } }
+        if (key.isNotEmpty()) when (cfg.keyIn) {
+            "bearer" -> headers["Authorization"] = "Bearer " + key
+            "header" -> headers[cfg.keyName.trim().ifEmpty { "X-API-KEY" }] = key
+            "query" -> b.setQueryParameter(cfg.keyName.trim().ifEmpty { "api_key" }, key)
+        }
+        if (cfg.method.uppercase() == "GET") {
+            b.setQueryParameter(cfg.queryParam.trim().ifEmpty { "q" }, query)
+            if (cfg.countParam.isNotBlank()) b.setQueryParameter(cfg.countParam.trim(), count.toString())
+            return Triple(b.build().toString(), headers, null)
+        }
+        val tpl = cfg.bodyTemplate.trim().ifEmpty { "{\"q\":\"{query}\",\"num\":{count}}" }
+        val body = tpl.replace("{query}", jsonEscape(query)).replace("{count}", count.toString()).replace("{key}", jsonEscape(key))
+        runCatching { Json.parseToJsonElement(body) }.getOrElse { throw WebToolError("请求体模板不是有效的 JSON（注意 {query} 要放在引号里，{count} 不加引号）", "bad_request") }
+        return Triple(b.build().toString(), headers, body)
+    }
+
+    private fun modelBase(baseUrl: String): String { baseUrl.trim().toHttpUrlOrNull() ?: throw WebToolError("接口地址不是有效的网址：" + baseUrl, "bad_request")
+        return baseUrl.trim().trimEnd('/').removeSuffix("/chat/completions") }
+
+    /** ham parseModelAnswer：模型回答 + 引用来源（Perplexity search_results / citations、通义 search_info、OpenAI annotations）。 */
+    fun parseModelAnswer(d: JsonElement, query: String): List<WebSearchResult> {
+        val msg = getPath(d, "choices.0.message") as? JsonObject
+        val answer = msg?.get("content").str().trim()
+        val sources = LinkedHashMap<String, Triple<String, String, String?>>()
+        fun add(url: JsonElement?, title: JsonElement? = null, snippet: JsonElement? = null, date: JsonElement? = null) { val u = url.str()
+            if (!Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(u) || sources.containsKey(u)) return
+            sources[u] = Triple(title.str().ifEmpty { u }, snippet.str(), date.str().ifEmpty { null }) }
+        ((d as? JsonObject)?.get("search_results") as? JsonArray)?.forEach { r -> val o = r as? JsonObject ?: return@forEach; add(o["url"], o["title"], o["snippet"], o["date"]) }
+        ((d as? JsonObject)?.get("citations") as? JsonArray)?.forEach { c -> if (c is JsonPrimitive) add(c) else (c as? JsonObject)?.let { add(it["url"], it["title"]) } }
+        (getPath(d, "search_info.search_results") as? JsonArray)?.forEach { r -> val o = r as? JsonObject ?: return@forEach; add(o["url"], o["title"], o["snippet"] ?: o["site_name"]) }
+        (msg?.get("annotations") as? JsonArray)?.forEach { a -> val o = a as? JsonObject ?: return@forEach; val c = (o["url_citation"] as? JsonObject) ?: o; add(c["url"], c["title"]) }
+        val out = ArrayList<WebSearchResult>()
+        if (answer.isNotEmpty()) out += WebSearchResult("「" + clip(query, 30) + "」联网回答", sources.keys.firstOrNull() ?: "", clip(answer, SNIPPET), clip(answer, 3000), "模型回答")
+        sources.forEach { (u, v) -> out += WebSearchResult(v.first, u, clip(v.second, SNIPPET), date = v.third) }
+        return out
+    }
+
+    suspend fun searchViaModel(svc: SearchService, key: String, query: String, c: OkHttpClient = client): List<WebSearchResult> {
+        if (svc.baseUrl.isBlank()) throw WebToolError(svc.label + " 还没有选择服务商（接口地址为空）", "not_configured")
+        if (svc.modelId.isBlank()) throw WebToolError(svc.label + " 还没有选择模型", "not_configured")
+        val extra: JsonObject = if (svc.extraBody.isBlank()) JsonObject(emptyMap()) else runCatching { Json.parseToJsonElement(svc.extraBody) as JsonObject }.getOrElse { throw WebToolError(svc.label + " 的额外请求参数不是有效的 JSON 对象", "bad_request") }
+        val body = buildJsonObject { put("model", svc.modelId); putJsonArray("messages") { addJsonObject { put("role", "user"); put("content", query) } }; put("stream", false); extra.forEach { (k, v) -> put(k, v) } }
+        val mc = c.newBuilder().callTimeout(60, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+        return parseModelAnswer(requestJson(svc.label, modelBase(svc.baseUrl) + "/chat/completions", headers = if (key.isNotBlank()) mapOf("Authorization" to "Bearer " + key.trim()) else emptyMap(), body = body, c = mc), query)
+    }
+
+    /** ham usable：去掉没有网址的条目（模型回答条目除外）。 */
+    fun usable(r: List<WebSearchResult>) = r.filter { it.url.isNotEmpty() || !it.content.isNullOrEmpty() }.map { it.copy(title = it.title.ifEmpty { it.url.ifEmpty { "（无标题）" } }) }
     private fun JsonElement?.arr(path: String): List<JsonObject> = (this.at(path) as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
 
     /** 用一个服务搜索。[key] 已解析好（DeepSeek 可复用官方服务商的密钥）。 */
@@ -105,6 +202,14 @@ object WebTools {
         val q = clampQuery(query); if (q.isEmpty()) throw WebToolError("搜索词不能为空", "bad_request")
         val n = count.coerceIn(1, 20); val L = svc.label
         if (svc.k.needsKey && key.isBlank()) throw WebToolError(L + " 还没有填写 API 密钥", "not_configured")
+        if (svc.k == SearchKind.model) return searchViaModel(svc, key, q, c)
+        if (svc.k == SearchKind.custom) {
+            if (svc.baseUrl.isBlank()) throw WebToolError(L + " 还没有填写接口地址", "not_configured")
+            val cfg = svc.custom ?: throw WebToolError(L + " 还没有配置请求与结果映射", "not_configured")
+            if (cfg.keyIn != "none" && key.isBlank()) throw WebToolError(L + " 还没有填写 API 密钥", "not_configured")
+            val (url, headers, body) = buildCustomRequest(cfg, svc.baseUrl, key.trim(), q, n)
+            return mapCustomResults(requestJson(L, url, if (body == null) "GET" else "POST", headers, body?.let { Json.parseToJsonElement(it) }, c), cfg, L).take(n)
+        }
         val bearer = mapOf("Authorization" to "Bearer " + key.trim())
         return when (svc.k) {
             SearchKind.deepseek -> requestJson(L, deepseekToolsUrl(svc.baseUrl, "search"), headers = bearer, body = buildJsonObject { put("query", q); put("count", n); put("need_content", false) }, c = c).arr("results").map { r ->
@@ -127,6 +232,7 @@ object WebTools {
             SearchKind.google -> { if (svc.cx.isBlank()) throw WebToolError(L + " 还没有填写搜索引擎 ID（cx）", "not_configured")
                 requestJson(L, "https://www.googleapis.com/customsearch/v1?key=" + enc(key.trim()) + "&cx=" + enc(svc.cx.trim()) + "&q=" + enc(q) + "&num=" + minOf(n, 10), "GET", c = c).arr("items").map { r ->
                     WebSearchResult(r["title"].str(), r["link"].str(), clip(r["snippet"].str(), SNIPPET), site = r["displayLink"].str().ifEmpty { null }) } }
+            SearchKind.custom, SearchKind.model -> emptyList()
             SearchKind.searxng -> { if (svc.baseUrl.isBlank()) throw WebToolError(L + " 还没有填写站点地址", "not_configured")
                 val base = svc.baseUrl.trim().trimEnd('/').removeSuffix("/search")
                 requestJson(L, base + "/search?q=" + enc(q) + "&format=json", "GET", if (key.isNotBlank()) bearer else emptyMap(), c = c).arr("results").take(n).map { r ->
@@ -135,15 +241,20 @@ object WebTools {
     }
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
 
-    /** 搜索链：按顺序试，失败或没有结果就换下一个；全部失败时把每个服务的原因一起报出来。 */
-    suspend fun searchChain(chain: List<Pair<SearchService, String>>, query: String, count: Int = 8, c: OkHttpClient = client): Pair<SearchService, List<WebSearchResult>> {
-        if (chain.isEmpty()) throw WebToolError("还没有可用的搜索服务：请在 设置 → AI 模型 → 搜索服务 填写至少一个密钥", "not_configured")
-        val errs = ArrayList<String>()
-        for ((svc, key) in chain) {
-            try { val r = search(svc, key, query, count, c); if (r.isNotEmpty()) return svc to r; errs += svc.label + "：没有结果" }
-            catch (e: WebToolError) { errs += e.message.orEmpty() }
+    const val NO_SEARCH_SERVICE_MESSAGE = "尚未配置可用的搜索服务：请到「设置 → AI 模型 → 搜索服务」添加并启用至少一个搜索服务（DeepSeek、博查、Tavily、Brave、Exa、Serper、Jina、Google、SearXNG、自定义接口或联网模型；已配置官方 DeepSeek 服务商时会自动复用其密钥）。网页读取无需配置，仍可使用。"
+
+    /** ham searchChain：按顺序试，失败 / 无结果换下一个；有服务正常响应但没有结果时返回空列表；全部失败时报出每个服务的原因。 */
+    suspend fun searchChain(chain: List<Pair<SearchService, String>>, query: String, count: Int = 8, c: OkHttpClient = client, onFallback: ((SearchService, String) -> Unit)? = null): Pair<SearchService, List<WebSearchResult>> {
+        if (chain.isEmpty()) throw WebToolError(NO_SEARCH_SERVICE_MESSAGE, "not_configured")
+        val errs = ArrayList<Pair<String, String>>(); var emptyFrom: SearchService? = null
+        chain.forEachIndexed { i, (svc, key) ->
+            try { val r = usable(search(svc, key, query, count, c)); if (r.isNotEmpty()) return svc to r
+                if (emptyFrom == null) emptyFrom = svc; errs += svc.label to "没有返回结果"; if (i < chain.size - 1) onFallback?.invoke(svc, "没有返回结果") }
+            catch (e: WebToolError) { errs += svc.label to e.message.orEmpty(); if (i < chain.size - 1) onFallback?.invoke(svc, e.message.orEmpty()) }
         }
-        throw WebToolError("所有搜索服务都失败了：" + errs.joinToString("；"), "unknown")
+        emptyFrom?.let { return it to emptyList() }
+        val detail = errs.joinToString("；") { it.first + "：" + it.second }
+        throw WebToolError(if (errs.size == 1) detail else "所有搜索服务都失败了（共 " + errs.size + " 个）——" + detail + "。请到「设置 → AI 模型 → 搜索服务」检查", "unknown")
     }
 
     fun formatSearchResults(results: List<WebSearchResult>): String = buildJsonArray { results.forEach { r -> addJsonObject { put("title", r.title); put("url", r.url); put("snippet", r.snippet); r.content?.let { put("content", it) }; r.site?.let { put("site", it) }; r.date?.let { put("date", it) } } } }.toString()
@@ -232,21 +343,41 @@ object WebTools {
     }
 
     // ===== 测试连接（与 ham testSearchService 相同：真实搜一次；DeepSeek 另测网页抓取） =====
+    const val TEST_QUERY = "Yejian English"
+    private fun typeOf(e: WebToolError): ChannelTestErrorType = runCatching { ChannelTestErrorType.valueOf(e.code) }.getOrElse { when (e.code) {
+        "not_configured" -> if (e.message.orEmpty().contains("密钥")) ChannelTestErrorType.auth else ChannelTestErrorType.bad_request
+        "blocked" -> ChannelTestErrorType.permission; "bad_mapping" -> ChannelTestErrorType.bad_request; else -> ChannelTestErrorType.unknown } }
+
+    /** ham testSearchService：真实搜一次（「Yejian English」）；DeepSeek 另测网页抓取，两者都通才算通过。 */
     suspend fun testService(svc: SearchService, key: String, c: OkHttpClient = client): ConnResult {
-        val t0 = System.nanoTime()
-        val ms = { (System.nanoTime() - t0) / 1_000_000 }
-        val target = runCatching { if (svc.k == SearchKind.deepseek) deepseekToolsUrl(svc.baseUrl, "search") else svc.k.site }.getOrDefault("")
-        return try {
-            val r = search(svc, key, "DeepSeek", 3, c)
-            if (r.isEmpty()) return ConnResult(false, svc.label + " 可以连通，但没有返回结果", 200, target, ChannelTestErrorType.unknown, ms(), model = svc.label)
-            var msg = svc.label + " 正常，返回 " + r.size + " 条结果"
-            if (svc.k == SearchKind.deepseek) msg += try { fetchPageDeepSeek("https://example.com", key, svc.baseUrl, c); "；网页抓取正常" } catch (e: WebToolError) { "；网页抓取不可用：" + e.message }
-            ConnResult(true, msg, 200, target, null, ms(), model = svc.label)
+        val t0 = System.nanoTime(); fun ms() = (System.nanoTime() - t0) / 1_000_000
+        val target = runCatching { when (svc.k) { SearchKind.deepseek -> deepseekToolsUrl(svc.baseUrl, "search"); SearchKind.custom, SearchKind.searxng -> svc.baseUrl; SearchKind.model -> svc.baseUrl.trimEnd('/') + "/chat/completions"; else -> svc.k.site } }.getOrDefault("")
+        val search: ConnResult = try {
+            val r = usable(search(svc, key, TEST_QUERY, 5, c))
+            if (r.isEmpty()) ConnResult(false, svc.label + " 响应正常，但「" + TEST_QUERY + "」没有返回结果" + (if (svc.k == SearchKind.custom) "（若接口确有结果，请检查结果数组路径）" else ""), 200, target, ChannelTestErrorType.unknown, ms(), model = svc.label)
+            else ConnResult(true, "可用：" + r.size + " 条结果；第一条：" + r.first().title, 200, target, null, ms(), model = svc.label)
         } catch (e: WebToolError) {
-            val type = runCatching { ChannelTestErrorType.valueOf(e.code) }.getOrElse { when (e.code) { "not_configured" -> if (e.message.orEmpty().contains("密钥")) ChannelTestErrorType.auth else ChannelTestErrorType.bad_request; "blocked" -> ChannelTestErrorType.permission; "bad_mapping" -> ChannelTestErrorType.bad_request; else -> ChannelTestErrorType.unknown } }
-            ConnResult(false, e.message.orEmpty(), e.status, if (e.code == "not_configured") "" else target, type, if (e.code == "not_configured") null else ms(),
+            ConnResult(false, e.message.orEmpty(), e.status, if (e.code == "not_configured") "" else target, typeOf(e), if (e.code == "not_configured") null else ms(),
                 ChannelTestError.summarizeDetail(ChannelTestError.extractErrorMessage(e.body)), svc.label)
         }
+        if (svc.k != SearchKind.deepseek || search.target.isEmpty()) return search
+        val f0 = System.nanoTime()
+        return try { val p = fetchPageDeepSeek("https://example.com", key, svc.baseUrl, c); val fms = (System.nanoTime() - f0) / 1_000_000
+            if (search.ok) search.copy(message = "搜索" + search.message.removePrefix("可用") + "；抓取可用，用时 " + fms + " ms；标题：" + p.title.ifEmpty { p.url }, latencyMs = ms())
+            else search.copy(message = "搜索：" + search.message + "；抓取可用", latencyMs = ms())
+        } catch (e: WebToolError) {
+            if (search.ok) ConnResult(false, "抓取：" + e.message, e.status, deepseekToolsUrl(svc.baseUrl, "fetch"), typeOf(e), ms(), ChannelTestError.summarizeDetail(ChannelTestError.extractErrorMessage(e.body)), svc.label)
+            else search.copy(message = "搜索：" + search.message + "；抓取：" + e.message, latencyMs = ms())
+        }
+    }
+
+    /** 拉取 OpenAI 兼容接口的模型列表（联网模型用）。 */
+    suspend fun pullModelList(baseUrl: String, key: String, c: OkHttpClient = client): List<String> {
+        val d = requestJson("模型列表", modelBase(baseUrl) + "/models", "GET", if (key.isNotBlank()) mapOf("Authorization" to "Bearer " + key.trim()) else emptyMap(), c = c)
+        val arr = (d as? JsonArray) ?: ((d as? JsonObject)?.get("data") ?: (d as? JsonObject)?.get("models")) as? JsonArray ?: JsonArray(emptyList())
+        val ids = arr.map { if (it is JsonPrimitive) it.content else ((it as? JsonObject)?.get("id") ?: (it as? JsonObject)?.get("name")).str() }.filter { it.isNotEmpty() }
+        if (ids.isEmpty()) throw WebToolError("接口没有返回模型列表（/models 为空或格式不是 OpenAI 兼容的）", "empty")
+        return ids.distinct().sorted()
     }
 
     /** 网页抓取测试：抓 https://example.com，报告来源（本机 / DeepSeek）、字数与用时。 */
