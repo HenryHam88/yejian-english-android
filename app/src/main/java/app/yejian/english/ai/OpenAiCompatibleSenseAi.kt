@@ -34,8 +34,8 @@ class OpenAiCompatibleSenseAi(
         put("temperature", 0)
         putJsonObject("response_format") { put("type", "json_object") }
         putJsonArray("messages") {
-            addJsonObject { put("role", "system"); put("content", "You explain the meaning of an English word or phrase in its sentence for Chinese learners. Reply JSON {headword, contextMeaningZh, evidence}. Only explain this sentence's sense.") }
-            addJsonObject { put("role", "user"); put("content", "sentence: ${req.sentence}\nselection: ${req.surface}\nheadword: ${req.headword ?: ""}") }
+            addJsonObject { put("role", "system"); put("content", "You explain the meaning of an English word or phrase in its sentence for Chinese learners. Reply JSON {headword, contextMeaningZh, evidence, senseId}. senseId must be one of the given candidate ids or null. Only explain this sentence's sense.") }
+            addJsonObject { put("role", "user"); put("content", "sentence: ${req.sentence}\nselection: ${req.surface}\nheadword: ${req.headword ?: ""}\ncandidateSenseIds: ${req.candidateSenseIds.joinToString(",")}") }
         }
     }.toString()
 
@@ -49,6 +49,6 @@ class OpenAiCompatibleSenseAi(
         } } catch (e: IOException) { throw AiOfflineException() }
         val content = Json.parseToJsonElement(text).jsonObject["choices"]!!.jsonArray[0].jsonObject["message"]!!.jsonObject["content"]!!.jsonPrimitive.content
         val o = Json.parseToJsonElement(content).jsonObject
-        AiSenseResult(o["headword"]?.jsonPrimitive?.content ?: req.surface, o["contextMeaningZh"]!!.jsonPrimitive.content, o["evidence"]?.jsonPrimitive?.content ?: "")
+        AiSenseResult(o["headword"]?.jsonPrimitive?.content ?: req.surface, o["contextMeaningZh"]!!.jsonPrimitive.content, o["evidence"]?.jsonPrimitive?.content ?: "", o["senseId"]?.jsonPrimitive?.contentOrNull?.takeIf { it in req.candidateSenseIds })
     }
 }

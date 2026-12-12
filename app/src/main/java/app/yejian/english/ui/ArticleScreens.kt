@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Settings
@@ -132,6 +133,7 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
 fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClose: () -> Unit) {
     val c = LocalYejian.current
     var added by remember(p.requestId) { mutableStateOf(false) }
+    var picked by remember(p.requestId) { mutableStateOf<String?>(null) }
     Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState())) {
         val e = p.local.entry
         Text(if (p.local.isPhrase && e != null) "${p.local.surface} → ${e.headword}" else (e?.headword ?: p.local.surface), style = MaterialTheme.typography.headlineSmall)
@@ -140,6 +142,7 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
             e.senses.forEach { s -> Text("· " + s.zh, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 4.dp)) }
         } else Caption("本地词典暂无此词")
         Caption("来源：" + p.local.sourceLabel, Modifier.padding(top = 6.dp))
+        e?.let { state.banks.examTags(it.headword) }?.takeIf { it.isNotEmpty() }?.let { Caption("考试标签：" + it.joinToString(" · ") + "（演示样本）") }
         if (p.local.alternatives.isNotEmpty()) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             p.local.alternatives.forEach { alt -> AssistChip({ state.lookup.tap(p.key.segmentId, p.key.versionNo, p.sentence, alt) }, { Text("改查 " + (alt.entry?.headword ?: alt.surface)) }, Modifier.heightIn(min = 48.dp)) }
         }
@@ -160,13 +163,20 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
             is AiSenseState.Failed -> Warn(a.message)
             AiSenseState.Idle -> {}
         }
+        val binding = e?.let { SenseBinder.bind(it, (p.ai as? AiSenseState.Ready)?.result, picked) }
+        if (e != null && binding != null) {
+            Spacer(Modifier.height(12.dp))
+            if (binding.needsConfirm) Warn("义项待确认：请选择本句对应的义项") else Caption("将收为：${binding.point.headword} · ${binding.point.pos} · ${binding.senseZh}")
+            if (e.senses.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                e.senses.forEach { s -> FilterChip(binding.point.senseId == s.id, { picked = s.id }, { Text(s.zh) }, Modifier.heightIn(min = 48.dp)) }
+            }
+        }
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PrimaryButton(if (added) "已收入" else "收词", enabled = !added && e != null) {
-                val entry = e ?: return@PrimaryButton
-                val senseId = (p.ai as? AiSenseState.Ready)?.let { r -> entry.senses.firstOrNull { r.result.contextMeaningZh.take(2) in it.zh }?.id } ?: entry.senses.singleOrNull()?.id
-                val cand = Candidate(TestPoint(entry.headword, entry.pos, senseId), entry.senses.firstOrNull { it.id == senseId }?.zh ?: entry.senses.joinToString("；") { it.zh },
-                    listOf(Occurrence(article.id, app.yejian.english.domain.article.SpanAnchor(p.key.segmentId, p.local.start, p.local.end, p.key.versionNo), p.local.surface)), senseId == null)
+            PrimaryButton(if (added) "已收入" else if (binding?.needsConfirm == true) "收进本文（待确认义项）" else "收进本文", enabled = !added && e != null) {
+                val b = binding ?: return@PrimaryButton
+                val cand = Candidate(b.point, b.senseZh,
+                    listOf(Occurrence(article.id, app.yejian.english.domain.article.SpanAnchor(p.key.segmentId, p.local.start, p.local.end, p.key.versionNo), p.local.surface)), b.needsConfirm)
                 val plan = state.book.plan(listOf(cand), CardMode.RECOGNIZE)
                 state.commitCards("lookup:${p.key}", plan, CardMode.RECOGNIZE, article.isDemo); added = true
             }
@@ -183,12 +193,16 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
     var studying by rememberSaveable(article.id) { mutableStateOf(false) }
     val articleCardIds = remember(ver) { state.book.cards.values.filter { card -> card.occurrences.any { it.articleId == article.id } }.map { it.id }.toSet() }
     if (studying) { StudyView(state, article, articleCardIds, edge) { studying = false }; return }
-    val cands = remember(article.current.versionNo) {
-        val base = state.candidateGen.generate(article.id, article.current)
-        val ranked = kotlinx.coroutines.runBlocking { runCatching { state.rankAi.rank(base.map { it.point.key }, article.current.fullText) }.getOrDefault(emptyList()) }
-        state.candidateGen.overlayAi(base, ranked)
+    val base = remember(article.current.versionNo) { state.candidateGen.generate(article.id, article.current) }
+    var ranked by remember(article.current.versionNo) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(article.current.versionNo) {
+        // 异步 AI 重点排序：不阻塞主线程；离线时降级为本地完整清单
+        ranked = if (!state.online) emptyList() else runCatching { state.rankAi.rank(base.map { it.point.key }, article.current.fullText) }.getOrDefault(emptyList())
     }
-    val sel = remember(cands) { SelectionState(cands) }
+    val cands = remember(base, ranked) { state.candidateGen.overlayAi(base, ranked.orEmpty()) }
+    val sel = remember(base) { SelectionState(cands) }
+    sel.all = cands
+    if (ranked == null && sel.showAiOnly && base.isNotEmpty()) sel.showAiOnly = false
     var tick by remember { mutableIntStateOf(0) }
     var lastBatch by remember { mutableStateOf<Pair<String, BatchResult>?>(null) }
     var confirm by remember { mutableStateOf<DedupPlan?>(null) }
@@ -198,6 +212,7 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
             Text("本文卡片 ${articleCardIds.size} 张", style = MaterialTheme.typography.titleMedium)
             if (articleCardIds.isNotEmpty()) PrimaryButton("开始学习", Modifier.fillMaxWidth().padding(vertical = 8.dp)) { studying = true }
             SectionTitle("候选词（完整清单 ${cands.size} 项）")
+            if (ranked == null) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = c.text2); Spacer(Modifier.width(8.dp)); Caption("AI 重点排序中…可先从全部中勾选") }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(sel.showAiOnly, { sel.showAiOnly = true; tick++ }, { Text("AI 重点") }, Modifier.heightIn(min = 48.dp))
                 FilterChip(!sel.showAiOnly, { sel.showAiOnly = false; tick++ }, { Text("全部") }, Modifier.heightIn(min = 48.dp))

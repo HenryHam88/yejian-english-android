@@ -51,7 +51,7 @@ fun AppRoot(state: AppState) {
                 when (top) {
                     Top.TODAY -> TodayScreen(state, onImport = { importing = true }, onOpen = { openArticle = it })
                     Top.ARTICLES -> ArticlesScreen(state, onImport = { importing = true }, onOpen = { openArticle = it })
-                    Top.VOCAB -> VocabScreen(state)
+                    Top.VOCAB -> BanksScreen(state)
                     Top.SETTINGS -> SettingsScreen(state)
                 }
             }
@@ -117,6 +117,8 @@ fun ImportScreen(state: AppState, onCancel: () -> Unit, onDone: (String) -> Unit
             IconButton(onCancel, Modifier.size(48.dp)) { Icon(Icons.Default.Close, "取消导入") }
             Text("粘贴导入", style = MaterialTheme.typography.titleMedium)
         }
+        DocumentImportSection(state) { t, paras -> if (title.isBlank()) title = t; raw = paras.joinToString("\n\n") }
+        Spacer(Modifier.height(12.dp))
         OutlinedTextField(title, { title = it }, label = { Text("标题（可改）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(raw, { raw = it }, label = { Text("英文正文") }, modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp))
@@ -128,7 +130,18 @@ fun ImportScreen(state: AppState, onCancel: () -> Unit, onDone: (String) -> Unit
             }
         } else if (raw.isNotEmpty()) Warn("内容为空白，不会入库")
         Spacer(Modifier.height(16.dp))
-        PrimaryButton("导入并开始阅读", Modifier.fillMaxWidth(), enabled = draft != null) { draft?.let { onDone(state.importArticle(it).id) } }
+        var dup by remember { mutableStateOf<String?>(null) }
+        PrimaryButton("导入并开始阅读", Modifier.fillMaxWidth(), enabled = draft != null) { draft?.let { d ->
+            val existing = state.articles.value.associate { it.id to app.yejian.english.domain.importer.DuplicateDetector.fingerprint(it.current.paragraphs.map { p -> p.segments.joinToString(" ") { s -> s.text } }) }
+            val hit = app.yejian.english.domain.importer.DuplicateDetector.find(existing, app.yejian.english.domain.text.PasteImporter.splitParagraphs(d.paragraphs.joinToString("\n\n")).flatMap { listOf(it) })
+            if (hit != null) dup = hit else onDone(state.importArticle(d).id) } }
+        dup?.let { id -> AlertDialog({ dup = null }, containerColor = c.surface, title = { Text("这篇文章已导入过") }, text = { Text("继续阅读已有文章、更新为其新版本，或另存为新文章？") },
+            confirmButton = { Column {
+                TextButton({ dup = null; onDone(id) }) { Text("继续已有", color = c.text) }
+                TextButton({ dup = null; val a = state.article(id)!!; val nv = app.yejian.english.domain.article.ArticleFactory.create(a.id, a.title, draft!!.paragraphs, a.isDemo, a.createdAt).current.copy(versionNo = a.current.versionNo + 1)
+                    state.updateArticle(a.copy(versions = a.versions + nv)); onDone(id) }) { Text("更新为新版本", color = c.text) }
+                TextButton({ dup = null; onDone(state.importArticle(draft!!).id) }) { Text("另存为新文章", color = c.text) } } },
+            dismissButton = { TextButton({ dup = null }) { Text("取消", color = c.text2) } }) }
     }
 }
 
@@ -178,6 +191,7 @@ fun SettingsScreen(state: AppState) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             app.yejian.english.ai.fake.FakeMode.entries.forEach { m -> FilterChip(state.senseAi.mode == m, { state.senseAi.mode = m; state.translationAi.mode = m; tick++ }, { Text(m.name) }, Modifier.heightIn(min = 48.dp)) }
         }
+        BackupSection(state)
         SectionTitle("词典")
         Caption(state.dict.sourceLabel)
         Spacer(Modifier.height(32.dp))

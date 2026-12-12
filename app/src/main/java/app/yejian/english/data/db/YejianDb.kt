@@ -21,6 +21,23 @@ import androidx.room.*
     @Query("SELECT * FROM events") suspend fun events(): List<EventEntity>
     @Query("SELECT * FROM kv") suspend fun kv(): List<KvEntity>
     @Upsert suspend fun putKv(e: KvEntity)
+
+    // —— 整库备份/恢复（在后台线程同步调用，事务内原子替换）——
+    @Query("SELECT * FROM articles") fun articlesSync(): List<ArticleEntity>
+    @Query("SELECT * FROM cards") fun cardsSync(): List<CardEntity>
+    @Query("SELECT * FROM drafts") fun draftsSync(): List<DraftEntity>
+    @Query("SELECT * FROM events") fun eventsSync(): List<EventEntity>
+    @Query("SELECT * FROM kv") fun kvSync(): List<KvEntity>
+    @Query("DELETE FROM articles") fun clearArticles()
+    @Query("DELETE FROM cards") fun clearCards()
+    @Query("DELETE FROM drafts") fun clearDrafts()
+    @Query("DELETE FROM events") fun clearEvents()
+    @Query("DELETE FROM kv") fun clearKv()
+    @Insert fun insertArticles(a: List<ArticleEntity>)
+    @Insert fun insertCards(a: List<CardEntity>)
+    @Insert fun insertDrafts(a: List<DraftEntity>)
+    @Insert fun insertEvents(a: List<EventEntity>)
+    @Insert fun insertKv(a: List<KvEntity>)
 }
 
 @Database(entities = [ArticleEntity::class, CardEntity::class, DraftEntity::class, EventEntity::class, KvEntity::class], version = 1, exportSchema = false)

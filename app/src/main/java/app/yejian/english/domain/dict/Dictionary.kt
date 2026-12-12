@@ -28,7 +28,7 @@ object Lemmatizer {
         "ran" to "run", "set" to "set", "put" to "put", "brought" to "bring", "thought" to "think", "found" to "find",
         "rose" to "rise", "risen" to "rise", "rises" to "rise", "fell" to "fall", "fallen" to "fall", "left" to "leave", "paid" to "pay",
         "children" to "child", "women" to "woman", "men" to "man", "people" to "person", "kept" to "keep", "held" to "hold",
-        "addressed" to "address", "addresses" to "address", "ruled" to "rule", "rules" to "rule", "ruling" to "rule",
+        "addressed" to "address", "met" to "meet", "agreed" to "agree", "sides" to "side", "addresses" to "address", "ruled" to "rule", "rules" to "rule", "ruling" to "rule",
     )
     fun candidates(word: String): List<String> {
         val w = word.lowercase().trim('\'', '’')
@@ -82,6 +82,14 @@ class BuiltinDictionary : LocalDictionary {
         DictEntry("warn", "v", listOf(Sense("warn.v.1", "警告", "to tell someone of danger"))),
         DictEntry("percent", "n", listOf(Sense("percent.n.1", "百分之…", "per hundred"))),
         DictEntry("worker", "n", listOf(Sense("worker.n.1", "工人，员工", "a person who works"))),
+        DictEntry("agree to", "phr v", listOf(Sense("agree_to.1", "同意（做某事）", "to say you will do something")), isPhrase = true),
+        DictEntry("agree on", "phr v", listOf(Sense("agree_on.1", "就…达成一致", "to reach a shared decision about")), isPhrase = true),
+        DictEntry("agree", "v", listOf(Sense("agree.v.1", "同意，赞成", "to have the same opinion"))),
+        DictEntry("manager", "n", listOf(Sense("manager.n.1", "经理，管理者", "a person who manages"))),
+        DictEntry("discuss", "v", listOf(Sense("discuss.v.1", "讨论", "to talk about"))),
+        DictEntry("meeting", "n", listOf(Sense("meeting.n.1", "会议", "an occasion when people meet"))),
+        DictEntry("following", "adj", listOf(Sense("following.adj.1", "接下来的，下一个", "next"))),
+        DictEntry("yet", "adv", listOf(Sense("yet.adv.1", "（否定句）还，尚", "until now"))),
         DictEntry("set up", "phr v", listOf(Sense("set_up.1", "建立，设立", "to establish")), isPhrase = true),
         DictEntry("carry out", "phr v", listOf(Sense("carry_out.1", "执行，实施", "to do a task")), isPhrase = true),
     )

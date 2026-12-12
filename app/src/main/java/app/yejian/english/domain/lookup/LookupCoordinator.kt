@@ -94,7 +94,7 @@ class LookupCoordinator(
         if (!isOnline()) { _panel.value = p.copy(ai = AiSenseState.Failed("离线：已显示本地释义，不会排队补发")); return }
         job = scope.launch {
             aiCalls++
-            val r = runCatching { ai.contextSense(AiSenseRequest(p.local.surface, p.local.entry?.headword, p.sentence)) }
+            val r = runCatching { ai.contextSense(AiSenseRequest(p.local.surface, p.local.entry?.headword, p.sentence, p.local.entry?.senses?.map { it.id }.orEmpty())) }
             val cur = _panel.value
             if (cur == null || cur.requestId != p.requestId) return@launch // 迟到响应丢弃
             r.onSuccess { cache[p.key] = it; _panel.value = cur.copy(ai = AiSenseState.Ready(it, false)) }

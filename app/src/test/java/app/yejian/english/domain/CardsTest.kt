@@ -10,7 +10,11 @@ import org.junit.jupiter.api.Test
 class CardsTest {
     private val dict = BuiltinDictionary()
     private val gen = CandidateGenerator(dict)
-    private val demo = ArticleFactory.create("demo", DemoArticle.TITLE, DemoArticle.PARAGRAPHS, true, 0)
+    private val demo = ArticleFactory.create("demo", "Pay Talks Break Down", OLD, true, 0)
+    companion object { val OLD = listOf(
+        "Talks between the union and the city broke down late on Friday. Dr. Lee, who chaired the meeting, said neither side was willing to move.",
+        "Workers had asked for a pay rise of 3.5% to keep up with inflation. The city offered less, and union leaders did not rule out a strike next month.",
+        "On the way home, Dr. Lee's car broke down on the highway. While she waited for a mechanic, she wrote a short note: the city must address workers' concerns before further talks can begin.") }
 
     private fun hintsFor(a: Article): Map<String, String> = a.current.segments.flatMap { s ->
         Regex("broke down").findAll(s.text).map { "${s.id}:${it.range.first}" to if (s.text.contains("car")) "break_down.machine" else "break_down.fail" }.toList() +

@@ -27,8 +27,9 @@ class TextAndArticleTest {
     }
     @Test fun demoSplits() {
         val a = ArticleFactory.create("a", DemoArticle.TITLE, DemoArticle.PARAGRAPHS, true, 0)
-        assertEquals(3, a.current.paragraphs.size)
-        assertEquals(6, a.current.segments.size)
+        assertEquals(2, a.current.paragraphs.size)
+        assertEquals(4, a.current.segments.size)
+        assertEquals("The talks broke down over pay, but neither side ruled out another meeting.", a.current.segments[1].text)
         assertTrue(a.isDemo)
     }
     @Test fun mergeAndSplitKeepAnchors() {

@@ -24,8 +24,19 @@ import java.time.ZoneId
 import java.util.UUID
 
 /** 应用状态容器（阶段 1）：AI 使用明确标注的本地测试替身，尚未接入真实服务。 */
-class AppState(app: Application) : AndroidViewModel(app) {
-    private val repo = Repository(Room.databaseBuilder(app, YejianDb::class.java, "yejian.db").build().dao())
+class AppState(ctx: Application) : AndroidViewModel(ctx) {
+    private val db = Room.databaseBuilder(ctx, YejianDb::class.java, "yejian.db").build()
+    private val repo = Repository(db.dao())
+    val localStore = app.yejian.english.data.RoomLocalStore(db, ctx.filesDir)
+    val docReader = app.yejian.english.data.DocumentReader(ctx)
+    /** 阶段 2：OCR 默认使用本地模拟替身；真实 DeepSeek OCR 需在设置中配置后启用（未联调）。 */
+    val ocr = app.yejian.english.ai.fake.FakeOcrService()
+    val banks = app.yejian.english.domain.vocab.BankRegistry.withDemoExams()
+    val bankImporter = app.yejian.english.domain.vocab.PersonalBankImporter(banks)
+    val policy = app.yejian.english.domain.strategy.CrossSourcePolicy()
+    val backupCodec = app.yejian.english.domain.backup.BackupCodec()
+    val lastExport = MutableStateFlow<String?>(null)
+    val banksVersion = MutableStateFlow(0)
     val dict: LocalDictionary = BuiltinDictionary()
     val wordLookup = WordLookup(dict)
     val candidateGen = CandidateGenerator(dict)
@@ -48,7 +59,9 @@ class AppState(app: Application) : AndroidViewModel(app) {
     val prefs = MutableStateFlow(ReadingPrefs())
     val retention = MutableStateFlow(0.9)
 
-    init { viewModelScope.launch {
+    init { viewModelScope.launch { loadAll() } }
+
+    suspend fun loadAll() {
         articles.value = repo.loadArticles()
         val cs = repo.loadCards()
         book = CardBook(cs.map { it.first }); cs.forEach { scheduler.states[it.first.id] = it.second }
@@ -58,8 +71,27 @@ class AppState(app: Application) : AndroidViewModel(app) {
         kv["retention"]?.toDoubleOrNull()?.let { setRetention(it, persist = false) }
         prefs.value = ReadingPrefs(kv["serif"]?.toBoolean() ?: true, kv["size"]?.toIntOrNull() ?: 21, kv["lh"]?.toFloatOrNull() ?: 1.65f)
         kv["dark"]?.let { dark.value = it.toBooleanStrictOrNull() }
+        lastExport.value = kv["lastExport"]
+        kv.filterKeys { it.startsWith("bank:") }.forEach { (k, v) -> runCatching {
+            val entries = kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(app.yejian.english.domain.vocab.BankEntry.serializer()), v)
+            val id = k.removePrefix("bank:")
+            banks.banks[id] = app.yejian.english.domain.vocab.WordBank(id, if (id == "mine") "我的词库" else id, "用户导入", "1", app.yejian.english.domain.vocab.BankStatus.PERSONAL, entries.toMutableList())
+        } }
+        kv.filterKeys { it.startsWith("strategy:bank:") }.forEach { (k, v) -> policy.setSource(app.yejian.english.domain.strategy.LearnSource.BankSrc(k.removePrefix("strategy:bank:")), app.yejian.english.domain.strategy.SourcePolicy(v.split(",").filter { it.isNotEmpty() }.map { CardMode.valueOf(it) }.toSet())) }
+        banksVersion.value++
         loaded.value = true
-    } }
+    }
+
+    fun savePersonalBank(id: String) { val b = banks.banks[id] ?: return; viewModelScope.launch {
+        repo.putKv("bank:$id", kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(app.yejian.english.domain.vocab.BankEntry.serializer()), b.entries)) }; banksVersion.value++ }
+    fun setBankModes(id: String, modes: Set<CardMode>) { policy.setSource(app.yejian.english.domain.strategy.LearnSource.BankSrc(id), app.yejian.english.domain.strategy.SourcePolicy(modes)); viewModelScope.launch { repo.putKv("strategy:bank:$id", modes.joinToString(",")) }; banksVersion.value++ }
+    fun learnState(p: TestPoint): app.yejian.english.domain.vocab.LearnState {
+        val ids = book.cards.values.filter { it.point.headword == p.headword && it.point.pos == p.pos && (p.senseId == null || it.point.senseId == p.senseId) }.map { it.id }
+        if (ids.isEmpty()) return app.yejian.english.domain.vocab.LearnState.NOT_IN_CARDS
+        val s = ids.map { scheduler.state(it) }
+        return when { s.all { it.isNew } -> app.yejian.english.domain.vocab.LearnState.NEW; s.all { it.stability > 21 } -> app.yejian.english.domain.vocab.LearnState.MASTERED; else -> app.yejian.english.domain.vocab.LearnState.LEARNING }
+    }
+    fun markExported(info: String) { lastExport.value = info; viewModelScope.launch { repo.putKv("lastExport", info) } }
 
     fun article(id: String) = articles.value.firstOrNull { it.id == id }
 

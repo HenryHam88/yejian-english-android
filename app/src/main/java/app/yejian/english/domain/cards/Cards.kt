@@ -63,7 +63,7 @@ class CandidateGenerator(private val dict: LocalDictionary) {
 }
 
 /** 勾选状态：“AI 重点 / 全部” 切换保留勾选，并显示被隐藏的已选数。 */
-class SelectionState(private val all: List<Candidate>) {
+class SelectionState(var all: List<Candidate>) {
     val selected = linkedSetOf<String>()
     var showAiOnly = true
     fun toggle(key: String) { if (!selected.remove(key)) selected += key }
@@ -99,6 +99,8 @@ data class BatchResult(val batchId: String, val created: List<String>, val reuse
 class CardBook(initial: List<StoredCard> = emptyList()) {
     val cards = LinkedHashMap<String, StoredCard>().apply { initial.forEach { put(it.id, it) } }
     private val batches = HashMap<String, BatchResult>()
+    /** 待确认义项的收词（不建卡，等用户在原文确认义项）。 */
+    val pending = LinkedHashMap<String, Candidate>()
     private var n = cards.size
 
     fun plan(selected: List<Candidate>, mode: CardMode): DedupPlan = DedupPlan(selected.map { c ->
@@ -119,7 +121,7 @@ class CardBook(initial: List<StoredCard> = emptyList()) {
                 PlanAction.NEW -> { val id = "c" + (++n); cards[id] = StoredCard(id, item.candidate.point, mode, item.candidate.senseZh, item.candidate.occurrences, batchId); created += id }
                 PlanAction.REUSE -> { val old = cards[item.existingCardId]!!; val add = item.candidate.occurrences.filter { it !in old.occurrences }
                     cards[old.id] = old.copy(occurrences = old.occurrences + add); add.forEach { links += old.id to it } }
-                PlanAction.PENDING -> {}
+                PlanAction.PENDING -> pending[batchId + "|" + item.candidate.point.key] = item.candidate
             }
         }
         return BatchResult(batchId, created, links, failed).also { batches[batchId] = it }
@@ -140,6 +142,7 @@ class CardBook(initial: List<StoredCard> = emptyList()) {
     fun undo(batchId: String) {
         val b = batches.remove(batchId) ?: return
         b.created.forEach { cards.remove(it) }
+        pending.keys.filter { it.startsWith("$batchId|") }.forEach { pending.remove(it) }
         b.reusedLinks.forEach { (id, occ) -> cards[id]?.let { c -> cards[id] = c.copy(occurrences = c.occurrences - occ) } }
     }
 

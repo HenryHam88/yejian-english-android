@@ -1,6 +1,6 @@
 # 页间 · 从一篇文章学英语（Android）
 
-围绕一篇英文文章完成「阅读 → 闪卡 → 翻译 → 练习」。本仓库当前完成 **阶段 1 · 学完一篇**。
+围绕一篇英文文章完成「阅读 → 闪卡 → 翻译 → 练习」。已完成 **阶段 1 · 学完一篇**、**阶段 2 · 使用自己的材料**（PDF/Word/OCR 导入与校对、考试词库框架与自导词表、跨来源策略、整库加密备份恢复）。验收见 docs/STAGE1.md、docs/STAGE2.md。
 
 ## 技术栈
 Kotlin 2.5 · Jetpack Compose（Material 3 定制极简素色主题）· Room（KSP）· Coroutines/Flow · OkHttp · Kotlinx Serialization · JUnit 5。
@@ -40,5 +40,4 @@ app/src/main/java/app/yejian/english/
 ## 说明
 - 内置词典为自编示例数据，CET-4/6、TEM-4/8 考试词库待接入授权数据。
 - AI 能力在阶段 1 只通过本地测试替身验证（正常/慢响应/乱序/泄题/断网），尚未与真实服务联调。
-- 示例短文为占位文本，如需与 PRD §2 原文一致，替换 `domain/demo/DemoArticle.kt`。
 - 需求文档应放在 `docs/PRD-v1.0.md`（待补，见 docs/README.md）。

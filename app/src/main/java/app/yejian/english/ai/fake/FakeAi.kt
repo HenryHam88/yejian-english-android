@@ -22,14 +22,19 @@ class FakeSenseAi(var mode: FakeMode = FakeMode.NORMAL, override val serviceId: 
         }
         val s = req.sentence.lowercase()
         val hw = req.headword ?: req.surface.lowercase()
-        val meaning = when {
-            hw == "break down" && (s.contains("car") || s.contains("engine")) -> "（车辆）抛锚，出故障"
-            hw == "break down" -> "（谈判）破裂"
-            hw == "address" -> "处理，解决（问题）"
-            hw == "rule out" -> "排除（可能性）"
-            else -> "【测试替身】$hw 在本句中的含义"
+        val (meaning, sid) = when {
+            hw == "break down" && (s.contains("car") || s.contains("engine")) -> "（车辆）抛锚，出故障" to "break_down.machine"
+            hw == "break down" -> "（谈判）破裂" to "break_down.fail"
+            hw == "address" && (s.contains("street") || s.contains("write the address") || s.contains("on the card")) -> "地址" to "address.n.place"
+            hw == "address" -> "处理，解决（问题）" to "address.v.deal"
+            hw == "rule out" -> "排除（可能性）" to "rule_out.exclude"
+            hw == "agree to" -> "同意（做某事）" to "agree_to.1"
+            hw == "agree on" -> "就…达成一致" to "agree_on.1"
+            hw == "pay rise" -> "加薪" to "pay_rise.1"
+            else -> "【测试替身】$hw 在本句中的含义" to null
         }
-        return AiSenseResult(hw, meaning, "【测试替身】依据原句：" + req.sentence.take(60))
+        val bound = sid?.takeIf { req.candidateSenseIds.isEmpty() || it in req.candidateSenseIds }
+        return AiSenseResult(hw, meaning, "【测试替身】依据原句：" + req.sentence.take(60), bound)
     }
 }
 
@@ -39,7 +44,7 @@ class FakeTranslationAi(var mode: FakeMode = FakeMode.NORMAL) : TranslationAi {
         if (mode == FakeMode.OFFLINE) throw AiOfflineException()
         if (mode == FakeMode.SLOW) delay(1500)
         val items = mutableListOf<RawCritiqueItem>()
-        if (source.contains("broke down") && !(draft.contains("破裂") || draft.contains("失败") || draft.contains("抛锚") || draft.contains("故障"))) {
+        if (source.contains("broke down") && !(draft.contains("破裂") || draft.contains("谈崩") || draft.contains("失败") || draft.contains("抛锚") || draft.contains("故障"))) {
             items += RawCritiqueItem("SUBSTANTIVE_ERROR", "broke down", draft.take(4), "MEANING", "H_PHRASAL",
                 freeText = if (mode == FakeMode.LEAKY) "正确译文应为：谈判破裂了" else null)
         }

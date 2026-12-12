@@ -2,9 +2,9 @@ package app.yejian.english.domain.ai
 
 import kotlinx.serialization.Serializable
 
-data class AiSenseRequest(val surface: String, val headword: String?, val sentence: String)
+data class AiSenseRequest(val surface: String, val headword: String?, val sentence: String, val candidateSenseIds: List<String> = emptyList())
 @Serializable
-data class AiSenseResult(val headword: String, val contextMeaningZh: String, val evidence: String)
+data class AiSenseResult(val headword: String, val contextMeaningZh: String, val evidence: String, val senseId: String? = null)
 
 interface SenseAi {
     val serviceId: String
