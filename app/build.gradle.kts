@@ -33,6 +33,10 @@ android {
 
     buildFeatures { compose = true }
 
+    packaging {
+        dex { useLegacyPackaging = true }
+    }
+
     testOptions {
         unitTests.all { it.useJUnitPlatform() }
         unitTests.isReturnDefaultValues = true
