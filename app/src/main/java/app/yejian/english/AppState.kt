@@ -11,6 +11,7 @@ import app.yejian.english.domain.article.*
 import app.yejian.english.domain.cards.*
 import app.yejian.english.domain.demo.DemoArticle
 import app.yejian.english.domain.dict.*
+import app.yejian.english.ai.config.checkFor
 import app.yejian.english.domain.events.*
 import app.yejian.english.domain.lookup.*
 import app.yejian.english.domain.srs.*
@@ -29,9 +30,16 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     private val repo = Repository(db.dao())
     val localStore = app.yejian.english.data.RoomLocalStore(db, ctx.filesDir)
     val docReader = app.yejian.english.data.DocumentReader(ctx)
-    /** 阶段 2：OCR 默认使用本地模拟替身；真实 DeepSeek OCR 需在设置中配置后启用（未联调）。 */
-    val ocr = app.yejian.english.ai.fake.FakeOcrService()
-    val banks = app.yejian.english.domain.vocab.BankRegistry.withDemoExams()
+    private val fakeOcr = app.yejian.english.ai.fake.FakeOcrService()
+    /** 已在「AI 服务 → OCR」填好密钥时走真实 DeepSeek 官方 OCR（/v1/tools/ocr）；否则用本地模拟替身并明确标注。 */
+    val ocr: app.yejian.english.ai.ocr.OcrService get() = runCatching {
+        val c = aiCenter.resolve(app.yejian.english.ai.config.Capability.OCR, null)!!
+        val k = vault.checkFor(c) as app.yejian.english.ai.config.CredentialCheck.Ok
+        app.yejian.english.ai.ocr.DeepSeekOcrService(app.yejian.english.ai.ocr.OcrEndpoint.normalize(app.yejian.english.ai.config.UrlResolver.resolve(c).toString()), { k.secret })
+    }.getOrNull() ?: fakeOcr
+    val banks = app.yejian.english.domain.vocab.BankRegistry()
+    /** 内置词典 / 考试词表加载完成后为 true。 */
+    val dictReady = MutableStateFlow(false)
     val bankImporter = app.yejian.english.domain.vocab.PersonalBankImporter(banks)
     val policy = app.yejian.english.domain.strategy.CrossSourcePolicy()
     val backupCodec = app.yejian.english.domain.backup.BackupCodec()
@@ -45,6 +53,10 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val practiceAttempts = MutableStateFlow<List<app.yejian.english.domain.practice.PracticeAttempt>>(emptyList())
     val aiVersion = MutableStateFlow(0)
     val taskThinking = HashMap<String, app.yejian.english.ai.config.ThinkingMode>()
+    val taskEffort = HashMap<String, String>()
+    fun setTaskThinkingChoice(task: String, ch: app.yejian.english.ai.config.ThinkingChoice) {
+        taskThinking[task] = ch.mode; if (ch.effort != null) taskEffort[task] = ch.effort else taskEffort.remove(task); aiVersion.value++
+        viewModelScope.launch { repo.putKv("ai:taskthink:" + task, ch.mode.name); repo.putKv("ai:taskeffort:" + task, ch.effort ?: "") } }
     fun removeAiConfig(id: String) { aiCenter.remove(id); aiVersion.value++; viewModelScope.launch { repo.putKv("ai:cfg:" + id, "") } }
     fun setCapabilityDefault(cap: app.yejian.english.ai.config.Capability, id: String) { aiCenter.setCapabilityDefault(cap, id); aiVersion.value++; viewModelScope.launch { repo.putKv("ai:default:" + cap.name, id) } }
     fun setTaskOverride(task: String, id: String?) { if (id == null) aiCenter.clearTaskDefault(task) else aiCenter.setTaskDefault(task, id); aiVersion.value++; viewModelScope.launch { repo.putKv("ai:task:" + task, id ?: "") } }
@@ -137,9 +149,21 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             app.yejian.english.domain.stats.StatEvent(p.id, kind, p.questionId, day, firstAttempt = p.firstAttempt, helped = p.helped, correct = p.correct, readingType = p.readingType?.name, fullCoverage = p.fullCoverage, voided = p.voided, articleId = p.articleId) }
         return fromLog + fromPractice
     }
-    val dict: LocalDictionary = BuiltinDictionary()
+    val dict = LayeredDictionary(BuiltinDictionary())
     val wordLookup = WordLookup(dict)
-    val candidateGen = CandidateGenerator(dict)
+    val candidateGen = CandidateGenerator(dict) { w -> w.length <= 2 || app.yejian.english.domain.vocab.WordMasteryBook.BASIC.contains(w.lowercase()) }
+    /** 后台加载内置 ECDICT 词典与 11 套考试词表（约 3MB 压缩数据，不阻塞首屏）。 */
+    private suspend fun loadBundledDict() {
+        val am = getApplication<Application>().assets
+        val loaded = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val full = EcdictDictionary.load(am.open("dict/ecdict-core.tsv.gz"), am.open("dict/forms.tsv.gz")); full.warm()
+            val layered = LayeredDictionary(BuiltinDictionary()).also { it.full = full }
+            full to BundledBanks.infos.map { info -> BundledExamPackage(info, BundledBanks.words(am.open("dict/bank-" + info.id + ".txt.gz")), layered).let { p -> p to p.entries() } }
+        } }.getOrNull() ?: return
+        dict.full = loaded.first
+        loaded.second.forEach { (p, entries) -> banks.install(object : app.yejian.english.domain.vocab.BankPackage by p { override fun entries() = entries }) }
+        dictReady.value = true; banksVersion.value++
+    }
     val senseAi = FakeSenseAi()
     val translationAi = FakeTranslationAi()
     val rankAi = FakeRankAi()
@@ -159,7 +183,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val prefs = MutableStateFlow(ReadingPrefs())
     val retention = MutableStateFlow(0.9)
 
-    init { viewModelScope.launch { loadAll() } }
+    init { viewModelScope.launch { loadAll() }; viewModelScope.launch { loadBundledDict() } }
 
     suspend fun loadAll() {
         spaceBook.load(repo.loadSpaces()); spaceBook.ensureDefault(System.currentTimeMillis())?.let { repo.saveSpace(it) }
@@ -188,6 +212,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         practiceAttempts.value = kv.filterKeys { it.startsWith("pos:attempt:") }.values.mapNotNull { v -> runCatching { kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.domain.practice.PracticeAttempt.serializer(), v) }.getOrNull() }
         kv.filterKeys { it.startsWith("ai:default:") }.forEach { (k, id) -> runCatching { aiCenter.setCapabilityDefault(app.yejian.english.ai.config.Capability.valueOf(k.removePrefix("ai:default:")), id) } }
         kv.filterKeys { it.startsWith("ai:task:") }.forEach { (k, id) -> if (id.isNotBlank()) aiCenter.setTaskDefault(k.removePrefix("ai:task:"), id) }
+        kv.filterKeys { it.startsWith("ai:taskeffort:") }.forEach { (k, v) -> if (v.isNotBlank()) taskEffort[k.removePrefix("ai:taskeffort:")] = v }
         kv.filterKeys { it.startsWith("ai:taskthink:") }.forEach { (k, m) -> runCatching { taskThinking[k.removePrefix("ai:taskthink:")] = app.yejian.english.ai.config.ThinkingMode.valueOf(m) } }
         aiVersion.value++
         kv.filterKeys { it.startsWith("bank:") }.forEach { (k, v) -> runCatching {

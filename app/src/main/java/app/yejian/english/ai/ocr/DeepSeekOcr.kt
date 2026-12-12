@@ -21,12 +21,15 @@ interface OcrService { val serviceName: String; val endpoint: String; suspend fu
 /** 响应解析：容忍前导空白；pages[].index 从 0 开始，映射到用户页码；核对页数、页序与缺页。 */
 object OcrResponseParser {
     fun parse(body: String, userPages: List<Int>): OcrResult {
-        val root = Json.parseToJsonElement(body.trimStart()).jsonObject
+        val root = Json.parseToJsonElement(body.trim()).jsonObject
+        root["error"]?.let { e -> val o = e as? JsonObject
+            throw OcrApiException(o?.get("message")?.jsonPrimitive?.contentOrNull ?: e.toString(), o?.get("code")?.jsonPrimitive?.contentOrNull ?: o?.get("type")?.jsonPrimitive?.contentOrNull) }
         val arr = root["pages"]?.jsonArray ?: JsonArray(emptyList())
         val issues = mutableListOf<String>()
         val raw = arr.map { it.jsonObject }.map { o ->
             val idx = o["index"]!!.jsonPrimitive.int
-            val text = (o["text"] ?: o["markdown"] ?: o["content"])?.jsonPrimitive?.contentOrNull.orEmpty()
+            val text = OcrText.clean((o["text"] ?: o["markdown"] ?: o["content"])?.jsonPrimitive?.contentOrNull.orEmpty())
+            if (o["finish_reason"]?.jsonPrimitive?.contentOrNull == "length") issues += "第 " + (idx + 1) + " 页输出达到上限，可能被截断"
             idx to text
         }
         if (raw.map { it.first } != raw.map { it.first }.sorted()) issues += "页序错乱，已按 index 重排"
@@ -38,13 +41,45 @@ object OcrResponseParser {
     }
 }
 
+/** 服务在 200 响应体里返回的 {"error":{...}}（识别开始后失败不会改状态码）。 */
+class OcrApiException(msg: String, val code: String?) : Exception("OCR 失败：" + msg)
+
+/** 清理 DeepSeek OCR 的定位标记：<｜ref｜>标题<｜/ref｜><｜box｜>[[x1,y1,x2,y2]]<｜/box｜> → 标题。 */
+object OcrText {
+    private val BAR = "[｜|]"
+    private val BOX = Regex("<" + BAR + "box" + BAR + ">.*?<" + BAR + "/box" + BAR + ">", RegexOption.DOT_MATCHES_ALL)
+    private val DET = Regex("<" + BAR + "det" + BAR + ">.*?<" + BAR + "/det" + BAR + ">", RegexOption.DOT_MATCHES_ALL)
+    private val TAG = Regex("<" + BAR + "/?[a-z_]+" + BAR + ">")
+    fun clean(s: String): String = s.replace(BOX, "").replace(DET, "").replace(TAG, "").lines().joinToString("\n") { it.trimEnd() }.replace(Regex("\n{3,}"), "\n\n").trim()
+}
+
+/** 官方地址：https://api.deepseek.com/v1/tools/ocr（来源：api-docs.deepseek.com/guides/ocr）。 */
+object OcrEndpoint {
+    const val DEEPSEEK = "https://api.deepseek.com/v1/tools/ocr"
+    /** 由基础地址推出完整接口：已含 /tools/ocr 原样；以 /v1 结尾补 /tools/ocr；DeepSeek 官方域名补 /v1/tools/ocr。 */
+    fun normalize(base: String): String {
+        val b = base.trim().trimEnd('/')
+        return when {
+            b.endsWith("/tools/ocr") -> b
+            b.endsWith("/v1") -> b + "/tools/ocr"
+            Regex("^https?://api\\.deepseek\\.com$").matches(b) -> b + "/v1/tools/ocr"
+            else -> b + "/tools/ocr"
+        }
+    }
+    val sharedClient: OkHttpClient by lazy {
+        OkHttpClient.Builder().connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS).writeTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS).callTimeout(190, java.util.concurrent.TimeUnit.SECONDS).build()
+    }
+}
+
 /**
- * DeepSeek 官方参考协议：POST {base}/tools/ocr，multipart/form-data：
- * file（带文件名）+ purpose；绝不加入 model 或提示词字段。阶段 2 仅做协议拼装测试，未真实联调。
+ * DeepSeek 官方 OCR：POST https://api.deepseek.com/v1/tools/ocr，Authorization: Bearer 密钥，
+ * multipart/form-data 只含 file（带文件名）+ purpose 两个字段；多余字段（model、prompt 等）会被 400 拒绝。
+ * 响应先有换行保活，再给一个 JSON（pages[].index 从 0 开始）；失败时 200 里也可能是 {"error":…}。
  */
-class DeepSeekOcrService(private val baseUrl: String, private val apiKey: () -> String, private val client: OkHttpClient = OkHttpClient()) : OcrService {
+class DeepSeekOcrService(private val baseUrl: String = OcrEndpoint.DEEPSEEK, private val apiKey: () -> String, private val client: OkHttpClient = OcrEndpoint.sharedClient) : OcrService {
     override val serviceName = "DeepSeek OCR"
-    override val endpoint: String get() = baseUrl.trimEnd('/') + "/tools/ocr"
+    override val endpoint: String get() = OcrEndpoint.normalize(baseUrl)
     fun buildMultipart(upload: OcrUpload, purpose: OcrPurpose): MultipartBody = MultipartBody.Builder().setType(MultipartBody.FORM)
         .addFormDataPart("file", upload.fileName, upload.bytes.toRequestBody(upload.mime.toMediaType()))
         .addFormDataPart("purpose", purpose.wire).build()
@@ -52,7 +87,8 @@ class DeepSeekOcrService(private val baseUrl: String, private val apiKey: () -> 
         .header("Authorization", "Bearer " + apiKey()).post(buildMultipart(upload, purpose)).build()
     override suspend fun recognize(upload: OcrUpload, purpose: OcrPurpose): OcrResult = withContext(Dispatchers.IO) {
         client.newCall(buildRequest(upload, purpose)).execute().use { r ->
-            if (!r.isSuccessful) error("OCR HTTP ${r.code}")
+            if (!r.isSuccessful) { val msg = runCatching { Json.parseToJsonElement(r.body.string()).jsonObject["error"]!!.jsonObject["message"]!!.jsonPrimitive.content }.getOrNull()
+                error("OCR HTTP " + r.code + (msg?.let { "：" + it } ?: "")) }
             OcrResponseParser.parse(r.body.string(), upload.userPages)
         }
     }

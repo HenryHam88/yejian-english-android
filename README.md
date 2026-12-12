@@ -21,7 +21,7 @@ app/src/main/java/app/yejian/english/
   domain/   纯 Kotlin 领域逻辑（可 JVM 单测）
     text/        粘贴导入清理（可撤销）、英文分句（Dr. / 3.5% / U.S.）
     article/     文章版本、稳定句段 ID、合句/拆句/改句、锚点重映射
-    dict/        可扩展本地词典接口 + 内置基础词典（自编示例数据）、词形还原、短语优先查词
+    dict/        可扩展本地词典接口 + 内置 ECDICT 离线英汉词典（约 6 万词 + 4.8 万词组）、词形还原、短语优先查词
     lookup/      点词协调：本地即时 + AI 异步补义、授权、(版本,区间,语境,模型,提示版本) 缓存、防竞态
     cards/       完整候选清单 + AI 重点叠加、勾选状态、考点/考法分离去重、幂等批次/重试/撤销
     srs/         本地 FSRS-5 调度（默认 90% 保留率）、四类队列、撤销
@@ -46,8 +46,10 @@ app/src/main/java/app/yejian/english/
 深色：炭墨 #131312、浮层 #1C1C1A、正文米白 #EDEDEA。英文正文衬线 21sp / 行高 1.65（可调）。
 
 ## 说明
-- 内置词典为自编示例数据，CET-4/6、TEM-4/8 考试词库待接入授权数据。
-- AI 协议通过 OkHttp MockWebServer 双端口（模拟同一域名的不同端口 + 路径前缀）联调测试验证；尚未与真实 AI 服务、OCR、生图、联网服务联调。
+- 内置离线词典与考试词表来自开源项目：ECDICT（MIT）、KyleBing/english-vocabulary（BSD-3-Clause）、mahavivo/english-wordlists（仅取专四/专八词头，释义来自 ECDICT）。详见 app/src/main/assets/dict/LICENSES.md，生成脚本 tools/build_dict.py。
+- 内置考试词表：CET-4 4,544 · CET-6 3,991 · TEM-4 8,376 · TEM-8 12,271 · 考研 5,046 · 雅思 5,040 · 托福 10,366 · GRE 7,504 · SAT 4,462 · 高中 3,743 · 初中 1,987（词）。仍可导入个人词表。
+- AI 协议通过 OkHttp MockWebServer 联调测试验证；尚未与真实 AI 服务、生图、联网服务联调。
+- OCR 按 DeepSeek 官方文档实现：POST https://api.deepseek.com/v1/tools/ocr，multipart 只含 file + purpose，用户只需在「AI 服务 → OCR 解析」粘贴 API Key；按页计费（官方价约 $0.225 / 1000 页）。未填密钥时导入页使用明确标注的本地模拟替身。
 - 密钥、服务配置与云端授权永远不进入备份、日志、诊断或模板插值。
 - 需求文档应放在 `docs/PRD-v1.0.md`（待补，见 docs/README.md）。
 

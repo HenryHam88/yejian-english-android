@@ -3,7 +3,7 @@ package app.yejian.english.domain.vocab
 import app.yejian.english.domain.cards.TestPoint
 import kotlinx.serialization.Serializable
 
-enum class BankStatus(val zh: String) { DEMO_SAMPLE("演示样本 · 待接入正式授权词库"), LICENSED("正式授权"), PERSONAL("个人词库") }
+enum class BankStatus(val zh: String) { DEMO_SAMPLE("演示样本 · 待接入正式授权词库"), LICENSED("正式授权"), PERSONAL("个人词库"), BUNDLED("开源完整词表 · 已内置") }
 
 @Serializable
 data class BankEntry(
@@ -14,7 +14,7 @@ data class BankEntry(
 data class WordBank(val id: String, val name: String, val source: String, val version: String, val status: BankStatus, val entries: MutableList<BankEntry> = mutableListOf())
 
 /** 标准词库数据包接口：正式授权数据到位后实现此接口替换演示样本。 */
-interface BankPackage { val bankId: String; val name: String; val source: String; val version: String; val licensed: Boolean; fun entries(): List<BankEntry> }
+interface BankPackage { val bankId: String; val name: String; val source: String; val version: String; val licensed: Boolean; val bundled: Boolean get() = false; fun entries(): List<BankEntry> }
 
 class DemoExamPackage(override val bankId: String, override val name: String, private val words: List<BankEntry>) : BankPackage {
     override val source = "页间自编演示样本（非官方词表）"
@@ -29,9 +29,13 @@ enum class LearnState { NOT_IN_CARDS, NEW, LEARNING, MASTERED }
 class BankRegistry {
     val banks = LinkedHashMap<String, WordBank>()
     fun install(p: BankPackage) {
-        banks[p.bankId] = WordBank(p.bankId, p.name, p.source, p.version, if (p.licensed) BankStatus.LICENSED else BankStatus.DEMO_SAMPLE, p.entries().toMutableList())
+        banks[p.bankId] = WordBank(p.bankId, p.name, p.source, p.version, if (p.bundled) BankStatus.BUNDLED else if (p.licensed) BankStatus.LICENSED else BankStatus.DEMO_SAMPLE, p.entries().toMutableList())
+        index.remove(p.bankId)
     }
-    fun examTags(headword: String): List<String> = banks.values.filter { b -> b.status != BankStatus.PERSONAL && b.entries.any { it.headword.equals(headword, true) } }.map { it.name }
+    private val index = HashMap<String, Pair<Int, Set<String>>>()
+    private fun indexOf(b: WordBank): Set<String> { val cur = index[b.id]; if (cur != null && cur.first == b.entries.size) return cur.second
+        val s = b.entries.map { it.headword.lowercase() }.toHashSet(); index[b.id] = b.entries.size to s; return s }
+    fun examTags(headword: String): List<String> = banks.values.filter { b -> b.status != BankStatus.PERSONAL && headword.lowercase() in indexOf(b) }.map { it.name.substringBefore(' ') }
     fun search(bankId: String, q: String, state: LearnState? = null, stateOf: (TestPoint) -> LearnState): List<BankEntry> =
         banks[bankId]?.entries.orEmpty().filter { (q.isBlank() || it.headword.contains(q, true) || it.zh.contains(q)) && (state == null || stateOf(it.point) == state) }
 

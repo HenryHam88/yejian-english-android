@@ -1,5 +1,7 @@
 package app.yejian.english.ai.config
 
+import app.yejian.english.ai.ocr.OcrApiException
+import app.yejian.english.ai.ocr.OcrEndpoint
 import app.yejian.english.ai.ocr.DeepSeekOcrService
 import app.yejian.english.ai.ocr.OcrPurpose
 import app.yejian.english.ai.ocr.OcrUpload
@@ -24,7 +26,7 @@ class CapabilityTester(private val vault: CredentialVault, private val client: O
     private val JSON = "application/json".toMediaType()
 
     fun plan(c: ServiceConfig): TestPlan {
-        val url = UrlResolver.resolve(c)
+        val url = UrlResolver.resolve(c).toString().let { if (c.capability == Capability.OCR) OcrEndpoint.normalize(it) else it }
         val sample = when (c.capability) {
             Capability.TEXT -> "让模型给出 went 的原形（期望 go），含纯文本/结构化/流式三项"
             Capability.VISION -> "内置几何图：询问图中目标的颜色和形状（提示词不含答案）"
@@ -106,7 +108,9 @@ class CapabilityTester(private val vault: CredentialVault, private val client: O
             }
         }
         val st = when { sub.values.all { it == TestStatus.PASSED } -> TestStatus.PASSED; sub.values.any { it == TestStatus.FAILED } -> TestStatus.FAILED; else -> TestStatus.UNVERIFIED }
-        TestOutcome(st, sub.entries.joinToString { "思考" + it.key + ":" + if (it.value == TestStatus.FAILED) "参数被拒绝或未生效" else it.value.zh }, subItems = sub, requestsSent = 2)
+        val eff = ThinkingChoices.effective(c.baseUrl, c.effort)
+        val tested = "实际测试：思考开启 · " + (c.effort?.let { "reasoning_effort=" + it + (if (eff != it) "（服务端按 " + eff + "）" else "") } ?: "未指定强度（服务默认）") + "；思考关闭"
+        TestOutcome(st, tested + "。 " + sub.entries.joinToString { "思考" + it.key + ":" + if (it.value == TestStatus.FAILED) "参数被拒绝或未生效" else it.value.zh }, subItems = sub, requestsSent = 2)
     }
 
     /** 视觉：内置几何图（红色三角形），提示词不含答案。 */
@@ -121,8 +125,9 @@ class CapabilityTester(private val vault: CredentialVault, private val client: O
 
     /** OCR：两页样本，核对页数、页序与两处文字。 */
     suspend fun testOcr(c: ServiceConfig, samplePdf: ByteArray, cancel: Cancellation? = null): TestOutcome = guarded(c, cancel) { s ->
-        val svc = DeepSeekOcrService(c.baseUrl.trimEnd('/').let { if (c.mode == EndpointMode.FULL_ENDPOINT) it.removeSuffix("/tools/ocr") else it }, { s }, client)
+        val svc = DeepSeekOcrService(OcrEndpoint.normalize(UrlResolver.resolve(c).toString()), { s }, client)
         val r = runCatching { svc.recognize(OcrUpload("yejian-ocr-sample.pdf", "application/pdf", samplePdf, listOf(1, 2)), OcrPurpose.TEXT) }
+        (r.exceptionOrNull() as? OcrApiException)?.let { e -> return@guarded TestOutcome(TestStatus.FAILED, e.message.orEmpty()) }
         r.exceptionOrNull()?.let { e -> val code = Regex("HTTP (\\d+)").find(e.message.orEmpty())?.groupValues?.get(1)?.toInt()
             val k = code?.let { FailureClassifier.fromHttp(it, null, "x") } ?: FailureClassifier.fromException(e); return@guarded TestOutcome(TestStatus.FAILED, k.zh, k, code) }
         val res = r.getOrThrow()

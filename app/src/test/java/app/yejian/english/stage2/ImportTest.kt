@@ -48,7 +48,7 @@ class ImportTest {
     @Test fun deepSeekMultipartProtocol() {
         val svc = DeepSeekOcrService("https://api.deepseek.com/", { "sk-x" })
         val req = svc.buildRequest(OcrUpload("p2.png", "image/png", byteArrayOf(1, 2, 3), listOf(2)), OcrPurpose.RICH_LAYOUT)
-        assertEquals("https://api.deepseek.com/tools/ocr", req.url.toString()); assertEquals("POST", req.method)
+        assertEquals("https://api.deepseek.com/v1/tools/ocr", req.url.toString()); assertEquals("POST", req.method)
         val body = req.body as okhttp3.MultipartBody
         assertEquals("multipart", body.type.type); assertEquals("form-data", body.type.subtype)
         val buf = Buffer(); body.writeTo(buf); val s = buf.readUtf8()

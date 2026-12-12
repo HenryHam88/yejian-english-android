@@ -40,7 +40,8 @@ fun previewUrl(c: ServiceConfig): Pair<Boolean, String> = runCatching { true to 
 suspend fun runCapabilityTest(tester: CapabilityTester, cfg: ServiceConfig, cancel: Cancellation?): TestOutcome = when (cfg.capability) {
     Capability.TEXT -> {
         val t = tester.testText(cfg, cancel)
-        if (cfg.thinking != ThinkingMode.FOLLOW && t.status == TestStatus.PASSED) { val th = tester.testThinking(cfg, cancel); t.copy(subItems = t.subItems + th.subItems.mapKeys { "思考·" + it.key }, status = if (th.status == TestStatus.PASSED) t.status else TestStatus.PARTIAL, detail = t.detail + "；思考：" + th.detail) } else t
+        if (cfg.thinking == ThinkingMode.FOLLOW) t.copy(detail = t.detail + "；思考：跟随默认，" + ThinkingChoices.describe(cfg) + "（未单独验证思考）")
+        else if (t.status == TestStatus.PASSED) { val th = tester.testThinking(cfg, cancel); t.copy(subItems = t.subItems + th.subItems.mapKeys { "思考·" + it.key }, status = if (th.status == TestStatus.PASSED) t.status else TestStatus.PARTIAL, detail = t.detail + "；思考：" + th.detail) } else t
     }
     Capability.VISION -> tester.testVision(cfg, TestAssets.redTrianglePngBase64, cancel)
     Capability.OCR -> tester.testOcr(cfg, TestAssets.ocrPdf(), cancel)
@@ -122,17 +123,28 @@ fun TestSheet(state: AppState, tester: CapabilityTester, cfg: ServiceConfig, onC
     var job by remember { mutableStateOf<Job?>(null) }
     val cancel = remember { Cancellation() }
     var copied by remember { mutableStateOf(false) }
+    var choice by remember(cfg) { mutableStateOf(ThinkingChoices.of(cfg.thinking, cfg.effort)) }
+    val runCfg = if (cfg.capability == Capability.TEXT) cfg.copy(thinking = choice.mode, effort = choice.effort) else cfg
     ModalBottomSheet({ cancel.cancel(); job?.cancel(); onClose() }, containerColor = c.surface, shape = RoundedCornerShape(topStart = Radii.sheet, topEnd = Radii.sheet)) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState())) {
             SheetTitle("测试 " + cfg.capability.zh, cfg.name + (if (cfg.model.isNotBlank()) " · " + cfg.model else ""))
             if (plan == null) { Warn("地址无效，无法测试：" + previewUrl(cfg).second); return@Column }
-            YCard(padding = 12.dp) { KeyValue("目标", Diagnostics.redact(plan.target)); KeyValue("样本", plan.sample); KeyValue("费用", plan.cost) }
+            YCard(padding = 12.dp) { KeyValue("目标", Diagnostics.redact(plan.target)); KeyValue("样本", plan.sample); KeyValue("费用", plan.cost)
+                if (cfg.capability == Capability.TEXT) KeyValue("思考", choice.label + " · " + ThinkingChoices.describe(runCfg)) }
+            if (cfg.capability == Capability.TEXT && phase == 0) {
+                Text("本次测试的思考档位（默认 = 已保存的设置）", style = MaterialTheme.typography.labelSmall, color = c.text2, modifier = Modifier.padding(top = 10.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThinkingChoices.all.forEach { ch -> FilterChip(ch.key == choice.key, { choice = ch }, { Text(ch.label) }, Modifier.heightIn(min = 48.dp)) }
+                }
+                if (runCfg.fingerprint != cfg.fingerprint) Text("与已保存档位不同：结果只显示，不覆盖配置的测试状态。", style = MaterialTheme.typography.labelSmall, color = c.text2)
+            }
             Spacer(Modifier.height(14.dp))
             when (phase) {
                 0 -> PrimaryButton("确认并开始测试", Modifier.fillMaxWidth()) { phase = 1
                     job = state.viewModelScope.launch { val t0 = System.currentTimeMillis()
-                        val o = runCapabilityTest(tester, cfg, cancel); ms = System.currentTimeMillis() - t0; out = o
-                        state.aiCenter.recordTest(cfg.id, TestRecord(o.status, cfg.fingerprint, o.detail, o.subItems)); state.aiVersion.value++; phase = 2 } }
+                        val rc = runCfg
+                        val o = runCapabilityTest(tester, rc, cancel); ms = System.currentTimeMillis() - t0; out = o
+                        if (rc.fingerprint == cfg.fingerprint) state.aiCenter.recordTest(cfg.id, TestRecord(o.status, cfg.fingerprint, o.detail, o.subItems)); state.aiVersion.value++; phase = 2 } }
                 1 -> { Text("正在测试…", style = MaterialTheme.typography.bodyLarge); Spacer(Modifier.height(8.dp))
                     LinearProgressIndicator(Modifier.fillMaxWidth(), color = c.text, trackColor = c.line); Spacer(Modifier.height(8.dp)); SkeletonLines(3)
                     TextButton({ cancel.cancel(); job?.cancel(); phase = 2; out = TestOutcome(TestStatus.CANCELLED, "已取消，未计为失败") }, Modifier.heightIn(min = 48.dp)) { Text("取消测试", color = c.text2) } }
@@ -172,6 +184,8 @@ fun AiCapabilityScreen(state: AppState, cap: Capability, onBack: () -> Unit) {
     var fetching by remember { mutableStateOf(false) }
     var fetchMsg by remember(currentId) { mutableStateOf<String?>(null) }
     var modelMenu by remember { mutableStateOf(false) }
+    var picker by remember { mutableStateOf(false) }
+    val ocrSimple = cap == Capability.OCR && !e.advanced
     var testing by remember { mutableStateOf<ServiceConfig?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
     var confirmShared by remember { mutableStateOf(false) }
@@ -204,12 +218,20 @@ fun AiCapabilityScreen(state: AppState, cap: Capability, onBack: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Segmented(listOf(false to "基础", true to "高级"), e.advanced, { e = e.copy(advanced = it) })
 
-        SettingsGroup("预设模板", "点一下即填好地址与路径，之后只需填密钥、拉取模型") {
+        if (ocrSimple) SettingsGroup("DeepSeek 官方 OCR", "只需粘贴 API Key。地址已按官方文档预填，其余无需配置；需要自定义地址时切到「高级」。") {
+            Column(Modifier.padding(16.dp)) {
+                KeyValue("接口", "POST " + app.yejian.english.ai.ocr.OcrEndpoint.normalize(runCatching { UrlResolver.resolve(e).toString() }.getOrDefault(e.baseUrl)))
+                KeyValue("上传", "multipart：file + purpose（不发送模型名或提示词）")
+                KeyValue("计费", "按页计费（官方价约 $0.225 / 1000 页），由 DeepSeek 账户扣费")
+                KeyValue("限制", "单文件 ≤100 MiB、≤1000 页，单次最长 180 秒")
+            }
+        }
+        if (!ocrSimple) SettingsGroup("预设模板", "点一下即填好地址与路径，之后只需填密钥、拉取模型") {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ServicePresets.all.forEach { p -> AssistChip({ e = ServicePresets.apply(p, e) }, { Column(Modifier.padding(vertical = 6.dp)) { Text(p.zh); Text(p.note, style = MaterialTheme.typography.labelSmall, color = c.text2, maxLines = 1) } }, Modifier.heightIn(min = 56.dp)) }
             }
         }
-        SettingsGroup("连接") {
+        if (!ocrSimple) SettingsGroup("连接") {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(e.name, { e = e.copy(name = it) }, label = { Text("名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(e.baseUrl, { e = e.copy(baseUrl = it) }, label = { Text(if (e.mode == EndpointMode.FULL_ENDPOINT) "完整 Endpoint（原样请求）" else "Base URL（含端口与路径前缀）") },
@@ -244,8 +266,20 @@ fun AiCapabilityScreen(state: AppState, cap: Capability, onBack: () -> Unit) {
                 }
             }
         }
-        SettingsGroup("模型", modelNote(cap)) {
+        if (cap != Capability.OCR) SettingsGroup("模型", modelNote(cap)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val added = ModelList.all(e)
+                if (added.isNotEmpty()) {
+                    Text("已添加的模型 · 点一下切换，× 移除", style = MaterialTheme.typography.labelSmall, color = c.text2)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        added.forEach { m -> Row(Modifier.fillMaxWidth().clickable { e = ModelList.switchTo(e, m); if (saved != null) doSave() }.heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(m == e.model, { e = ModelList.switchTo(e, m); if (saved != null) doSave() })
+                            Text(m, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            if (m == e.model) Pill("使用中", Tone.ACCENT)
+                            IconButton({ e = ModelList.remove(e, m); if (saved != null) doSave() }, Modifier.size(48.dp)) { Icon(Icons.Default.Close, "移除 " + m, Modifier.size(18.dp), tint = c.text2) }
+                        } }
+                    }
+                }
                 Box {
                     OutlinedTextField(e.model, { e = e.copy(model = it) }, label = { Text("模型名（可手动输入）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                         trailingIcon = { if (models.isNotEmpty()) IconButton({ modelMenu = true }) { Icon(Icons.Default.KeyboardArrowDown, "选择模型") } })
@@ -256,20 +290,23 @@ fun AiCapabilityScreen(state: AppState, cap: Capability, onBack: () -> Unit) {
                         fetching = true; fetchMsg = null
                         state.viewModelScope.launch {
                             val probe = if (keyInput.isNotBlank()) { val tmp = InMemoryVault(); runCatching { tmp.put("probe", keyInput.trim(), UrlResolver.hostKey(e)) }; e.copy(credentialRef = "probe") to tmp } else e to state.vault
-                            when (val r = ModelCatalog.fetch(probe.first, probe.second)) { is ModelCatalog.Result.Ok -> { models = r.models; fetchMsg = "拉取到 " + r.models.size + " 个模型"; modelMenu = true }; is ModelCatalog.Result.Fail -> fetchMsg = r.message + (r.kind?.let { " · " + it.advice } ?: "") }
+                            when (val r = ModelCatalog.fetch(probe.first, probe.second)) { is ModelCatalog.Result.Ok -> { models = r.models; fetchMsg = "拉取到 " + r.models.size + " 个模型，可多选添加"; picker = true }; is ModelCatalog.Result.Fail -> fetchMsg = r.message + (r.kind?.let { " · " + it.advice } ?: "") }
                             fetching = false }
                     }
-                    Text("GET …/models", style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = c.text2)
+                    QuietButton("加入列表", enabled = e.model.isNotBlank() && e.model !in e.addedModels) { e = ModelList.add(e, e.model); if (saved != null) doSave() }
                 }
                 if (fetching) SkeletonLines(2)
                 fetchMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.text2) }
             }
         }
-        SettingsGroup("思考模式", if (usesThinking(cap)) "跟随：不发送任何思考参数；关闭/开启按服务端约定映射，测试会区分被拒绝 / 未证实 / 已证实" else "此能力的接口不使用思考参数：这里的选择仅作记录，不会随请求发送") {
+        if (cap != Capability.OCR) SettingsGroup("思考模式", if (usesThinking(cap)) "跟随：不发送任何思考参数；关闭/开启按服务端约定映射，测试会区分被拒绝 / 未证实 / 已证实" else "此能力的接口不使用思考参数：这里的选择仅作记录，不会随请求发送") {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Segmented(listOf(ThinkingMode.FOLLOW to "跟随", ThinkingMode.OFF to "关闭", ThinkingMode.ON to "开启"), e.thinking, { e = e.copy(thinking = it, effort = if (it == ThinkingMode.ON) e.effort ?: "medium" else null) })
-                if (e.thinking == ThinkingMode.ON) { Text("强度", style = MaterialTheme.typography.labelSmall, color = c.text2)
-                    Segmented(listOf("low" to "低", "medium" to "中", "high" to "高"), e.effort ?: "medium", { e = e.copy(effort = it) }) }
+                val cur = ThinkingChoices.of(e.thinking, e.effort)
+                Text("跟随默认 · 关闭 · 开启（低 / 中 / 高 / 最高）", style = MaterialTheme.typography.labelSmall, color = c.text2)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThinkingChoices.all.forEach { ch -> FilterChip(ch.key == cur.key, { e = e.copy(thinking = ch.mode, effort = ch.effort) }, { Text(ch.label) }, Modifier.heightIn(min = 48.dp)) }
+                }
+                Text(ThinkingChoices.describe(e), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = c.text2)
             }
         }
         SettingsGroup("状态") {
@@ -292,6 +329,8 @@ fun AiCapabilityScreen(state: AppState, cap: Capability, onBack: () -> Unit) {
         Spacer(Modifier.height(40.dp))
     }
     testing?.let { cfg -> TestSheet(state, tester, cfg) { testing = null } }
+    if (picker) ModelPicker(models, ModelList.all(e), { picker = false }) { sel -> picker = false; e = ModelList.applySelection(e, sel)
+        fetchMsg = "已添加 " + sel.size + " 个模型" + if (saved == null) "，点「保存配置」生效" else ""; if (saved != null) doSave() }
     if (confirmShared) AlertDialog({ confirmShared = false }, containerColor = c.surface, title = { Text("修改共用配置？") },
         text = { Text("以下任务会一起受影响：" + (saved?.let { state.aiCenter.affectedTasks(it.id).joinToString("、") } ?: "")) },
         confirmButton = { TextButton({ confirmShared = false; doSave() }) { Text("仍然修改", color = c.text) } },
@@ -317,8 +356,39 @@ private fun TaskOverrides(state: AppState, configs: List<ServiceConfig>) {
                             configs.forEach { cf -> DropdownMenuItem({ Text(cf.name + (if (cf.model.isNotBlank()) " · " + cf.model else "")) }, { state.setTaskOverride(task, cf.id); menu = false }) }
                         } }
                 }
-                Segmented(listOf(ThinkingMode.FOLLOW to "思考跟随", ThinkingMode.OFF to "关", ThinkingMode.ON to "开"), think, { state.setTaskThinking(task, it) })
+                val cur2 = ThinkingChoices.of(think, state.taskEffort[task])
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ThinkingChoices.all.forEach { ch -> FilterChip(ch.key == cur2.key, { state.setTaskThinkingChoice(task, ch) }, { Text(if (ch.key == "follow") "思考跟随" else ch.label) }, Modifier.heightIn(min = 48.dp)) }
+                }
             }
         }
     }
+}
+
+
+/** 拉取到的模型：可搜索、多选（已添加的预先勾选），一次添加多个。 */
+@Composable
+fun ModelPicker(all: List<String>, already: List<String>, onDismiss: () -> Unit, onConfirm: (List<String>) -> Unit) {
+    val c = LocalYejian.current
+    var q by remember { mutableStateOf("") }
+    var sel by remember { mutableStateOf(already.toSet()) }
+    val shown = remember(q, all) { (already.filter { it !in all } + all).filter { q.isBlank() || it.contains(q.trim(), true) } }
+    AlertDialog(onDismiss, containerColor = c.surface, title = { Text("选择要添加的模型") },
+        text = { Column {
+            OutlinedTextField(q, { q = it }, placeholder = { Text("搜索模型") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("已选 " + sel.size + " · 共 " + all.size, style = MaterialTheme.typography.labelSmall, color = c.text2, modifier = Modifier.weight(1f))
+                TextButton({ sel = sel + shown }, Modifier.heightIn(min = 48.dp)) { Text("全选可见", color = c.text) }
+                TextButton({ sel = sel - shown.toSet() }, Modifier.heightIn(min = 48.dp)) { Text("清空", color = c.text2) }
+            }
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                items(shown.size) { i -> val m = shown[i]
+                    Row(Modifier.fillMaxWidth().clickable { sel = if (m in sel) sel - m else sel + m }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(m in sel, { sel = if (m in sel) sel - m else sel + m })
+                        Text(m, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
+                    } }
+            }
+        } },
+        confirmButton = { TextButton({ onConfirm((already + all).distinct().filter { it in sel }) }, Modifier.heightIn(min = 48.dp)) { Text("添加所选（" + sel.size + "）", color = c.text) } },
+        dismissButton = { TextButton(onDismiss, Modifier.heightIn(min = 48.dp)) { Text("取消", color = c.text2) } })
 }

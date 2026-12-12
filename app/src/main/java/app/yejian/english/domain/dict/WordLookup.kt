@@ -42,7 +42,7 @@ class WordLookup(private val dict: LocalDictionary) {
         if (fromToken == toToken) return singleLookup(sentence, toks[fromToken])
         val span = toks.subList(fromToken, toToken + 1)
         val lemmaSeqs = span.map { Lemmatizer.candidates(it.text) }
-        val entry = dict.allEntries().filter { it.isPhrase && it.tokens.size == span.size }.firstOrNull { e ->
+        val entry = lemmaSeqs[0].flatMap { dict.phrasesContaining(it) }.distinctBy { it.headword }.filter { it.isPhrase && it.tokens.size == span.size }.firstOrNull { e ->
             e.tokens.indices.all { i -> e.tokens[i] in lemmaSeqs[i] }
         }
         return LocalLookup(sentence.substring(span.first().start, span.last().end), span.first().start, span.last().end, entry, true, sourceLabel = dict.sourceLabel)

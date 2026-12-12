@@ -25,6 +25,8 @@ data class ServiceConfig(
     val effort: String? = null,
     val advanced: Boolean = false,
     val allowInsecureLoopback: Boolean = false,
+    /** 已添加的模型（可一键切换）；model 是当前使用的那个。 */
+    val addedModels: List<String> = emptyList(),
 ) {
     /** 关键字段指纹：变化后旧测试结果失效（需重测）。 */
     val fingerprint: String get() = listOf(baseUrl, path, mode, model, credentialRef, thinking, effort).joinToString("|")
@@ -74,6 +76,49 @@ fun CredentialVault.checkFor(c: ServiceConfig): CredentialCheck {
     val s = get(ref) ?: return CredentialCheck.Missing
     val host = UrlResolver.hostKey(c); val bound = boundHost(ref)
     return if (bound != null && bound != host) CredentialCheck.NeedsRebind(bound, host) else CredentialCheck.Ok(s)
+}
+
+/** 思考档位：跟随默认 / 关闭 / 开启·低 / 中 / 高 / 最高。 */
+data class ThinkingChoice(val key: String, val label: String, val mode: ThinkingMode, val effort: String?)
+object ThinkingChoices {
+    val all = listOf(
+        ThinkingChoice("follow", "跟随默认", ThinkingMode.FOLLOW, null),
+        ThinkingChoice("off", "关闭", ThinkingMode.OFF, null),
+        ThinkingChoice("low", "低", ThinkingMode.ON, "low"),
+        ThinkingChoice("medium", "中", ThinkingMode.ON, "medium"),
+        ThinkingChoice("high", "高", ThinkingMode.ON, "high"),
+        ThinkingChoice("max", "最高", ThinkingMode.ON, "max"),
+    )
+    fun of(mode: ThinkingMode, effort: String?): ThinkingChoice = when (mode) {
+        ThinkingMode.FOLLOW -> all[0]; ThinkingMode.OFF -> all[1]
+        ThinkingMode.ON -> all.firstOrNull { it.mode == ThinkingMode.ON && it.effort == effort } ?: ThinkingChoice("on", "开启", ThinkingMode.ON, effort)
+    }
+    fun isDeepSeek(baseUrl: String) = baseUrl.contains("api.deepseek.com")
+    /** DeepSeek 官方：low→low，medium/high→high，max→max（api-docs.deepseek.com/guides/thinking_mode）。 */
+    fun effective(baseUrl: String, effort: String?): String? = if (!isDeepSeek(baseUrl)) effort else when (effort) {
+        null -> "high"; "minimal", "low" -> "low"; "medium", "high", "xhigh" -> "high"; "max", "ultra" -> "max"; else -> effort }
+    /** 给用户看的“实际发送/生效”说明。 */
+    fun describe(c: ServiceConfig): String = describe(c.baseUrl, c.thinking, c.effort)
+    fun describe(baseUrl: String, mode: ThinkingMode, effort: String?): String = when (mode) {
+        ThinkingMode.FOLLOW -> "不发送思考参数，按服务默认" + if (isDeepSeek(baseUrl)) "（DeepSeek 默认开启 · high）" else ""
+        ThinkingMode.OFF -> "发送 thinking=disabled"
+        ThinkingMode.ON -> "发送 thinking=enabled" + (effort?.let { ", reasoning_effort=" + it } ?: "") +
+            (effective(baseUrl, effort).takeIf { isDeepSeek(baseUrl) && it != effort }?.let { "（DeepSeek 实际按 " + it + " 执行）" } ?: "")
+    }
+}
+
+/** 已添加模型列表的纯逻辑（多选添加 / 切换 / 移除）。 */
+object ModelList {
+    fun all(c: ServiceConfig): List<String> = (c.addedModels + listOfNotNull(c.model.takeIf { it.isNotBlank() })).distinct()
+    /** 多选结果即新列表：勾选的保留、取消勾选的移除；当前模型不在列表时改用第一个。 */
+    fun applySelection(c: ServiceConfig, selected: List<String>): ServiceConfig {
+        val list = selected.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val active = if (c.model in list || list.isEmpty()) c.model else list.first()
+        return c.copy(addedModels = list, model = active)
+    }
+    fun add(c: ServiceConfig, id: String): ServiceConfig { val m = id.trim(); if (m.isEmpty()) return c; return c.copy(addedModels = (all(c) + m).distinct(), model = m) }
+    fun switchTo(c: ServiceConfig, id: String): ServiceConfig = c.copy(model = id, addedModels = (all(c) + id).distinct())
+    fun remove(c: ServiceConfig, id: String): ServiceConfig { val left = all(c) - id; return c.copy(addedModels = left, model = if (c.model == id) left.firstOrNull().orEmpty() else c.model) }
 }
 
 /** 思考模式参数映射：跟随时省略；关闭时不发强度。 */

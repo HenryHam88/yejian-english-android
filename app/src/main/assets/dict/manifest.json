@@ -1,0 +1,31 @@
+{
+ "entries": 59746,
+ "phrasesFromLists": 48838,
+ "forms": 39368,
+ "banks": {
+  "cet4": 4544,
+  "cet6": 3991,
+  "kaoyan": 5046,
+  "toefl": 10366,
+  "gaozhong": 3743,
+  "chuzhong": 1987,
+  "sat": 4462,
+  "tem4": 8376,
+  "tem8": 12271,
+  "ielts": 5040,
+  "gre": 7504
+ },
+ "covered": {
+  "cet4": 4544,
+  "cet6": 3991,
+  "kaoyan": 5046,
+  "toefl": 10355,
+  "gaozhong": 3743,
+  "chuzhong": 1986,
+  "sat": 4448,
+  "tem4": 8354,
+  "tem8": 12244,
+  "ielts": 5040,
+  "gre": 7504
+ }
+}

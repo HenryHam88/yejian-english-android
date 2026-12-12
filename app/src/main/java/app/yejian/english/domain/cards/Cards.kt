@@ -30,7 +30,8 @@ data class Candidate(
 )
 
 /** 先生成完整可核对候选清单（本地），再叠 AI 重点排序。 */
-class CandidateGenerator(private val dict: LocalDictionary) {
+/** skip：对单词（非短语）词头返回 true 时不作为候选（如基础功能词），避免完整词典把 the/is 也列进来。 */
+class CandidateGenerator(private val dict: LocalDictionary, private val skip: (String) -> Boolean = { false }) {
     private val lookup = WordLookup(dict)
     fun generate(articleId: String, v: ArticleVersion, senseHints: Map<String, String> = emptyMap()): List<Candidate> {
         val map = LinkedHashMap<String, MutableList<Occurrence>>()
@@ -42,7 +43,7 @@ class CandidateGenerator(private val dict: LocalDictionary) {
                 val r = lookup.lookupAt(seg.text, i)
                 val hint = r?.let { senseHints["${seg.id}:${it.start}"] }
                 val e = r?.entry?.let { base -> if (hint != null && base.senses.none { it.id == hint }) (if (base.isPhrase) null else dict.lookup(base.headword).firstOrNull { en -> en.senses.any { it.id == hint } }) ?: base else base }
-                if (r != null && e != null) {
+                if (r != null && e != null && (e.isPhrase || !skip(e.headword))) {
                     val sense = e.senses.firstOrNull { it.id == hint } ?: if (e.senses.size == 1) e.senses[0] else null
                     val tp = TestPoint(e.headword, e.pos, sense?.id)
                     info.putIfAbsent(tp.key, tp to ((sense?.zh ?: e.senses.joinToString("；") { it.zh }) to (sense == null)))

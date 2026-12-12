@@ -13,8 +13,8 @@ data class ServicePreset(val id: String, val zh: String, val note: String, val b
 object ServicePresets {
     val all = listOf(
         ServicePreset("deepseek", "DeepSeek 官方", "https://api.deepseek.com", "https://api.deepseek.com",
-            mapOf(Capability.TEXT to "chat/completions", Capability.VISION to "chat/completions", Capability.OCR to "", Capability.WEB to "chat/completions"),
-            mapOf(Capability.TEXT to "deepseek-chat", Capability.VISION to "deepseek-chat", Capability.WEB to "deepseek-chat")),
+            mapOf(Capability.TEXT to "chat/completions", Capability.VISION to "chat/completions", Capability.OCR to "v1/tools/ocr", Capability.WEB to "chat/completions"),
+            mapOf(Capability.TEXT to "deepseek-flash", Capability.VISION to "deepseek-flash", Capability.WEB to "deepseek-flash")),
         ServicePreset("openai", "OpenAI 兼容", "任意 /v1 兼容服务", "https://api.openai.com/v1",
             mapOf(Capability.TEXT to "chat/completions", Capability.VISION to "chat/completions", Capability.IMAGE to "images/generations", Capability.WEB to "chat/completions"), emptyMap()),
         ServicePreset("custom", "自定义服务", "自由填写地址、端口、路径前缀或完整接口地址", "https://", emptyMap(), emptyMap()),

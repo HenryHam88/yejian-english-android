@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 data class Sense(val id: String, val zh: String, val en: String = "", val example: String = "")
 
 @Serializable
-data class DictEntry(val headword: String, val pos: String, val senses: List<Sense>, val isPhrase: Boolean = false) {
+data class DictEntry(val headword: String, val pos: String, val senses: List<Sense>, val isPhrase: Boolean = false, val phonetic: String = "") {
     val tokens: List<String> get() = headword.split(' ')
 }
 

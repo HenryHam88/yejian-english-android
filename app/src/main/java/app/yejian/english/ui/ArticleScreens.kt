@@ -176,7 +176,7 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
             if (e != null) Pill(e.pos, Tone.NEUTRAL)
             if (p.local.isPhrase) Pill("短语优先", Tone.ACCENT)
-            e?.let { state.banks.examTags(it.headword) }?.forEach { Pill(it + " · 演示", Tone.OUTLINE) }
+            e?.let { state.banks.examTags(it.headword) }?.forEach { Pill(it, Tone.OUTLINE) }
         }
         WordMarkRow(state, e?.headword ?: p.local.surface)
         YCard(padding = 12.dp) {

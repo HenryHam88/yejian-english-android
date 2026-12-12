@@ -105,7 +105,7 @@ fun DocumentImportSection(state: AppState, mode: ImportMode, onText: (title: Str
     }
 }
 
-/** 词库：四套考试词库（演示样本）+ 个人词库；浏览、检索、按状态筛选、勾选制卡；自导词表。 */
+/** 词库：内置开源考试词表 + 个人词库；浏览、检索、按状态筛选、勾选制卡；自导词表。 */
 @Composable
 fun BanksScreen(state: AppState) {
     val c = LocalYejian.current
@@ -134,7 +134,7 @@ fun BanksScreen(state: AppState) {
         Caption("入库 ≠ 制卡 ≠ 掌握。", Modifier.padding(top = 6.dp))
         OutlinedTextField(bq, { bq = it }, Modifier.fillMaxWidth().padding(top = 8.dp), placeholder = { Text("检索词库名称") }, singleLine = true, shape = RoundedCornerShape(Radii.card))
         val match = { b: WordBank -> bq.isBlank() || b.name.contains(bq, true) }
-        SettingsGroup("考试词库", "CET-4/6、TEM-4/8 为演示样本，待接入正式授权词库") {
+        SettingsGroup("考试词库", if (state.dictReady.collectAsState().value) "已内置完整开源词表（CET-4/6、TEM-4/8、考研、雅思、托福、GRE 等），释义来自 ECDICT" else "正在加载内置词表…") {
             state.banks.banks.values.filter { it.status != BankStatus.PERSONAL && match(it) }.forEachIndexed { i, b -> if (i > 0) GroupDivider()
                 SettingsRow(b.name, b.source + " · " + b.version + " · " + b.entries.size + " 词", onClick = { open = b.id }, trailing = { Pill(b.status.zh, Tone.OUTLINE) }) }
         }
@@ -156,6 +156,7 @@ fun BankDetail(state: AppState, bank: WordBank, tick: Int, onBack: () -> Unit) {
     var sel by remember { mutableStateOf(setOf<String>()) }
     var info by remember { mutableStateOf<String?>(null) }
     val list = remember(q, filter, tick, info) { state.banks.search(bank.id, q, filter) { state.learnState(it) } }
+    var shown by remember(q, filter, bank.id) { mutableStateOf(200) }
     val src = app.yejian.english.domain.strategy.LearnSource.BankSrc(bank.id)
     val modes = state.policy.decide(TestPoint("_", "", null), listOf(src), emptySet()).modes
     TextButton(onBack, Modifier.heightIn(min = 48.dp)) { Text("← 返回词库", color = c.text) }
@@ -172,7 +173,8 @@ fun BankDetail(state: AppState, bank: WordBank, tick: Int, onBack: () -> Unit) {
         listOf(LearnState.NOT_IN_CARDS to "未制卡", LearnState.NEW to "新卡", LearnState.LEARNING to "学习中", LearnState.MASTERED to "已掌握").forEach { (s, l) ->
             FilterChip(filter == s, { filter = s }, { Text(l) }, Modifier.heightIn(min = 48.dp)) }
     }
-    list.forEach { e ->
+    Caption("共 " + list.size + " 词" + if (list.size > shown) "，先显示前 " + shown + " 个" else "")
+    list.take(shown).forEach { e ->
         val k = e.point.key
         Row(Modifier.fillMaxWidth().clickable { sel = if (k in sel) sel - k else sel + k }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
             Checkbox(k in sel, { sel = if (k in sel) sel - k else sel + k })
@@ -181,6 +183,7 @@ fun BankDetail(state: AppState, bank: WordBank, tick: Int, onBack: () -> Unit) {
         }
         Hairline()
     }
+    if (list.size > shown) TextButton({ shown += 300 }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("显示更多（还有 " + (list.size - shown) + " 个）", color = c.text) }
     Spacer(Modifier.height(12.dp))
     PrimaryButton("勾选制卡（${sel.size}）", Modifier.fillMaxWidth(), enabled = sel.isNotEmpty()) {
         val chosen = bank.entries.filter { it.point.key in sel }
