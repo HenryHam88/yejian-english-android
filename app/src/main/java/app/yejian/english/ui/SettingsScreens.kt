@@ -95,9 +95,9 @@ fun SettingsScreen(state: AppState) {
             GroupDivider()
             NavRow("学习小结", "今天 / 7 天 / 30 天", Icons.Default.DateRange) { page = SettingsPage.STATS }
         }
-        val configured = remember(av) { app.yejian.english.ai.config.AiUse.entries.count { state.aiBook.resolved(it).model.isNotEmpty() } }
+        val configured = remember(av) { app.yejian.english.ai.config.AiUse.visible.count { state.aiBook.resolved(it).model.isNotEmpty() } }
         SettingsGroup("AI") {
-            NavRow("AI 模型", "已配置 " + configured + "/4", Icons.Default.Build) { page = SettingsPage.AI }
+            NavRow("AI 模型", "已配置 " + configured + "/" + app.yejian.english.ai.config.AiUse.visible.size, Icons.Default.Build) { page = SettingsPage.AI }
             GroupDivider()
             NavRow("文档解析 / OCR", when (state.aiBook.ocrProvider) { app.yejian.english.ai.config.OcrProvider.deepseek -> "DeepSeek OCR"; app.yejian.english.ai.config.OcrProvider.kimi -> "Kimi"; app.yejian.english.ai.config.OcrProvider.local -> "本地提取" }, Icons.Default.Search) { page = SettingsPage.OCR }
             GroupDivider()
@@ -116,7 +116,7 @@ fun SettingsScreen(state: AppState) {
             NavRow("开发与测试", if (!state.online || state.senseAi.mode != app.yejian.english.ai.fake.FakeMode.entries.first()) "已开启模拟" else "正常", Icons.Default.Settings) { page = SettingsPage.DEV }
         }
         SettingsGroup("关于") {
-            SettingsRow("词典", "内置 ECDICT 词典（5.9 万词 + 4.8 万词组）及 11 套考纲词表", Icons.Default.Info); GroupDivider(); SettingsRow("页间 · 从一篇文章学英语", "v1.0.6", Icons.Default.Star)
+            SettingsRow("词典", "内置 ECDICT 词典（5.9 万词 + 4.8 万词组）及 11 套考纲词表", Icons.Default.Info); GroupDivider(); SettingsRow("页间 · 从一篇文章学英语", "v1.0.7", Icons.Default.Star)
         }
         Spacer(Modifier.height(40.dp))
     }

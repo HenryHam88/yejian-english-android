@@ -29,7 +29,7 @@ import java.io.File
 /** 在 JVM 上渲染设置页截图到 screenshots/（不需要模拟器）。 */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [35], qualifiers = "w400dp-h4200dp-xhdpi")
+@Config(sdk = [35], qualifiers = "w360dp-h7600dp-xhdpi")
 class SettingsScreenshots {
     @get:Rule val rule = createComposeRule()
 

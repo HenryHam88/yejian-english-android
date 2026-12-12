@@ -62,7 +62,7 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
             Text("AI 模型", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             HelpTooltipIcon("密钥只存在本机 Keystore，不进备份、不进日志。请求体只发标准字段（model、messages 等）；思考强度只在你选过档位、且模型支持时才会发送。", "关于 AI 模型")
         }
-        Caption("先添加服务商、填写密钥，再点「拉取模型」。然后给通用文本、视觉、联网、生图各自选一个模型。视觉和联网可以跟随通用文本模型。文档解析（OCR）在 设置 → 文档解析 / OCR。")
+        Caption("先添加服务商、填写密钥，再点「拉取模型」。然后给通用文本、视觉、生图各自选一个模型。视觉可以跟随通用文本模型；联网在下方「AI 联网」里设置搜索服务。文档解析（OCR）在 设置 → 文档解析 / OCR。")
         Spacer(Modifier.height(12.dp))
         providers.forEach { p ->
             ProviderCard(state, p, fetching.contains(p.id),
@@ -79,8 +79,7 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
         toast?.let { Caption(it, Modifier.padding(top = 8.dp)) }
         Spacer(Modifier.height(20.dp))
 
-        AiUse.entries.forEach { u ->
-            if (u == AiUse.WEB) { WebGroup(state, v, onPick = { picking = AiUse.WEB }, onChange = { state.saveAiBook() }); SearchServicesSection(state); Spacer(Modifier.height(16.dp)); return@forEach }
+        AiUse.visible.forEach { u ->
             UseRow(state, u, v, onPick = { picking = u })
             if (u == AiUse.TEXT) {
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -92,6 +91,9 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
             }
             Spacer(Modifier.height(16.dp))
         }
+        WebGroup(state, v, onChange = { state.saveAiBook() })
+        SearchServicesSection(state)
+        Spacer(Modifier.height(16.dp))
         Spacer(Modifier.height(40.dp))
     }
 
@@ -115,12 +117,12 @@ private fun ProviderCard(state: AppState, p: AiProvider, fetching: Boolean, onRe
     YCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).clickable(onClick = onRename).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(p.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold); Spacer(Modifier.width(6.dp))
+                Text(p.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold); Spacer(Modifier.width(6.dp))
                 Icon(Icons.Default.Edit, "重命名", Modifier.size(16.dp), tint = c.text2)
-                state.providerTests[p.id]?.let { Spacer(Modifier.width(8.dp)); ConnPill(it) }
             }
             IconActionButton(Icons.Default.Delete, "删除服务商", tint = c.text2, onClick = onDelete)
         }
+        state.providerTests[p.id]?.let { Box(Modifier.padding(bottom = 8.dp)) { ConnPill(it) } }
         if (p.kind == "custom" || p.baseUrl != preset.baseUrl || preset.baseUrl.isEmpty()) {
             SettingsTextField("接口地址", p.baseUrl, p.id, if (preset.baseUrl.isEmpty()) "https://…/v1" else preset.baseUrl) { state.setProviderBaseUrl(p.id, it) }
         } else Text(p.baseUrl, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(bottom = 8.dp))
@@ -219,7 +221,7 @@ fun ConnTestRow(label: String, result: ConnResult?, onResult: (ConnResult?) -> U
     var running by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
     Column(Modifier.fillMaxWidth()) {
-        Row((if (compact) Modifier else Modifier.fillMaxWidth()).heightIn(min = 48.dp).clip(shape).background(c.surface).border(1.dp, c.line, shape)
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(c.surface).border(1.dp, c.line, shape)
             .clickable(enabled = !running) { running = true; onResult(null)
                 scope.launch { val r = runCatching { run() }.getOrElse { ConnTest.network(it) }; onResult(r); running = false } }
             .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -371,14 +373,11 @@ fun ModelPickerSheet(state: AppState, u: AiUse, onDismiss: () -> Unit, onPick: (
 
 /** AI 联网：与 ai-flashcards 的 AI 联网块一致——总开关、深度 / 联网搜索两张模式卡、联网模型选择卡。 */
 @Composable
-private fun WebGroup(state: AppState, v: Int, onPick: () -> Unit, onChange: () -> Unit) {
+private fun WebGroup(state: AppState, v: Int, onChange: () -> Unit) {
     val c = LocalYejian.current
     val book = state.aiBook
     val on = remember(v) { book.data.webSearch }
     val mode = remember(v) { book.webMode }
-    val r = remember(v) { book.resolved(AiUse.WEB) }
-    val provider = book.providerById(r.providerId)
-    val shown = provider?.labelOf(r.model) ?: r.model
     @Composable fun modeCard(m: String, title: String, sub: String, modifier: Modifier) {
         val sel = on && mode == m
         Column(modifier.heightIn(min = 64.dp).background(if (sel) c.text else c.surface, RoundedCornerShape(Radii.control)).border(1.dp, if (sel) c.text else c.line, RoundedCornerShape(Radii.control)).clickable(enabled = on) { book.setWebMode(m); onChange() }.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -396,21 +395,6 @@ private fun WebGroup(state: AppState, v: Int, onPick: () -> Unit, onChange: () -
         modeCard("deep", "深度搜索", "更准，较慢", Modifier.weight(1f)); modeCard("normal", "联网搜索", "更快、更省", Modifier.weight(1f))
     }
     Caption("深度搜索：边思考边搜索、打开网页核对，回答更准，等得久一些，用的 Token 也更多。\n联网搜索：需要时搜索一下再回答，更快、更省。\n搜到的内容按模型 Token 计费。", Modifier.padding(top = 8.dp, start = 6.dp))
-    Spacer(Modifier.height(12.dp))
-    YCard {
-        Text("联网", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text("需要上网查资料时用的模型：可以选任何已添加的模型（例如 DeepSeek 的 deepseek-flash）。不选时跟随通用文本模型。", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
-        YCard(onClick = onPick, padding = 12.dp) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (r.model.isEmpty()) "还没选联网模型" else if (r.follow) "跟随通用文本模型（" + shown + "）" else shown, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                    if (!r.follow && provider != null && r.model.isNotEmpty()) Text(provider.name, style = MaterialTheme.typography.bodySmall, color = c.text2)
-                }
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2)
-            }
-        }
-        UseTest(state, AiUse.WEB, r.model)
-    }
 }
 
 /** 用途卡片里的「测试连接」：直接测这个用途实际会用的模型（生图走 images/generations），结果显示在卡片里。 */
@@ -450,8 +434,8 @@ private fun SearchServicesSection(state: AppState) {
     YCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("网页读取", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            fetchRes?.let { Spacer(Modifier.width(8.dp)); ConnPill(it) }
         }
+        fetchRes?.let { Box(Modifier.padding(top = 4.dp)) { ConnPill(it) } }
         Text("在本机直接抓取网页正文，不另外收费；需要脚本渲染或抓取失败的网页，有 DeepSeek 搜索服务时会改用它的抓取接口。出于安全考虑，不会抓取本机或局域网地址。点词补义的深度搜索和「导入文章 → 网页链接」都用它。", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
         ConnTestRow("测试网页抓取", fetchRes, { state.fetchTest.value = it }) { state.testFetch() }
     }
@@ -471,17 +455,13 @@ private fun SearchServiceCard(state: AppState, svc: app.yejian.english.ai.web.Se
     var mapping by remember { mutableStateOf(false) }
     YCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(svc.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    state.searchTests[svc.id]?.let { Spacer(Modifier.width(8.dp)); ConnPill(it) }
-                }
-            }
+            Text(svc.label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             if (i > 0) IconActionButton(Icons.Default.KeyboardArrowUp, "上移", tint = c.text2) { onMove(-1) }
             if (i < n - 1) IconActionButton(Icons.Default.KeyboardArrowDown, "下移", tint = c.text2) { onMove(1) }
             IconActionButton(Icons.Default.Delete, "删除", tint = c.text2, onClick = onDelete)
             Switch(svc.enabled, { on -> onUpdate { it.copy(enabled = on) } })
         }
+        state.searchTests[svc.id]?.let { Box(Modifier.padding(bottom = 6.dp)) { ConnPill(it) } }
         Text(svc.k.desc, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(bottom = 8.dp))
         if (svc.k == K.custom || svc.k == K.model) SettingsTextField("名称（可选）", svc.name, "name-" + svc.id, "多个同类服务时用来区分") { t -> onUpdate { it.copy(name = t) } }
         when (svc.k) {
