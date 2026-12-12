@@ -112,7 +112,7 @@ fun SettingsScreen(state: AppState) {
             NavRow("开发与测试", if (!state.online || state.senseAi.mode != app.yejian.english.ai.fake.FakeMode.entries.first()) "已开启模拟" else "正常", Icons.Default.Settings) { page = SettingsPage.DEV }
         }
         SettingsGroup("关于") {
-            SettingsRow("词典", state.dict.sourceLabel, Icons.Default.Info); GroupDivider(); SettingsRow("页间 · 从一篇文章学英语", "v1.0", Icons.Default.Star)
+            SettingsRow("词典", state.dict.sourceLabel, Icons.Default.Info); GroupDivider(); SettingsRow("页间 · 从一篇文章学英语", "v1.0.2", Icons.Default.Star)
         }
         Spacer(Modifier.height(40.dp))
     }
