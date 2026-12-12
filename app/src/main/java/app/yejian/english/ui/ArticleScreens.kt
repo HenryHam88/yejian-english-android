@@ -220,6 +220,7 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
     var tick by remember { mutableIntStateOf(0) }
     var lastBatch by remember { mutableStateOf<Pair<String, BatchResult>?>(null) }
     var confirm by remember { mutableStateOf<DedupPlan?>(null) }
+    var hideOld by rememberSaveable(article.id) { mutableStateOf(false) }
     tick.let { }
     LazyColumn(contentPadding = PaddingValues(horizontal = edge, vertical = 12.dp)) {
         item {
@@ -230,11 +231,12 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Segmented(listOf(true to "AI 重点", false to "全部"), sel.showAiOnly, { sel.showAiOnly = it; tick++ }, Modifier.weight(1f))
             }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp)) { Text("排除已有卡片的旧项", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Switch(hideOld, { hideOld = it; tick++ }) }
             val hidden = sel.hiddenSelectedCount(); if (hidden > 0) Row(Modifier.padding(top = 6.dp)) { Pill("另有 $hidden 项已选但被隐藏", Tone.ACCENT) }
             Row {
             }
         }
-        val vis = sel.visible()
+        val vis = sel.visible().filter { cand -> !hideOld || state.book.cards.values.none { it.point.headword == cand.point.headword && !it.excluded } }
         itemsIndexed(vis, key = { _, it -> it.point.key + tick }) { _, cand ->
             val checked = cand.point.key in sel.selected
             Row(Modifier.fillMaxWidth().clickable { sel.toggle(cand.point.key); tick++ }.heightIn(min = 56.dp).padding(vertical = 8.dp).semantics(mergeDescendants = true) { stateDescription = if (checked) "已选" else "未选" }, verticalAlignment = Alignment.CenterVertically) {
@@ -254,6 +256,7 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
         }
         item {
             Spacer(Modifier.height(12.dp))
+            if (sel.selected.isNotEmpty()) { val pv = remember(tick, sel.selected.size) { state.book.plan(cands.filter { it.point.key in sel.selected }, CardMode.RECOGNIZE).preview }; Row(Modifier.padding(bottom = 8.dp)) { Pill("确认前预览：" + pv, Tone.ACCENT) } }
             PrimaryButton("制卡（已选 ${sel.selected.size}）", Modifier.fillMaxWidth(), enabled = sel.selected.isNotEmpty()) {
                 confirm = state.book.plan(cands.filter { it.point.key in sel.selected }, CardMode.RECOGNIZE)
             }

@@ -71,8 +71,13 @@ fun ImportScreen(state: AppState, onCancel: () -> Unit, onDone: (String) -> Unit
     Column(Modifier.fillMaxSize().background(c.bg).systemBarsPadding().imePadding().padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             IconButton(onCancel, Modifier.size(48.dp)) { Icon(Icons.Default.Close, "取消导入") }
-            Text("粘贴导入", style = MaterialTheme.typography.titleMedium)
+            Text("导入文章", style = MaterialTheme.typography.titleMedium)
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            val step = if (draft == null) 1 else 2
+            listOf("① 选择来源", "② 预览与校对", "③ 确认入库").forEachIndexed { i, l -> Pill(l, if (i + 1 <= step) Tone.STRONG else Tone.OUTLINE) }
+        }
+        Caption("粘贴英文，或选择 PDF（文字层直接提取，扫描页走 OCR）/ Word；文件导入会先进入对照校对。", Modifier.padding(top = 6.dp))
         DocumentImportSection(state) { t, paras -> if (title.isBlank()) title = t; raw = paras.joinToString("\n\n") }
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(title, { title = it }, label = { Text("标题（可改）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
