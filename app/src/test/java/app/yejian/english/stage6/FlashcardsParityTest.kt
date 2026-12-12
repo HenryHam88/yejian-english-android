@@ -80,7 +80,7 @@ class FlashcardsParityTest {
         val srv = MockWebServer(); srv.start()
         try {
             srv.enqueue(MockResponse.Builder().body("\n\n{\"pages\":[{\"index\":0,\"text\":\"Test 1+1=2\"}]}").build())
-            assertTrue(ConnTest.deepseekOcr(srv.url("/").toString(), "sk", OkHttpClient()).ok)
+            assertTrue(ConnTest.deepseekOcr(srv.url("/").toString(), "sk", client = OkHttpClient()).ok)
             val o = srv.takeRequest(); assertEquals("/tools/ocr", o.url.encodedPath.removePrefix("/v1").let { if (o.url.encodedPath.startsWith("/v1")) it else o.url.encodedPath })
             srv.enqueue(MockResponse.Builder().body("{\"data\":[{\"url\":\"https://img.example/a.png\"}]}").build())
             assertTrue(ConnTest.image(srv.url("/v1").toString(), "sk", "img-1", OkHttpClient()).ok)

@@ -57,7 +57,7 @@ fun NavRow(label: String, summary: String? = null, icon: ImageVector? = null, on
     }
 }
 
-private enum class SettingsPage { MAIN, READING, REVIEW, DATA, DEV, AI, PROMPTS, STATS }
+private enum class SettingsPage { MAIN, READING, REVIEW, DATA, DEV, AI, OCR, PROMPTS, STATS }
 
 // ———————————— 设置（Apple 设置式导航行） ————————————
 @Composable
@@ -67,6 +67,7 @@ fun SettingsScreen(state: AppState) {
     val back = { page = SettingsPage.MAIN }
     when (page) {
         SettingsPage.AI -> { AiModelsScreen(state, back); return }
+        SettingsPage.OCR -> { OcrSettingsScreen(state, back); return }
         SettingsPage.PROMPTS -> { PromptsScreen(state, back); BackHandler(onBack = back); return }
         SettingsPage.STATS -> { StatsScreen(state, back); BackHandler(onBack = back); return }
         SettingsPage.READING -> { ReadingSettingsPage(state, back); return }
@@ -93,9 +94,11 @@ fun SettingsScreen(state: AppState) {
             GroupDivider()
             NavRow("学习小结", "今天 / 7 天 / 30 天", Icons.Default.DateRange) { page = SettingsPage.STATS }
         }
-        val configured = remember(av) { app.yejian.english.ai.config.Capability.entries.count { state.aiCenter.resolve(it, null) != null } }
+        val configured = remember(av) { app.yejian.english.ai.config.AiUse.entries.count { state.aiBook.resolved(it).model.isNotEmpty() } }
         SettingsGroup("AI") {
-            NavRow("AI 模型", "已配置 " + configured + "/5", Icons.Default.Build) { page = SettingsPage.AI }
+            NavRow("AI 模型", "已配置 " + configured + "/4", Icons.Default.Build) { page = SettingsPage.AI }
+            GroupDivider()
+            NavRow("文档解析 / OCR", when (state.aiBook.ocrProvider) { app.yejian.english.ai.config.OcrProvider.deepseek -> "DeepSeek OCR"; app.yejian.english.ai.config.OcrProvider.kimi -> "Kimi"; app.yejian.english.ai.config.OcrProvider.local -> "本地提取" }, Icons.Default.Search) { page = SettingsPage.OCR }
             GroupDivider()
             NavRow("提示词", null, Icons.Default.Create) { page = SettingsPage.PROMPTS }
             GroupDivider()
@@ -112,7 +115,7 @@ fun SettingsScreen(state: AppState) {
             NavRow("开发与测试", if (!state.online || state.senseAi.mode != app.yejian.english.ai.fake.FakeMode.entries.first()) "已开启模拟" else "正常", Icons.Default.Settings) { page = SettingsPage.DEV }
         }
         SettingsGroup("关于") {
-            SettingsRow("词典", state.dict.sourceLabel, Icons.Default.Info); GroupDivider(); SettingsRow("页间 · 从一篇文章学英语", "v1.0.2", Icons.Default.Star)
+            SettingsRow("词典", state.dict.sourceLabel, Icons.Default.Info); GroupDivider(); SettingsRow("页间 · 从一篇文章学英语", "v1.0.3", Icons.Default.Star)
         }
         Spacer(Modifier.height(40.dp))
     }

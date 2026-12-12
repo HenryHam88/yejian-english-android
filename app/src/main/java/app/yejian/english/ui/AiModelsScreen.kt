@@ -1,7 +1,9 @@
 package app.yejian.english.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -57,7 +59,7 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
             Text("AI 模型", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             HelpTooltipIcon("密钥只存在本机 Keystore，不进备份、不进日志。请求体只发标准字段（model、messages 等）；思考强度只在你选过档位、且模型支持时才会发送。", "关于 AI 模型")
         }
-        Caption("先添加服务商、填写密钥，再点「拉取模型」。然后给通用文本、视觉、联网、生图各自选一个模型。视觉和联网可以跟随通用文本模型。")
+        Caption("先添加服务商、填写密钥，再点「拉取模型」。然后给通用文本、视觉、联网、生图各自选一个模型。视觉和联网可以跟随通用文本模型。文档解析（OCR）在 设置 → 文档解析 / OCR。")
         Spacer(Modifier.height(12.dp))
         providers.forEach { p ->
             ProviderCard(state, p, fetching.contains(p.id),
@@ -74,6 +76,7 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
         Spacer(Modifier.height(20.dp))
 
         AiUse.entries.forEach { u ->
+            if (u == AiUse.WEB) { WebGroup(state, v, onPick = { picking = AiUse.WEB }, onTest = { testing = "联网 · 测试" to { state.testUse(AiUse.WEB) } }, onChange = { state.saveAiBook() }); Spacer(Modifier.height(16.dp)); return@forEach }
             UseRow(state, u, v, onPick = { picking = u }, onTest = { testing = (u.title + " · 测试") to { state.testUse(u, if (u == AiUse.VISION) TestAssets.redTrianglePngBase64 else null) } })
             if (u == AiUse.TEXT) {
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -85,7 +88,6 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
             }
             Spacer(Modifier.height(16.dp))
         }
-        OcrGroup(state, v) { testing = "OCR 解析 · 测试" to { state.testOcr() } }
         Spacer(Modifier.height(40.dp))
     }
 
@@ -180,28 +182,6 @@ private fun UseRow(state: AppState, u: AiUse, v: Int, onPick: () -> Unit, onTest
     }
 }
 
-@Composable
-private fun OcrGroup(state: AppState, v: Int, onTest: () -> Unit) {
-    val c = LocalYejian.current
-    val ocr = remember(v) { state.aiBook.data.ocr }
-    var advanced by remember { mutableStateOf(false) }
-    YCard {
-        Text("OCR 解析", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text("扫描版 PDF / 图片识别，用 DeepSeek OCR（官方 /v1/tools/ocr，按页计费约 $0.225 / 1000 页）。只要有 DeepSeek 密钥就能用。", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
-        val dsKey = state.aiBook.providers.firstOrNull { it.isDeepSeek }?.let { state.providerKey(it.id) }.orEmpty()
-        KeyField("OCR 密钥（可留空）", if (ocr.ownKey) state.ocrKey() else "", if (dsKey.isNotEmpty()) "留空则用 DeepSeek 服务商的密钥" else "sk-...") { state.setOcrKey(it) }
-        if (ocr.ownKey) TextButton({ state.setOcrKey("") }, Modifier.heightIn(min = 48.dp)) { Text("改回使用 DeepSeek 服务商的密钥", color = c.text2) }
-        TextButton({ advanced = !advanced }, Modifier.heightIn(min = 48.dp)) { Text(if (advanced) "收起高级设置" else "高级设置（接口地址）", color = c.text2) }
-        if (advanced) {
-            var url by remember(ocr.baseUrl) { mutableStateOf(ocr.baseUrl) }
-            OutlinedTextField(url, { url = it }, label = { Text("接口地址") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                trailingIcon = { if (url.trim() != ocr.baseUrl) TextButton({ state.aiBook.data = state.aiBook.data.copy(ocr = ocr.copy(baseUrl = url.trim())); state.saveAiBook() }) { Text("保存", color = c.text) } })
-            Text("实际请求：POST " + app.yejian.english.ai.ocr.OcrEndpoint.normalize(ocr.baseUrl), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = c.text2)
-        }
-        TextButton(onTest, Modifier.heightIn(min = 48.dp)) { Text("测试能不能用", color = c.text) }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PresetSheet(onDismiss: () -> Unit, onPick: (ProviderPreset) -> Unit) {
@@ -282,7 +262,7 @@ private fun ModelEditDialog(state: AppState, providerId: String, modelId: String
 /** 选一个已拉取（或手动添加）的模型，按服务商分组。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ModelPickerSheet(state: AppState, u: AiUse, onDismiss: () -> Unit, onPick: (ModelChoice) -> Unit) {
+fun ModelPickerSheet(state: AppState, u: AiUse, onDismiss: () -> Unit, onPick: (ModelChoice) -> Unit) {
     val c = LocalYejian.current
     val groups = state.aiBook.providers.filter { it.models.isNotEmpty() }
     ModalBottomSheet(onDismiss, containerColor = c.surface) {
@@ -336,5 +316,49 @@ fun ConnTestSheet(title: String, run: suspend () -> ConnResult, onClose: () -> U
                 }
             }
         }
+    }
+}
+
+/** AI 联网：与 ai-flashcards 的 AI 联网块一致——总开关、深度 / 联网搜索两张模式卡、联网模型选择卡。 */
+@Composable
+private fun WebGroup(state: AppState, v: Int, onPick: () -> Unit, onTest: () -> Unit, onChange: () -> Unit) {
+    val c = LocalYejian.current
+    val book = state.aiBook
+    val on = remember(v) { book.data.webSearch }
+    val mode = remember(v) { book.webMode }
+    val r = remember(v) { book.resolved(AiUse.WEB) }
+    val provider = book.providerById(r.providerId)
+    val shown = provider?.labelOf(r.model) ?: r.model
+    @Composable fun modeCard(m: String, title: String, sub: String, modifier: Modifier) {
+        val sel = on && mode == m
+        Column(modifier.heightIn(min = 64.dp).background(if (sel) c.text else c.surface, RoundedCornerShape(Radii.control)).clickable(enabled = on) { book.setWebMode(m); onChange() }.padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Text(title, fontWeight = FontWeight.Bold, color = if (sel) c.bg else c.text)
+            Text(sub, style = MaterialTheme.typography.labelSmall, color = if (sel) c.bg else c.text2)
+        }
+    }
+    SettingsGroup("AI 联网") {
+        SettingsRow("AI 联网搜索", "AI 解释、伴学、笔记讲解、思维导图和主观题批改会在需要时上网查资料。出闪卡和出题不联网，只依据你的资料。", Icons.Default.Share,
+            trailing = { Switch(on, { book.setWebSearch(it); onChange() }) })
+    }
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth().then(if (on) Modifier else Modifier.background(c.bg.copy(alpha = 0.5f))), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        modeCard("deep", "深度搜索", "更准，较慢", Modifier.weight(1f)); modeCard("normal", "联网搜索", "更快、更省", Modifier.weight(1f))
+    }
+    Caption("深度搜索：边思考边搜索、打开网页核对，回答更准，等得久一些，用的 Token 也更多。\n联网搜索：需要时搜索一下再回答，更快、更省。\n搜到的内容按模型 Token 计费。", Modifier.padding(top = 8.dp, start = 6.dp))
+    Spacer(Modifier.height(12.dp))
+    YCard {
+        Text("联网", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text("需要上网查资料时用的模型：可以选任何已添加的模型（例如 DeepSeek 的 deepseek-flash）。不选时跟随通用文本模型。", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+        YCard(onClick = onPick, padding = 12.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (r.model.isEmpty()) "还没选联网模型" else if (r.follow) "跟随通用文本模型（" + shown + "）" else shown, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                    if (!r.follow && provider != null && r.model.isNotEmpty()) Text(provider.name, style = MaterialTheme.typography.bodySmall, color = c.text2)
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2)
+            }
+        }
+        if (r.model.isNotEmpty()) TextButton(onTest, Modifier.heightIn(min = 48.dp)) { Text("测试能不能用", color = c.text) }
     }
 }

@@ -137,13 +137,27 @@ object ConnTest {
         return out.toString().toByteArray()
     }
 
+    /** Kimi 文件解析：传一个很小的文本文件，成功后马上删掉。 */
+    suspend fun kimiFile(baseUrl: String, apiKey: String, client: OkHttpClient = OcrEndpoint.sharedClient): ConnResult {
+        checkUrl(baseUrl)?.let { return ConnResult(false, it) }
+        if (apiKey.isBlank()) return ConnResult(false, "还没有填写 Kimi 密钥")
+        val url = baseUrl.trim().trimEnd('/') + "/files"
+        return try {
+            val r = app.yejian.english.ai.ocr.KimiFileService(baseUrl, { apiKey.trim() }, client).recognize(OcrUpload("test.txt", "text/plain", "测试 1+1=2".toByteArray(), listOf(1)), OcrPurpose.TEXT)
+            if (r.pages.isNotEmpty()) ConnResult(true, "可以用，文件解析服务正常", 200, url) else ConnResult(false, "没有取回内容", 200, url)
+        } catch (e: IllegalStateException) {
+            val code = Regex("（(\\d+)）").find(e.message.orEmpty())?.groupValues?.get(1)?.toInt()
+            if (code == 404) ConnResult(false, "接口地址不对（404）。Kimi 官方地址是 https://api.moonshot.cn/v1", 404, url) else if (code != null) explain(code, "", model = false).copy(target = url) else network(e).copy(target = url)
+        } catch (e: Exception) { network(e).copy(target = url) }
+    }
+
     /** DeepSeek OCR：POST {base}/v1/tools/ocr，multipart 只有 file + purpose。 */
-    suspend fun deepseekOcr(baseUrl: String, apiKey: String, client: OkHttpClient = OcrEndpoint.sharedClient): ConnResult {
+    suspend fun deepseekOcr(baseUrl: String, apiKey: String, purpose: String = OcrModes.TEXT, client: OkHttpClient = OcrEndpoint.sharedClient): ConnResult {
         checkUrl(baseUrl)?.let { return ConnResult(false, it) }
         if (apiKey.isBlank()) return ConnResult(false, "还没有填写密钥（OCR 密钥留空时用 DeepSeek 服务商的密钥，那边也没填）")
         val url = OcrEndpoint.normalize(baseUrl)
         return try {
-            DeepSeekOcrService(url, { apiKey.trim() }, client).recognize(OcrUpload("test.pdf", "application/pdf", tinyPdf(), listOf(1)), OcrPurpose.TEXT)
+            DeepSeekOcrService(url, { apiKey.trim() }, client).recognize(OcrUpload("test.pdf", "application/pdf", tinyPdf(), listOf(1)), if (purpose == OcrModes.RICH) OcrPurpose.RICH_LAYOUT else OcrPurpose.TEXT)
             ConnResult(true, "可以用，OCR 服务正常", 200, url)
         } catch (e: OcrApiException) { ConnResult(false, e.message.orEmpty(), 200, url)
         } catch (e: IllegalStateException) {

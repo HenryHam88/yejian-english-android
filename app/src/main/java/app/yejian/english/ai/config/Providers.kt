@@ -168,7 +168,16 @@ data class ResolvedModel(val providerId: String?, val kind: String, val baseUrl:
 
 /** OCR：DeepSeek OCR（官方 /v1/tools/ocr）。密钥留空时用 DeepSeek 服务商的密钥。 */
 @Serializable
-data class OcrSettings(val baseUrl: String = "https://api.deepseek.com", val ownKey: Boolean = false)
+data class OcrSettings(val baseUrl: String = "https://api.deepseek.com/v1", val ownKey: Boolean = false,
+                       val kimiBaseUrl: String = "https://api.moonshot.cn/v1", val kimiOwnKey: Boolean = false)
+
+/** 文档解析方式（与 ai-flashcards 的 OcrProvider 一致）。 */
+enum class OcrProvider(val zh: String, val formats: String, val word: Boolean) {
+    deepseek("DeepSeek OCR", "PDF、Word、图片（扫描版也能识别）", true),
+    kimi("Kimi 文件解析", "PDF、Word", true),
+    local("本地提取文字层（免费）", "仅 PDF 文字层（不支持扫描版与 Word）", false);
+}
+object OcrModes { const val TEXT = "text_recognition"; const val RICH = "rich_layout_recognition" }
 
 /** 全部 AI 配置（持久化为一个 JSON）。与 ai-flashcards 的 providers / assignments / reasoning 对应。 */
 @Serializable
@@ -177,6 +186,12 @@ data class AiBookData(
     val assignments: Map<String, ModelChoice> = emptyMap(),
     val reasoning: Map<String, String> = emptyMap(),
     val ocr: OcrSettings = OcrSettings(),
+    /** AI 联网搜索总开关（默认开）与模式：deep 深度搜索 / normal 普通搜索。 */
+    val webSearch: Boolean = true,
+    val webMode: String = "deep",
+    val ocrProvider: String = "deepseek",
+    val ocrModes: List<String> = listOf(OcrModes.TEXT),
+    val ocrBatchPages: Int = 30,
 )
 
 class AiBook(var data: AiBookData = AiBookData()) {
@@ -236,8 +251,19 @@ class AiBook(var data: AiBookData = AiBookData()) {
         return ResolvedModel(p?.id, p?.kind ?: "custom", p?.baseUrl.orEmpty(), if (p == null) "" else model, level, follow)
     }
 
-    /** DeepSeek OCR 用哪份密钥：单独填了用自己的，否则用第一个 DeepSeek 服务商的。 */
-    fun ocrKeyRef(): String? = if (data.ocr.ownKey) "ocr_key" else providers.firstOrNull { it.isDeepSeek }?.keyRef
+    /** DeepSeek OCR 用哪份密钥：单独填了用自己的，否则用默认（通用文本）模型所在服务商的密钥。 */
+    fun ocrKeyRef(): String? = if (data.ocr.ownKey) "ocr_key" else (providerById(assignment(AiUse.TEXT).providerId) ?: providers.firstOrNull { it.isDeepSeek })?.keyRef
+    fun kimiKeyRef(): String? = if (data.ocr.kimiOwnKey) "kimi_key" else providers.firstOrNull { it.kind == "kimi" || it.baseUrl.contains("moonshot") }?.keyRef
+    val ocrProvider: OcrProvider get() = runCatching { OcrProvider.valueOf(data.ocrProvider) }.getOrDefault(OcrProvider.deepseek)
+    val ocrModes: List<String> get() = listOf(OcrModes.TEXT, OcrModes.RICH).filter { it in data.ocrModes }.ifEmpty { listOf(OcrModes.TEXT) }
+    val webMode: String get() = if (data.webMode == "normal") "normal" else "deep"
+    fun setWebSearch(on: Boolean) { data = data.copy(webSearch = on) }
+    fun setWebMode(m: String) { data = data.copy(webMode = if (m == "normal") "normal" else "deep") }
+    fun setOcrProvider(p: OcrProvider) { data = data.copy(ocrProvider = p.name) }
+    /** 至少保留一种模式；返回是否生效。 */
+    fun setOcrMode(mode: String, on: Boolean): Boolean { val l = ocrModes.toMutableList(); if (on) { if (mode !in l) l += mode } else l.remove(mode)
+        if (l.isEmpty()) return false; data = data.copy(ocrModes = listOf(OcrModes.TEXT, OcrModes.RICH).filter { it in l }); return true }
+    fun setOcrBatchPages(n: Int) { data = data.copy(ocrBatchPages = n.coerceIn(10, 200)) }
 
     /** 兼容旧代码：为每个功能生成一个 ServiceConfig（只用于展示与 OCR 解析）。 */
     fun toServiceConfigs(): List<ServiceConfig> {
@@ -245,7 +271,7 @@ class AiBook(var data: AiBookData = AiBookData()) {
             ServiceConfig("use-" + u.name.lowercase(), u.cap, providerById(r.providerId)!!.name, r.baseUrl,
                 if (u == AiUse.IMAGE) "images/generations" else if (r.baseUrl.trimEnd('/').endsWith("/chat/completions")) "" else "chat/completions",
                 model = r.model, credentialRef = providerById(r.providerId)!!.keyRef, allowInsecureLoopback = true) }
-        val ocr = ocrKeyRef()?.let { ref -> ServiceConfig("use-ocr", Capability.OCR, "DeepSeek OCR", data.ocr.baseUrl, credentialRef = ref) }
+        val ocr = ocrKeyRef()?.let { ref -> ServiceConfig("use-ocr", Capability.OCR, "DeepSeek OCR", data.ocr.baseUrl, "", credentialRef = ref) }
         return out + listOfNotNull(ocr)
     }
 

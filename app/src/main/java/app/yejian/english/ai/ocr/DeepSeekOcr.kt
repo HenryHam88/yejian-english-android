@@ -93,3 +93,39 @@ class DeepSeekOcrService(private val baseUrl: String = OcrEndpoint.DEEPSEEK, pri
         }
     }
 }
+
+
+/** Kimi 文件解析：POST {base}/files（purpose=file-extract）→ GET /files/{id}/content → 删除文件。整份文字记在第一页。 */
+class KimiFileService(private val baseUrl: String, private val apiKey: () -> String, private val client: OkHttpClient = OcrEndpoint.sharedClient) : OcrService {
+    override val serviceName = "Kimi 文件解析"
+    override val endpoint: String get() = baseUrl.trim().trimEnd('/') + "/files"
+    override suspend fun recognize(upload: OcrUpload, purpose: OcrPurpose): OcrResult = withContext(Dispatchers.IO) {
+        val b = baseUrl.trim().trimEnd('/')
+        val up = MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("purpose", "file-extract")
+            .addFormDataPart("file", upload.fileName, upload.bytes.toRequestBody(upload.mime.toMediaType())).build()
+        val id = client.newCall(Request.Builder().url("$b/files").header("Authorization", "Bearer " + apiKey()).post(up).build()).execute().use { r ->
+            val body = r.body.string(); if (!r.isSuccessful) error("Kimi 上传失败（" + r.code + "）")
+            Json.parseToJsonElement(body).jsonObject["id"]!!.jsonPrimitive.content }
+        val raw = client.newCall(Request.Builder().url("$b/files/$id/content").header("Authorization", "Bearer " + apiKey()).get().build()).execute().use { r ->
+            if (!r.isSuccessful) error("Kimi 取回内容失败（" + r.code + "）"); r.body.string() }
+        runCatching { client.newCall(Request.Builder().url("$b/files/$id").header("Authorization", "Bearer " + apiKey()).delete().build()).execute().close() }
+        val text = runCatching { Json.parseToJsonElement(raw).jsonObject["content"]?.jsonPrimitive?.content }.getOrNull() ?: raw
+        val first = upload.userPages.firstOrNull() ?: 1
+        OcrResult(listOf(OcrPageResult(0, first, text.trim())), upload.userPages.drop(1), if (upload.userPages.size > 1) listOf("Kimi 整批返回一段文字，已记在第 " + first + " 页") else emptyList())
+    }
+}
+
+/** 本地提取：只读 PDF 文字层，不能识别图片。 */
+class LocalTextOnlyOcr : OcrService {
+    override val serviceName = "本地提取文字层"
+    override val endpoint = "local://text-layer"
+    override suspend fun recognize(upload: OcrUpload, purpose: OcrPurpose): OcrResult = error("当前解析方式是「本地提取」，它只读取 PDF 自带的文字层，不能识别图片或扫描页。请在 设置 → 文档解析 / OCR 改用 DeepSeek OCR 或 Kimi。")
+}
+
+/** 按设置里选的模式（纯文字 / 版面）决定 DeepSeek 的 purpose。 */
+class ConfiguredOcr(private val inner: OcrService, private val modes: () -> List<String>) : OcrService {
+    override val serviceName get() = inner.serviceName
+    override val endpoint get() = inner.endpoint
+    override suspend fun recognize(upload: OcrUpload, purpose: OcrPurpose): OcrResult =
+        inner.recognize(upload, if (modes().firstOrNull() == "rich_layout_recognition") OcrPurpose.RICH_LAYOUT else purpose)
+}
