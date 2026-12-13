@@ -34,6 +34,8 @@ fun AppRoot(state: AppState) {
     var importTarget by rememberSaveable { mutableStateOf(app.yejian.english.domain.space.DEFAULT_SPACE_ID) }
     var openSpace by rememberSaveable { mutableStateOf<String?>(null) }
     val c = LocalYejian.current
+    val goAi by state.goAiSettings.collectAsState()
+    LaunchedEffect(goAi) { if (goAi) { state.lookup.close(); openArticle = null; importing = false; top = Top.SETTINGS } }
     val art = openArticle?.let { id -> state.articles.collectAsState().value.firstOrNull { it.id == id } }
     if (art != null) { ArticleScreen(state, art) { openArticle = null }; return }
     // 导入成功：直达文章工作区；返回时回到该文章所在空间

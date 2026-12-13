@@ -58,7 +58,9 @@ class WordLookup(private val dict: LocalDictionary) {
                 if (e.tokens[pos] !in lemmas) continue
                 val begin = idx - pos
                 if (begin < 0 || begin + n > toks.size) continue
-                val ok = (0 until n).all { k -> e.tokens[k] in Lemmatizer.candidates(toks[begin + k].text) }
+                // 词形表说 leaves 的原形是 leaf，就不能当成 leave on 里的 leave
+                val ok = (0 until n).all { k -> e.tokens[k] in Lemmatizer.candidates(toks[begin + k].text) &&
+                    dict.baseForm(toks[begin + k].text).let { b -> b == null || b == e.tokens[k] || toks[begin + k].text.lowercase() == e.tokens[k] } }
                 if (ok) {
                     val s = toks[begin].start; val en = toks[begin + n - 1].end
                     found += LocalLookup(sentence.substring(s, en), s, en, e, true, sourceLabel = dict.sourceLabel)

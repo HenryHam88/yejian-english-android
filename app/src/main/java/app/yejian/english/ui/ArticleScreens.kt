@@ -20,6 +20,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -115,8 +117,12 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
         if (!wide) scope.launch { list.animateScrollToItem(pi) }
     }
     fun close() { state.lookup.close(); savedScroll?.let { (i, o) -> scope.launch { list.scrollToItem(i, o) } }; savedScroll = null }
+    LaunchedEffect(article.id) { state.prefetchSenses(article) }
+    val trAll by state.translations.collectAsState(); val shownTr by state.showTranslation.collectAsState()
+    val tk = state.translationKey(article); val tr = trAll[tk]; val showTr = tk in shownTr && tr != null
     Row(Modifier.fillMaxSize()) {
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = edge, vertical = 16.dp)) {
+            item(key = "translate-bar") { TranslateBar(state, article) }
             itemsIndexed(v.paragraphs, key = { _, p -> p.id }) { pi, p ->
                 val style = readingStyle(prefs, c)
                 val ranges = mutableListOf<Triple<Int, Int, String>>()
@@ -140,8 +146,10 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
                     }
                 }
                 var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+                val zh = if (showTr) tr?.getOrNull(pi) else null
+                Column(Modifier.padding(bottom = 20.dp)) {
                 Text(text, style = style, onTextLayout = { layout = it },
-                    modifier = Modifier.padding(bottom = 20.dp).semantics { contentDescription = text.text }.pointerInput(text) {
+                    modifier = Modifier.semantics { contentDescription = text.text }.pointerInput(text) {
                         detectTapGestures { pos ->
                             val off = layout?.getOffsetForPosition(pos) ?: return@detectTapGestures
                             val r = ranges.firstOrNull { off >= it.first && off < it.second } ?: return@detectTapGestures
@@ -151,6 +159,9 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
                             if (ti >= 0) onTap(pi, seg.id, seg.text, ti)
                         }
                     })
+                if (zh != null) Text(zh, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = androidx.compose.ui.unit.TextUnit(1.6f, androidx.compose.ui.unit.TextUnitType.Em)), color = c.text2,
+                    modifier = Modifier.padding(top = 8.dp).fillMaxWidth().background(c.surface, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp))
+                }
             }
         }
         val pp = panel
@@ -182,7 +193,7 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
         YCard(padding = 12.dp) {
             Text("本地词典", style = MaterialTheme.typography.labelSmall, color = c.text2)
             if (e != null) e.senses.forEachIndexed { i, s -> Text((i + 1).toString() + ". " + s.zh, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 4.dp)) }
-            else Caption("本地词典暂无此词")
+            else Caption(if (!state.dict.ready) "词典正在加载，稍等一下会自动显示…" else "ECDICT 没有收录这个词，可以看下面的 AI 语境义")
             Text("来源：" + p.local.sourceLabel, style = MaterialTheme.typography.labelSmall, color = c.text2, modifier = Modifier.padding(top = 6.dp))
         }
         if (p.local.alternatives.isNotEmpty()) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -190,18 +201,14 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)) { Text("本句语境义", style = MaterialTheme.typography.titleMedium); Spacer(Modifier.width(8.dp)); Pill("AI", Tone.STRONG) }
         when (val a = p.ai) {
-            AiSenseState.NeedsConsent -> {
-                Caption("将把本句发送给 AI 服务「" + state.senseAi.serviceId + "」" + (if (state.senseAi.isLive) "（" + state.senseAi.modelId + (if (state.senseAi.promptVersion.endsWith("web")) "，会先联网搜索" else "") + "）" else "（本地测试替身）") + "以补充语境义。")
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    QuietButton("允许本次") { state.lookup.answerConsent(ConsentDecision.ALLOW_ONCE) }
-                    QuietButton("记住此服务") { state.lookup.answerConsent(ConsentDecision.REMEMBER_SERVICE) }
-                }
-                TextButton({ state.lookup.answerConsent(ConsentDecision.LOCAL_ONLY) }, Modifier.heightIn(min = 48.dp)) { Text("仅本地", color = c.text2) }
+            AiSenseState.NotConfigured -> {
+                Caption("还没配置 AI 模型，配好后点词会自动给出本句语境义。")
+                YButton("去设置 AI 模型", Modifier.fillMaxWidth().padding(top = 8.dp), kind = ButtonKind.SECONDARY) { state.lookup.close(); state.goAiSettings.value = true }
             }
-            AiSenseState.LocalOnly -> Caption("已设为仅本地，可在设置中撤销")
-            AiSenseState.Loading -> Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = c.text2); Spacer(Modifier.width(8.dp)); Caption("补充中…（本地释义已可用）") }
-            is AiSenseState.Ready -> { Text(a.result.contextMeaningZh, style = MaterialTheme.typography.bodyLarge); Caption(a.result.evidence + if (a.fromCache) " · 缓存" else "") }
-            is AiSenseState.Failed -> Warn(a.message)
+            AiSenseState.Manual -> YButton("AI 翻译", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) { state.lookup.requestAi() }
+            AiSenseState.Loading -> Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = c.text2); Spacer(Modifier.width(8.dp)); Caption("AI 正在看这句话…") }
+            is AiSenseState.Ready -> { Text(a.result.contextMeaningZh, style = MaterialTheme.typography.bodyLarge); if (a.result.evidence.isNotBlank()) Caption(a.result.evidence) }
+            is AiSenseState.Failed -> { Warn(a.message); YButton("重试", Modifier.fillMaxWidth().padding(top = 6.dp), kind = ButtonKind.SECONDARY) { state.lookup.requestAi() } }
             AiSenseState.Idle -> {}
         }
         val binding = e?.let { SenseBinder.bind(it, (p.ai as? AiSenseState.Ready)?.result, picked) }
@@ -227,80 +234,134 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
     }
 }
 
+/** 阅读页顶部：AI 全文翻译（逐段中英对照，按文章版本缓存，可开关）。 */
+@Composable
+fun TranslateBar(state: AppState, article: Article) {
+    val c = LocalYejian.current
+    val trAll by state.translations.collectAsState(); val busyAll by state.translating.collectAsState(); val shown by state.showTranslation.collectAsState(); val errs by state.translateError.collectAsState()
+    val av by state.aiVersion.collectAsState()
+    val k = state.translationKey(article); val tr = trAll[k]; val busy = busyAll[k]; val n = article.current.paragraphs.size
+    val doneCount = tr?.count { !it.isNullOrBlank() } ?: 0
+    var hint by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+        when {
+            busy != null -> YButton("翻译中 " + busy.first + "/" + busy.second, Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, enabled = false) {}
+            tr != null && doneCount >= n -> YButton(if (k in shown) "隐藏译文" else "显示译文", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) { state.toggleTranslation(article) }
+            else -> YButton(if (doneCount > 0) "继续翻译（已译 $doneCount/$n 段）" else "AI 译文 · 一键翻译全文", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) {
+                hint = !state.translateArticle(article) }
+        }
+        if (av >= 0 && hint && !state.aiConfigured()) {
+            Caption("还没配置 AI 模型：到「设置 → AI 模型」添加服务商并选好通用文本模型，就能一键翻译全文。", Modifier.padding(top = 6.dp))
+            YButton("去设置 AI 模型", Modifier.fillMaxWidth().padding(top = 6.dp), kind = ButtonKind.SECONDARY) { state.goAiSettings.value = true }
+        }
+        errs[k]?.let { Warn(it) }
+        if (tr != null && doneCount >= n && busy == null) Caption("译文已缓存，再次打开不重复消耗 Token", Modifier.padding(top = 4.dp))
+    }
+}
+
 @Composable
 fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.Dp) {
     val c = LocalYejian.current
     val ver by state.cardsVersion.collectAsState()
+    val ready by state.dictReady.collectAsState()
     var studying by rememberSaveable(article.id) { mutableStateOf(false) }
     val articleCardIds = remember(ver) { state.book.cards.values.filter { card -> card.occurrences.any { it.articleId == article.id } }.map { it.id }.toSet() }
     if (studying) { StudyView(state, article, articleCardIds, edge) { studying = false }; return }
-    val base = remember(article.current.versionNo) { state.candidateGen.generate(article.id, article.current) }
-    var ranked by remember(article.current.versionNo) { mutableStateOf<List<String>?>(null) }
-    LaunchedEffect(article.current.versionNo) {
+    // 词典加载完成后重新生成（v1.0.7 的 bug：只在词典没加载时算了一次，只剩 hope）
+    val base = remember(article.current.versionNo, ready) { state.candidateGen.generate(article.id, article.current) }
+    var ranked by remember(article.current.versionNo, ready) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(article.current.versionNo, ready) {
         // 异步 AI 重点排序：不阻塞主线程；离线时降级为本地完整清单
-        ranked = if (!state.online) emptyList() else runCatching { state.rankAi.rank(base.map { it.point.key }, article.current.fullText) }.getOrDefault(emptyList())
+        ranked = if (!state.online) emptyList() else state.rankFocus(base, article.current.fullText)
     }
     val cands = remember(base, ranked) { state.candidateGen.overlayAi(base, ranked.orEmpty()) }
-    val sel = remember(base) { SelectionState(cands) }
+    // 默认显示全部候选（整篇文章的词）；「AI 重点」只是筛选
+    val sel = remember(base) { SelectionState(cands).also { it.showAiOnly = false } }
     sel.all = cands
-    if (ranked == null && sel.showAiOnly && base.isNotEmpty()) sel.showAiOnly = false
     var tick by remember { mutableIntStateOf(0) }
     var lastBatch by remember { mutableStateOf<Pair<String, BatchResult>?>(null) }
     var confirm by remember { mutableStateOf<DedupPlan?>(null) }
     var hideOld by rememberSaveable(article.id) { mutableStateOf(false) }
+    var expanded by rememberSaveable(article.id) { mutableStateOf(setOf(0)) }
     tick.let { }
+    val rf = state.readFilter.value; val lem = remember(ver, tick) { state.cardLemmas() }
+    val vis = sel.visible().filter { cand -> !hideOld || state.book.cards.values.none { it.point.headword == cand.point.headword && !it.excluded } }
+        .filter { cand -> val ws = state.wordBook.effective(cand.point.headword, lem)
+            when (rf) { ReadFilter.ALL -> true; ReadFilter.HIDE_FAMILIAR -> ws != WordStatus.KNOWN; ReadFilter.MARKED_ONLY -> ws == WordStatus.MARKED_UNKNOWN } }
+    val groups = ParagraphGroups.of(article.current, vis)
+    fun isNewWord(cand: Candidate) = state.wordBook.effective(cand.point.headword, lem) != WordStatus.KNOWN &&
+        state.book.cards.values.none { it.point.headword == cand.point.headword && state.learnState(it.point) == app.yejian.english.domain.vocab.LearnState.MASTERED }
     LazyColumn(contentPadding = PaddingValues(horizontal = edge, vertical = 12.dp)) {
         item {
-            LabelWithHelp("本文卡片 ${articleCardIds.size} 张", "同一考点（词 + 词性 + 义项）在所有文章中只建一张卡，新文章里再遇到会自动「复用」并追加出处；复习由本机 FSRS 调度，按记忆稳定度安排下次复习。")
-            if (articleCardIds.isNotEmpty()) PrimaryButton("开始学习", Modifier.fillMaxWidth().padding(vertical = 8.dp)) { studying = true }
-            SectionTitle("候选词（完整清单 ${cands.size} 项）")
-            if (ranked == null) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = c.text2); Spacer(Modifier.width(8.dp)); Caption("AI 重点排序中…可先从全部中勾选") }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Segmented(listOf(true to "AI 重点", false to "全部"), sel.showAiOnly, { sel.showAiOnly = it; tick++ }, Modifier.weight(1f))
+            LabelWithHelp("本文卡片 ${articleCardIds.size} 张", "同一考点（词 + 词性 + 义项）在所有文章中只建一张卡，新文章里再遇到会自动「复用」并追加出处；复习进度全局共享。")
+            if (articleCardIds.isNotEmpty()) PrimaryButton("开始学习（${articleCardIds.size} 张）", Modifier.fillMaxWidth().padding(vertical = 8.dp)) { studying = true }
+            SectionTitle("候选词（共 ${cands.size} 项）")
+            if (!ready) Caption("词典加载中，加载完成后会自动补全释义…")
+            if (ranked == null) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = c.text2); Spacer(Modifier.width(8.dp)); Caption("AI 正在挑重点…") }
+            Segmented(listOf(true to "AI 重点", false to "全部"), sel.showAiOnly, { sel.showAiOnly = it; tick++ }, Modifier.fillMaxWidth())
+            if (sel.showAiOnly && ranked != null && cands.none { it.aiFocus }) Caption(if (state.aiConfigured()) "AI 这次没挑出重点，切到「全部」看整篇的词" else "配置 AI 模型后，AI 会从整篇里挑出重点词", Modifier.padding(top = 6.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                YButton("全选整篇", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { sel.selectAll(vis); tick++ }
+                YButton("仅选生词", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { sel.selectOnly(vis, ::isNewWord); tick++ }
+                YButton("清空", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { sel.clear(); tick++ }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp)) { Text("排除已有卡片的旧项", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Switch(hideOld, { hideOld = it; tick++ }) }
-            val hidden = sel.hiddenSelectedCount(); if (hidden > 0) Row(Modifier.padding(top = 6.dp)) { Pill("另有 $hidden 项已选但被隐藏", Tone.ACCENT) }
-            Row {
-            }
-        }
-        val rf = state.readFilter.value; val lem = state.cardLemmas()
-        val vis = sel.visible().filter { cand -> !hideOld || state.book.cards.values.none { it.point.headword == cand.point.headword && !it.excluded } }
-            .filter { cand -> val ws = state.wordBook.effective(cand.point.headword, lem)
-                when (rf) { ReadFilter.ALL -> true; ReadFilter.HIDE_FAMILIAR -> ws != WordStatus.KNOWN; ReadFilter.MARKED_ONLY -> ws == WordStatus.MARKED_UNKNOWN } }
-        itemsIndexed(vis, key = { _, it -> it.point.key + tick }) { _, cand ->
-            val checked = cand.point.key in sel.selected
-            Row(Modifier.fillMaxWidth().clickable { sel.toggle(cand.point.key); tick++ }.heightIn(min = 56.dp).padding(vertical = 8.dp).semantics(mergeDescendants = true) { stateDescription = if (checked) "已选" else "未选" }, verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked, { sel.toggle(cand.point.key); tick++ }, colors = CheckboxDefaults.colors(checkedColor = c.primary, checkmarkColor = c.onPrimary))
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(cand.point.headword, style = MaterialTheme.typography.titleMedium)
-                        if (cand.aiFocus) Pill("AI 重点", Tone.STRONG)
-                        if (cand.ambiguous) Pill("待判断", Tone.WARN)
-                        val existing = state.book.cards.values.firstOrNull { it.point.headword == cand.point.headword }
-                        if (existing != null) Pill(if (existing.point.senseId == cand.point.senseId) "复用" else "熟词新义", Tone.ACCENT)
-                    }
-                    Caption(cand.senseZh + " · 出现 ${cand.occurrences.size} 次")
-                }
-                WordMarkChips(state, cand.point.headword) { tick++ }
-            }
-            Hairline()
-        }
-        item {
-            Spacer(Modifier.height(12.dp))
-            if (sel.selected.isNotEmpty()) { val pv = remember(tick, sel.selected.size) { state.book.plan(cands.filter { it.point.key in sel.selected }, CardMode.RECOGNIZE).preview }; Row(Modifier.padding(bottom = 8.dp)) { Pill("确认前预览：" + pv, Tone.ACCENT) } }
-            PrimaryButton("制卡（已选 ${sel.selected.size}）", Modifier.fillMaxWidth(), enabled = sel.selected.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp)) { Text("排除已有卡片的旧项", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f)); Switch(hideOld, { hideOld = it }) }
+            val hidden = sel.hiddenSelectedCount(); if (hidden > 0) Row(Modifier.padding(bottom = 6.dp)) { Pill("另有 $hidden 项已选但被隐藏", Tone.ACCENT) }
+            PrimaryButton("制卡（已选 ${sel.selected.size}）", Modifier.fillMaxWidth().padding(bottom = 12.dp), enabled = sel.selected.isNotEmpty()) {
                 confirm = state.book.plan(cands.filter { it.point.key in sel.selected }, CardMode.RECOGNIZE)
             }
             lastBatch?.let { (id, r) ->
-                Row(verticalAlignment = Alignment.CenterVertically) { Caption("本批新建 ${r.created.size} · 复用 ${r.reusedLinks.size}"); TextButton({ state.undoBatch(id, r); lastBatch = null }) { Text("撤销本批", color = c.text) } }
+                Row(verticalAlignment = Alignment.CenterVertically) { Caption("本批新建 ${r.created.size} · 复用 ${r.reusedLinks.size}", Modifier.weight(1f)); TextButton({ state.undoBatch(id, r); lastBatch = null }) { Text("撤销本批", color = c.text) } }
             }
+        }
+        groups.forEach { g ->
+            val open = g.index in expanded
+            val selN = g.candidates.count { it.point.key in sel.selected }
+            item(key = "pg-" + g.paragraphId + "-" + tick) {
+                Surface(color = c.surface, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, c.line), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                    Column(Modifier.animateContentSize()) {
+                        Row(Modifier.fillMaxWidth().clickable { expanded = if (open) expanded - g.index else expanded + g.index }.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("第 ${g.index + 1} 段", style = MaterialTheme.typography.titleSmall)
+                                Text(g.preview, style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text("${g.candidates.size} 词 · 已选 $selN", style = MaterialTheme.typography.labelSmall, color = if (selN > 0) c.text else c.text2, modifier = Modifier.padding(top = 2.dp))
+                            }
+                            YButton(if (selN == g.candidates.size) "取消本段" else "全选本段", kind = ButtonKind.SECONDARY, compact = true) { sel.toggleGroup(g.candidates); tick++ }
+                            Icon(if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, if (open) "收起" else "展开", tint = c.text2, modifier = Modifier.padding(start = 4.dp).size(28.dp))
+                        }
+                        if (open) {
+                            HorizontalDivider(color = c.line, thickness = 0.5.dp)
+                            g.candidates.forEach { cand ->
+                                val checked = cand.point.key in sel.selected
+                                Row(Modifier.fillMaxWidth().clickable { sel.toggle(cand.point.key); tick++ }.heightIn(min = 56.dp).padding(end = 8.dp, top = 4.dp, bottom = 4.dp).semantics(mergeDescendants = true) { stateDescription = if (checked) "已选" else "未选" }, verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked, { sel.toggle(cand.point.key); tick++ }, colors = CheckboxDefaults.colors(checkedColor = c.primary, checkmarkColor = c.onPrimary))
+                                    Column(Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(cand.point.headword, style = MaterialTheme.typography.titleMedium)
+                                            if (cand.aiFocus) Pill("AI 重点", Tone.STRONG)
+                                            val existing = state.book.cards.values.firstOrNull { it.point.headword == cand.point.headword }
+                                            if (existing != null) Pill(if (existing.point.senseId == cand.point.senseId) "已有卡" else "熟词新义", Tone.ACCENT)
+                                        }
+                                        Text(cand.senseZh, style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    }
+                                    WordMarkChips(state, cand.point.headword) { tick++ }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            if (groups.isEmpty()) Caption(if (cands.isEmpty()) "这篇文章没有可制卡的词" else "当前筛选下没有候选词")
             if (!state.online) Caption("离线：候选来自本地词典，AI 重点排序不可用")
+            Spacer(Modifier.height(24.dp))
         }
     }
     confirm?.let { plan ->
         AlertDialog({ confirm = null }, containerColor = c.surface,
             title = { Text("确认制卡") }, text = { Column { Text(plan.preview); if (plan.pendingCount > 0) Caption("待判断项需在原文中确认义项后再制卡") } },
-            confirmButton = { TextButton({ val id = "batch:" + article.id + ":" + sel.selected.sorted().joinToString(","); lastBatch = id to state.commitCards(id, plan, CardMode.RECOGNIZE, article.isDemo); confirm = null }) { Text("确认", color = c.text) } },
+            confirmButton = { TextButton({ val id = "batch:" + article.id + ":" + sel.selected.sorted().joinToString(",").hashCode(); lastBatch = id to state.commitCards(id, plan, CardMode.RECOGNIZE, article.isDemo); confirm = null; sel.clear(); tick++ }) { Text("制卡", color = c.text) } },
             dismissButton = { TextButton({ confirm = null }) { Text("取消", color = c.text2) } })
     }
 }
@@ -332,27 +393,9 @@ fun StudyView(state: AppState, article: Article, articleCardIds: Set<String>, ed
         Caption("${idx + 1} / ${queue.size}")
         val occ = card.occurrences.firstOrNull { it.articleId == article.id } ?: card.occurrences.first()
         val seg = state.article(occ.articleId)?.current?.segment(occ.anchor.segmentId)
-        Surface(color = c.surface, shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, c.line), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).animateContentSize()) {
-            Column(Modifier.padding(22.dp)) {
-                val sentence = seg?.text ?: occ.surface
-                val hl = buildAnnotatedString {
-                    append(sentence)
-                    val s = occ.anchor.start; val e = occ.anchor.end
-                    if (seg != null && e <= sentence.length) addStyle(SpanStyle(background = c.selection, textDecoration = TextDecoration.Underline), s, e)
-                }
-                // 正面：仅原句高亮 + 单一问题；读屏描述不含答案
-                Text(hl, style = readingStyle(state.prefs.collectAsState().value, c))
-                Spacer(Modifier.height(12.dp))
-                Text("划线部分在这句里是什么意思？", style = MaterialTheme.typography.bodyLarge)
-                if (flipped) {
-                    Hairline(); Spacer(Modifier.height(8.dp))
-                    Text(card.senseZh, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    Caption("依据：" + card.point.headword + " · " + card.point.pos + " · 出处 ${card.occurrences.size} 处")
-                    ParaphraseQuick(state, card)
-                }
-            }
-        }
-        if (!flipped) PrimaryButton("翻面", Modifier.fillMaxWidth()) { flipped = true }
+        val faces = remember(card.id, state.dictReady.collectAsState().value) { app.yejian.english.domain.cards.CardFaceBuilder.build(card.copy(occurrences = listOf(occ) + (card.occurrences - occ)), seg?.text, state.dict, state.dict.full, state.banks.examTags(card.point.headword)) }
+        FlashcardView(state, faces, flipped) { flipped = !flipped }
+        if (!flipped) PrimaryButton("翻面（或点卡片）", Modifier.fillMaxWidth()) { flipped = true }
         else {
             val preview = state.scheduler.fsrs.preview(state.scheduler.state(card.id), now)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -525,5 +568,40 @@ fun WordMarkChips(state: AppState, word: String, onChange: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         YChip("认识", cur == WordStatus.KNOWN) { state.markWord(word, if (cur == WordStatus.KNOWN) WordStatus.UNKNOWN else WordStatus.KNOWN); onChange() }
         YChip("不懂", cur == WordStatus.MARKED_UNKNOWN) { state.markWord(word, if (cur == WordStatus.MARKED_UNKNOWN) WordStatus.UNKNOWN else WordStatus.MARKED_UNKNOWN); onChange() }
+    }
+}
+
+
+/** 一张闪卡：正面 词 + 音标 + 发音 + 原句高亮；点击翻面，背面 ECDICT 释义 + 标签 + 本句语境义（参考 ai-flashcards 复习页）。 */
+@Composable
+fun FlashcardView(state: AppState, f: app.yejian.english.domain.cards.CardFaces, flipped: Boolean, onFlip: () -> Unit) {
+    val c = LocalYejian.current
+    Surface(color = c.surface, shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, c.line), shadowElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).animateContentSize().clickable(onClickLabel = if (flipped) "翻回正面" else "翻面") { onFlip() }) {
+        Column(Modifier.padding(22.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(f.front.word, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
+                    if (f.front.phonetic.isNotBlank()) Text(f.front.phonetic, style = MaterialTheme.typography.bodyMedium, color = c.text2)
+                }
+                IconButton({ state.speak(f.front.word) }, Modifier.size(48.dp)) { Icon(Icons.Default.PlayArrow, "发音") }
+            }
+            Spacer(Modifier.height(12.dp))
+            val hl = buildAnnotatedString {
+                append(f.front.sentence)
+                if (f.front.hlStart >= 0) addStyle(SpanStyle(background = c.selection, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), f.front.hlStart, f.front.hlEnd)
+            }
+            Text(hl, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = androidx.compose.ui.unit.TextUnit(1.55f, androidx.compose.ui.unit.TextUnitType.Em)))
+            if (!flipped) Text("•  点击翻面  •", style = MaterialTheme.typography.labelSmall, color = c.text2, modifier = Modifier.fillMaxWidth().padding(top = 14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            else {
+                Spacer(Modifier.height(12.dp)); Hairline(); Spacer(Modifier.height(10.dp))
+                f.back.definitions.forEach { (pos, zh) -> Row(Modifier.padding(vertical = 2.dp)) {
+                    if (pos.isNotBlank()) Text(pos + ".", style = MaterialTheme.typography.bodyMedium, color = c.text2, modifier = Modifier.width(44.dp))
+                    Text(zh, style = MaterialTheme.typography.bodyLarge) } }
+                if (f.back.tags.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { f.back.tags.forEach { Pill(it, Tone.OUTLINE) } }
+                if (f.back.contextZh.isNotBlank()) { Text("本句语境义", style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(top = 12.dp)); Text(f.back.contextZh, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+                if (f.back.note.isNotBlank()) Caption(f.back.note, Modifier.padding(top = 4.dp))
+            }
+        }
     }
 }

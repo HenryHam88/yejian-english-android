@@ -113,7 +113,7 @@ fun ShelfHome(state: AppState, onImport: () -> Unit, onOpenSpace: (String) -> Un
                 }
                 if (articles.isEmpty()) item {
                     Spacer(Modifier.height(16.dp))
-                    YCard { EmptyState(Icons.Default.Edit, "从一篇文章开始", "粘贴英文或导入 PDF / Word，文章会先进入「收件箱」，之后可以随时整理到不同空间。") {
+                    YCard { EmptyState(Icons.Default.Edit, "从一篇文章开始", "粘贴英文或导入 PDF / Word，文章会先进入「默认书架」，之后可以随时整理到不同空间。") {
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             PrimaryButton("导入第一篇", Modifier.fillMaxWidth(), onClick = onImport)
                             SecondaryButton("先体验示例短文", Modifier.fillMaxWidth()) { onOpen(state.openDemo().id) }
@@ -122,7 +122,7 @@ fun ShelfHome(state: AppState, onImport: () -> Unit, onOpenSpace: (String) -> Un
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp)) {
                         Text("学习空间", style = MaterialTheme.typography.labelLarge, color = c.text2)
-                        HelpTooltipIcon("把文章按目的分开放：考研、工作、兴趣……新文章默认进「收件箱」。卡片去重与 FSRS 复习进度是全局的，跨空间同一个考点只会有一张卡。删除空间不会删除文章，文章会回到收件箱。", "学习空间", Modifier.offset(x = (-6).dp))
+                        HelpTooltipIcon("把文章按目的分开放：考研、工作、兴趣……新文章默认进「默认书架」。卡片去重与 FSRS 复习进度是全局的，跨空间同一个考点只会有一张卡。删除空间不会删除文章，文章会回到收件箱。", "学习空间", Modifier.offset(x = (-6).dp))
                     }
                 }
                 items(sums.chunked(cols), key = { row -> row.joinToString { it.space.id } }) { row ->

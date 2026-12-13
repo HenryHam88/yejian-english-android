@@ -8,8 +8,11 @@ import kotlinx.serialization.Serializable
 const val DEFAULT_SPACE_ID = "default"
 const val ALL_SPACES = "ALL"
 /** 默认空间的出厂名称与说明（id 仍为 "default"；用户改过名则保留用户的名字）。 */
-const val INBOX_NAME = "收件箱"
-const val INBOX_DESC = "未分类与临时导入"
+const val INBOX_NAME = "默认书架"
+const val INBOX_DESC = "未分类文章默认保存在这里"
+/** v1.0.7 及更早版本的默认书架名 / 说明；升级时若用户没改过就换成新名字（id 不变，文章不动）。 */
+val OLD_INBOX_NAMES = setOf("收件箱", "默认空间")
+val OLD_INBOX_DESCS = setOf("", "未分类与临时导入")
 /** v2 及更早版本的默认空间名，升级时若未被用户改名则改为「收件箱」。 */
 const val LEGACY_DEFAULT_NAME = "默认空间"
 
@@ -30,6 +33,13 @@ class SpaceBook(initial: List<Space> = emptyList(), private val idGen: () -> Str
     fun ensureDefault(now: Long): Space? {
         if (map[DEFAULT_SPACE_ID]?.isDefault == true) return null
         val d = Space(DEFAULT_SPACE_ID, INBOX_NAME, INBOX_DESC, -1, now, now, true); map[DEFAULT_SPACE_ID] = d; return d
+    }
+    /** 升级：把没改过名的「收件箱 / 默认空间」改为「默认书架」。返回需要保存的空间（无需改时为 null）。 */
+    fun migrateDefaultName(now: Long): Space? {
+        val d = map[DEFAULT_SPACE_ID] ?: return null
+        if (d.name !in OLD_INBOX_NAMES) return null
+        val n = d.copy(name = INBOX_NAME, description = if (d.description in OLD_INBOX_DESCS) INBOX_DESC else d.description, updatedAt = now)
+        map[DEFAULT_SPACE_ID] = n; return n
     }
     /** 书架顺序：置顶空间在前；同组内收件箱在前，其余按 sortOrder、创建时间。 */
     fun all(): List<Space> = map.values.sortedWith(compareBy({ !it.isPinned }, { !it.isDefault }, { it.sortOrder }, { it.createdAt }))

@@ -66,6 +66,8 @@ fun SettingsScreen(state: AppState) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
     val back = { page = SettingsPage.MAIN }
     LaunchedEffect(page) { state.settingsSubPage.value = page != SettingsPage.MAIN }
+    val goAi by state.goAiSettings.collectAsState()
+    LaunchedEffect(goAi) { if (goAi) { page = SettingsPage.AI; state.goAiSettings.value = false } }
     when (page) {
         SettingsPage.AI -> { AiModelsScreen(state, back); return }
         SettingsPage.OCR -> { OcrSettingsScreen(state, back); return }
@@ -103,12 +105,8 @@ fun SettingsScreen(state: AppState) {
             GroupDivider()
             NavRow("提示词", null, Icons.Default.Create) { page = SettingsPage.PROMPTS }
             GroupDivider()
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Lock, null, tint = c.text2, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(14.dp))
-                Text("补义授权", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Text(when { state.consent.isLocalOnly -> "仅本地"; state.consent.remembered != null -> "已记住"; else -> "每次询问" } + if (tick < 0) "" else "", style = MaterialTheme.typography.bodyMedium, color = c.text2)
-                YButton("撤销", kind = ButtonKind.SECONDARY, compact = true) { state.consent.revoke(); tick++ }
-            }
+            val autoOn by state.autoSense.collectAsState()
+            SettingsRow("点词自动查本句语境义", if (autoOn) "配置了 AI 模型时，点词立即给出本句里的意思" else "关闭：点词只显示词典，需要时点「AI 翻译」", Icons.Default.Lock, trailing = { Switch(autoOn, { state.setAutoSense(it) }) })
         }
         SettingsGroup("数据") {
             NavRow("数据与备份", "上次备份：" + (last?.substringBefore(" ·") ?: "从未"), Icons.Default.Lock) { page = SettingsPage.DATA }
@@ -116,7 +114,7 @@ fun SettingsScreen(state: AppState) {
             NavRow("开发与测试", if (!state.online || state.senseAi.mode != app.yejian.english.ai.fake.FakeMode.entries.first()) "已开启模拟" else "正常", Icons.Default.Settings) { page = SettingsPage.DEV }
         }
         SettingsGroup("关于") {
-            SettingsRow("词典", "内置 ECDICT 词典（5.9 万词 + 4.8 万词组）及 11 套考纲词表", Icons.Default.Info); GroupDivider(); SettingsRow("页间 · 从一篇文章学英语", "v1.0.7", Icons.Default.Star)
+            SettingsRow("词典", "内置 ECDICT 词典（5.9 万词 + 4.8 万词组）及 11 套考纲词表", Icons.Default.Info); GroupDivider(); SettingsRow("页间 · 从一篇文章学英语", "v1.0.8", Icons.Default.Star)
         }
         Spacer(Modifier.height(40.dp))
     }

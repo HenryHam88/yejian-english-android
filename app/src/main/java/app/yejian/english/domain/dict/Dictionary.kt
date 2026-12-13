@@ -17,6 +17,8 @@ interface LocalDictionary {
     fun lookup(lemma: String): List<DictEntry>
     fun phrasesContaining(lemma: String): List<DictEntry>
     fun allEntries(): List<DictEntry>
+    /** 词形表里的原形（leaves → leaf、broke → break）；没有时为 null。 */
+    fun baseForm(word: String): String? = null
 }
 
 object Lemmatizer {
@@ -31,7 +33,7 @@ object Lemmatizer {
         "addressed" to "address", "met" to "meet", "agreed" to "agree", "sides" to "side", "addresses" to "address", "ruled" to "rule", "rules" to "rule", "ruling" to "rule",
     )
     fun candidates(word: String): List<String> {
-        val w = word.lowercase().trim('\'', '’')
+        val w = word.lowercase().replace('’', '\'').trim('\'').let { if (it.endsWith("'s") && it.length > 3) it.dropLast(2) else it }
         val out = linkedSetOf(w)
         irregular[w]?.let { out += it }
         if (w.endsWith("ies") && w.length > 4) out += w.dropLast(3) + "y"
@@ -46,8 +48,8 @@ object Lemmatizer {
 
 /** 页间内置基础词典：自编演示数据，覆盖示例短文与常用短语；非完整授权词典。 */
 class BuiltinDictionary : LocalDictionary {
-    override val sourceLabel = "页间内置基础词典（自编示例数据 · 待接入授权词典）"
-    override val isDemoData = true
+    override val sourceLabel = "页间内置精修词条"
+    override val isDemoData = false
     private val entries: List<DictEntry> = listOf(
         DictEntry("break down", "phr v", listOf(
             Sense("break_down.fail", "（谈判、关系等）破裂，失败", "to fail, of talks or a relationship"),

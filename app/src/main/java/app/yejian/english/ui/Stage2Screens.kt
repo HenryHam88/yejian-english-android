@@ -136,7 +136,7 @@ fun BanksScreen(state: AppState) {
         val match = { b: WordBank -> bq.isBlank() || b.name.contains(bq, true) }
         SettingsGroup("考试词库", if (state.dictReady.collectAsState().value) "已内置完整开源词表（CET-4/6、TEM-4/8、考研、雅思、托福、GRE 等），释义来自 ECDICT" else "正在加载内置词表…") {
             state.banks.banks.values.filter { it.status != BankStatus.PERSONAL && match(it) }.forEachIndexed { i, b -> if (i > 0) GroupDivider()
-                SettingsRow(b.name, b.source + " · " + b.version + " · " + b.entries.size + " 词", onClick = { open = b.id }, trailing = { Pill(b.status.zh, Tone.OUTLINE) }) }
+                SettingsRow(b.name, b.entries.size.toString() + " 词 · " + (if (b.status == BankStatus.BUNDLED) "已内置" else b.status.zh) + " · " + b.source, onClick = { open = b.id }) }
         }
         val personal = state.banks.banks.values.filter { it.status == BankStatus.PERSONAL && match(it) }
         SettingsGroup("自建词库") {

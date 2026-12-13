@@ -40,20 +40,44 @@ class CandidateGenerator(private val dict: LocalDictionary, private val skip: (S
             val toks = Tokenizer.tokens(seg.text)
             var i = 0
             while (i < toks.size) {
-                val r = lookup.lookupAt(seg.text, i)
+                val r = lookup.lookupAt(seg.text, i)?.let { x ->
+                    // 以功能词开头的“短语”（in autumn、on the tree、after school）在候选里拆回单词
+                    if (x.isPhrase && x.entry != null && isFunctionWord(x.entry.headword.substringBefore(' '))) lookup.singleLookup(seg.text, toks[i]) else x }
                 val hint = r?.let { senseHints["${seg.id}:${it.start}"] }
                 val e = r?.entry?.let { base -> if (hint != null && base.senses.none { it.id == hint }) (if (base.isPhrase) null else dict.lookup(base.headword).firstOrNull { en -> en.senses.any { it.id == hint } }) ?: base else base }
-                if (r != null && e != null && (e.isPhrase || !skip(e.headword))) {
+                val tok = toks[i]
+                if (r != null && e != null && (e.isPhrase || !(skip(e.headword) || isFunctionWord(tok.text)))) {
                     val sense = e.senses.firstOrNull { it.id == hint } ?: if (e.senses.size == 1) e.senses[0] else null
                     val tp = TestPoint(e.headword, e.pos, sense?.id)
                     info.putIfAbsent(tp.key, tp to ((sense?.zh ?: e.senses.joinToString("；") { it.zh }) to (sense == null)))
                     map.getOrPut(tp.key) { mutableListOf() } += Occurrence(articleId, SpanAnchor(seg.id, r.start, r.end, v.versionNo), r.surface)
                     // skip tokens covered by phrase
                     while (i < toks.size && toks[i].start < r.end) i++
-                } else i++
+                } else {
+                    // 词典没收录的词也列出来（只排除功能词 / 缩写形式 / 单字母），让用户自己决定要不要制卡
+                    val w = Lemmatizer.candidates(tok.text).first()
+                    if (r?.entry == null && w.length >= 2 && w.all { it.isLetter() } && !isFunctionWord(tok.text) && !skip(w) && !tok.text.contains('\'') && !tok.text.contains('’')) {
+                        val tp = TestPoint(w, "", "$w.x.0")
+                        info.putIfAbsent(tp.key, tp to (UNKNOWN_GLOSS to false))
+                        map.getOrPut(tp.key) { mutableListOf() } += Occurrence(articleId, SpanAnchor(seg.id, tok.start, tok.end, v.versionNo), tok.text)
+                    }
+                    i++
+                }
             }
         }
         return map.map { (k, occ) -> val (tp, s) = info[k]!!; Candidate(tp, s.first, occ, s.second) }
+    }
+
+    companion object {
+        const val UNKNOWN_GLOSS = "（本地词典未收录，可制卡后让 AI 补释义）"
+        /** 只排除冠词、代词、介词、连词、助动词等功能词和缩写形式；实词（season、weather、gradually…）一律保留。 */
+        val FUNCTION_WORDS: Set<String> = ("a an the and or but nor if so as at by for from in into of on onto to with without about above after before below between over under up down out off " +
+            "than then there here this that these those it its itself i me my mine myself you your yours yourself he him his himself she her hers herself we us our ours ourselves they them their theirs themselves " +
+            "be am is are was were been being have has had having do does did done will would shall should can could may might must not no " +
+            "what which who whom whose when where why how all any some each every both few more most other such only own same very just also too " +
+            "s t ll re ve d m don isn aren wasn weren hasn haven hadn doesn didn won wouldn shan shouldn can't cannot couldn mustn " +
+            "because while though although until till since through during against among per via upon unless whether yet oh ok okay").split(" ").filter { it.isNotBlank() }.toSet()
+        fun isFunctionWord(token: String): Boolean { val w = token.lowercase().replace('’', '\''); return w.length <= 1 || w in FUNCTION_WORDS || (w.contains('\'') && !w.endsWith("'s")) }
     }
 
     fun overlayAi(cands: List<Candidate>, ranked: List<String>): List<Candidate> {
@@ -71,6 +95,25 @@ class SelectionState(var all: List<Candidate>) {
     fun visible(): List<Candidate> = if (showAiOnly) all.filter { it.aiFocus } else all
     fun hiddenSelectedCount(): Int { val vis = visible().map { it.point.key }.toSet(); return selected.count { it !in vis } }
     fun selectAllVisible() { visible().forEach { selected += it.point.key } }
+    /** 全选整篇（当前显示的全部候选）。 */
+    fun selectAll(list: List<Candidate>) { list.forEach { selected += it.point.key } }
+    /** 仅选生词：清空后只勾 isNew 为 true 的词（未掌握、没有已学卡片）。 */
+    fun selectOnly(list: List<Candidate>, isNew: (Candidate) -> Boolean) { selected.clear(); list.filter(isNew).forEach { selected += it.point.key } }
+    fun clear() { selected.clear() }
+    /** 本段全选 / 取消本段。 */
+    fun toggleGroup(list: List<Candidate>) { val keys = list.map { it.point.key }; if (keys.all { it in selected }) selected.removeAll(keys.toSet()) else selected.addAll(keys) }
+}
+
+/** 闪卡候选按段分组：每个词归到它第一次出现的段落，段落顺序与原文一致。 */
+data class ParagraphGroup(val index: Int, val paragraphId: String, val preview: String, val candidates: List<Candidate>)
+object ParagraphGroups {
+    fun of(v: ArticleVersion, cands: List<Candidate>): List<ParagraphGroup> {
+        val segToPara = HashMap<String, Int>(); v.paragraphs.forEachIndexed { pi, p -> p.segments.forEach { segToPara[it.id] = pi } }
+        val by = cands.groupBy { c -> c.occurrences.minOfOrNull { segToPara[it.anchor.segmentId] ?: Int.MAX_VALUE } ?: Int.MAX_VALUE }
+        return v.paragraphs.mapIndexedNotNull { pi, p -> by[pi]?.let { list ->
+            val text = p.segments.joinToString(" ") { it.text }.trim()
+            ParagraphGroup(pi, p.id, if (text.length > 60) text.take(60).trimEnd() + "…" else text, list) } }
+    }
 }
 
 @Serializable

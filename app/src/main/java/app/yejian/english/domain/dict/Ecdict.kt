@@ -10,7 +10,7 @@ import java.util.zip.GZIPInputStream
  * 记录以原始行保存、查询时再解析，避免一次性创建大量对象；词形表把 went/economists 等指回原形。
  */
 class EcdictDictionary(private val records: Map<String, String>, private val forms: Map<String, String>) : LocalDictionary {
-    override val sourceLabel = "ECDICT 开源英汉词典（MIT）"
+    override val sourceLabel = "ECDICT 开源词典（MIT）"
     override val isDemoData = false
     val size: Int get() = records.size
     val formCount: Int get() = forms.size
@@ -23,12 +23,22 @@ class EcdictDictionary(private val records: Map<String, String>, private val for
     fun warm() { phraseIndex.size }
 
     fun contains(word: String) = records.containsKey(word.lowercase()) || forms.containsKey(word.lowercase())
-    fun lemmaOf(word: String): String? { val k = word.lowercase(); return if (records.containsKey(k)) k else forms[k]?.takeIf { records.containsKey(it) } }
+    /** 词形还原：farmers / crops / trees 这类 ECDICT 里只有“某某的复数”弱条目（没有音标）的，指回原形；listening、feet 这类有独立条目的保留。 */
+    fun lemmaOf(word: String): String? { val k = word.lowercase(); val base = forms[k]?.takeIf { it != k && records.containsKey(it) }
+        val rec = records[k] ?: return base
+        return if (base != null && rec.substringBefore('	').isBlank()) base else k }
     fun phonetic(word: String): String = lemmaOf(word)?.let { records[it]?.substringBefore('\t') }.orEmpty()
+    /** 柯林斯星级（0–5，ECDICT 第 3 列）。 */
+    fun collins(word: String): Int = lemmaOf(word)?.let { records[it]?.split('\t')?.getOrNull(2)?.toIntOrNull() } ?: 0
+    /** 是否牛津 3000 核心词（ECDICT 第 4 列）。 */
+    fun oxford(word: String): Boolean = lemmaOf(word)?.let { records[it]?.split('\t')?.getOrNull(3) == "1" } ?: false
+    /** 全部词性的释义行（卡片背面用）。 */
+    fun definitions(word: String): List<DictEntry> = lemmaOf(word)?.let { parse(it, records[it]!!) }.orEmpty()
 
     override fun lookup(lemma: String): List<DictEntry> { val k = lemmaOf(lemma) ?: return emptyList(); return parse(k, records[k]!!) }
     override fun phrasesContaining(lemma: String): List<DictEntry> = phraseIndex[lemma.lowercase()].orEmpty().flatMap { k -> parse(k, records[k]!!).take(1) }
     override fun allEntries(): List<DictEntry> = emptyList() // 6 万词不做全量枚举
+    override fun baseForm(word: String): String? = forms[word.lowercase()]
 
     companion object {
         private val POS = Regex("^((?:[a-z]+\\.)(?:\\s*(?:&|/)\\s*[a-z]+\\.)*)\\s*")
@@ -47,7 +57,13 @@ class EcdictDictionary(private val records: Map<String, String>, private val for
             }
             return out.sortedBy { e -> if (e.pos.split('/').firstOrNull() in KNOWN) 0 else 1 }
         }
-        fun readTsv(input: InputStream, gz: Boolean = true): Sequence<String> = (if (gz) GZIPInputStream(input) else input).bufferedReader(Charsets.UTF_8).lineSequence()
+        /** 自动识别是否 gzip：打包进 APK 时 aapt 会把 *.gz 资源解压并去掉 .gz 后缀，所以同一份数据可能是压缩的也可能是明文。 */
+        fun readTsv(input: InputStream): Sequence<String> {
+            val b = java.io.BufferedInputStream(input, 64 * 1024); b.mark(2)
+            val m1 = b.read(); val m2 = b.read(); b.reset()
+            val src: InputStream = if (m1 == 0x1f && m2 == 0x8b) GZIPInputStream(b, 64 * 1024) else b
+            return src.bufferedReader(Charsets.UTF_8).lineSequence()
+        }
 
         fun load(dictTsv: InputStream, formsTsv: InputStream): EcdictDictionary {
             val rec = HashMap<String, String>(80_000)
@@ -62,11 +78,13 @@ class EcdictDictionary(private val records: Map<String, String>, private val for
 /** 分层词典：页间自编精修词条优先（含示例短文的细分义项），其余回落到 ECDICT。 */
 class LayeredDictionary(private val builtin: LocalDictionary) : LocalDictionary {
     @Volatile var full: EcdictDictionary? = null
-    override val sourceLabel: String get() = full?.let { it.sourceLabel + " · " + it.size + " 词" } ?: builtin.sourceLabel
-    override val isDemoData: Boolean get() = full == null
+    override val sourceLabel: String get() = full?.let { it.sourceLabel + " · " + it.size + " 词" } ?: "ECDICT 开源词典（正在加载…）"
+    override val isDemoData: Boolean get() = false
+    val ready: Boolean get() = full != null
     override fun lookup(lemma: String) = builtin.lookup(lemma).ifEmpty { full?.lookup(lemma).orEmpty() }
     override fun phrasesContaining(lemma: String) = (builtin.phrasesContaining(lemma) + full?.phrasesContaining(lemma).orEmpty()).distinctBy { it.headword }
     override fun allEntries() = builtin.allEntries()
+    override fun baseForm(word: String) = full?.baseForm(word)
 }
 
 /** 内置考试词表（开源）：词头来自词表，释义统一取自 ECDICT。 */
@@ -100,5 +118,32 @@ class BundledExamPackage(private val info: BundledBankInfo, private val words: L
         val e = dict.lookup(w.lowercase()).firstOrNull()
         val s = e?.senses?.firstOrNull()
         BankEntry(e?.headword ?: w, e?.pos.orEmpty(), s?.zh.orEmpty(), senseId = s?.id)
+    }
+}
+
+/**
+ * 打开内置词典资源。根因记录（v1.0.8）：源码里是 dict 目录下的 .gz 文件，但 AGP/aapt2 打包 APK 时会把 .gz 资源解压并去掉后缀
+ * （APK 里实际是 assets/dict/ecdict-core.tsv、bank-cet4.txt ...），旧代码按 .gz 名字打开 → FileNotFoundException 被吞掉，
+ * 词典和 11 套考试词表全部没加载。这里两个名字都试，内容是否压缩由 readTsv 自动识别。
+ */
+object DictAssets {
+    const val DICT = "dict/ecdict-core.tsv"
+    const val FORMS = "dict/forms.tsv"
+    fun bank(id: String) = "dict/bank-$id.txt"
+    fun open(opener: (String) -> InputStream, path: String): InputStream {
+        val plain = path.removeSuffix(".gz")
+        return runCatching { opener(plain) }.getOrElse { first -> runCatching { opener("$plain.gz") }.getOrElse { throw java.io.FileNotFoundException("$plain（也试了 $plain.gz）：" + first.message) } }
+    }
+    class Loaded(val dict: EcdictDictionary, val banks: List<Pair<BankPackage, List<BankEntry>>>, val errors: List<String>)
+    /** 读取词典 + 全部考试词表；单个词表失败不影响其它（错误写进 errors，不再静默）。 */
+    fun loadAll(opener: (String) -> InputStream, builtin: LocalDictionary): Loaded {
+        val full = open(opener, DICT).use { d -> open(opener, FORMS).use { f -> EcdictDictionary.load(d, f) } }
+        full.warm()
+        val layered = LayeredDictionary(builtin).also { it.full = full }
+        val errors = mutableListOf<String>()
+        val banks = BundledBanks.infos.mapNotNull { info -> runCatching {
+            val p = BundledExamPackage(info, open(opener, bank(info.id)).use { BundledBanks.words(it) }, layered); p to p.entries()
+        }.onFailure { errors += info.id + "：" + it.message }.getOrNull() }
+        return Loaded(full, banks, errors)
     }
 }

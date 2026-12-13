@@ -256,33 +256,88 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     }
     val dict = LayeredDictionary(BuiltinDictionary())
     val wordLookup = WordLookup(dict)
-    val candidateGen = CandidateGenerator(dict) { w -> w.length <= 2 || app.yejian.english.domain.vocab.WordMasteryBook.BASIC.contains(w.lowercase()) }
+    /** 候选词：只排除功能词（CandidateGenerator.FUNCTION_WORDS）和单字母；熟词由「隐藏熟词」筛选处理。 */
+    val candidateGen = CandidateGenerator(dict) { w -> w.length <= 1 }
+    /** 内置词典加载失败的原因（不再静默吞掉）。 */
+    val dictError = MutableStateFlow<String?>(null)
+    /** 测试 / 截图用：直接从任意来源加载（比如 src/main/assets）。 */
+    fun installBundled(l: DictAssets.Loaded) {
+        dict.full = l.dict
+        l.banks.forEach { (p, entries) -> banks.install(object : app.yejian.english.domain.vocab.BankPackage by p { override fun entries() = entries }) }
+        dictError.value = l.errors.takeIf { it.isNotEmpty() }?.joinToString("；")
+        dictReady.value = true; banksVersion.value++
+        // 词典晚于点词加载完成：把已打开浮层里的本地结果换成 ECDICT 的
+        lookup.panel.value?.let { p -> if (p.local.entry == null) { val ti = Tokenizer.tokens(p.sentence).indexOfFirst { it.start == p.local.start }
+            if (ti >= 0) wordLookup.lookupAt(p.sentence, ti)?.let { lookup.replaceLocal(it) } } }
+    }
     /** 后台加载内置 ECDICT 词典与 11 套考试词表（约 3MB 压缩数据，不阻塞首屏）。 */
     private suspend fun loadBundledDict() {
         val am = getApplication<Application>().assets
-        val loaded = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val full = EcdictDictionary.load(am.open("dict/ecdict-core.tsv.gz"), am.open("dict/forms.tsv.gz")); full.warm()
-            val layered = LayeredDictionary(BuiltinDictionary()).also { it.full = full }
-            full to BundledBanks.infos.map { info -> BundledExamPackage(info, BundledBanks.words(am.open("dict/bank-" + info.id + ".txt.gz")), layered).let { p -> p to p.entries() } }
-        } }.getOrNull() ?: return
-        dict.full = loaded.first
-        loaded.second.forEach { (p, entries) -> banks.install(object : app.yejian.english.domain.vocab.BankPackage by p { override fun entries() = entries }) }
-        dictReady.value = true; banksVersion.value++
+        val loaded = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { DictAssets.loadAll({ am.open(it) }, BuiltinDictionary()) } }
+            .onFailure { dictError.value = "内置词典加载失败：" + (it.message ?: it.javaClass.simpleName); android.util.Log.e("yejian", "dict load failed", it) }.getOrNull() ?: return
+        installBundled(loaded)
     }
     val fakeSense = FakeSenseAi()
     /** 点词补义：配置了通用文本模型时走真实模型（开启 AI 联网搜索时先走搜索链 / 深度搜索读网页），否则用本地替身。 */
-    val senseAi = app.yejian.english.ai.ConfiguredSenseAi(fakeSense, target = {
+    /** 「通用文本」模型（没配置时为 null）。 */
+    fun textTarget(): app.yejian.english.ai.ConfiguredSenseAi.Target? {
         val r = aiBook.resolved(app.yejian.english.ai.config.AiUse.TEXT); val p = aiBook.providerById(r.providerId)
-        if (p == null || r.model.isEmpty()) null else app.yejian.english.ai.ConfiguredSenseAi.Target(r.baseUrl, providerKey(p.id), r.model, r.kind, aiBook.reasoningOf(app.yejian.english.ai.config.AiUse.TEXT), aiBook.data.webSearch && searchChain().isNotEmpty())
-    }, webContext = { q -> webContextFor(q) })
+        return if (p == null || r.model.isEmpty()) null else app.yejian.english.ai.ConfiguredSenseAi.Target(r.baseUrl, providerKey(p.id), r.model, r.kind, aiBook.reasoningOf(app.yejian.english.ai.config.AiUse.TEXT), aiBook.data.webSearch && searchChain().isNotEmpty())
+    }
+    val senseAi = app.yejian.english.ai.ConfiguredSenseAi(fakeSense, target = { textTarget() }, webContext = { q -> webContextFor(q) })
+    /** 是否可以用 AI（配置了通用文本模型，或在「开发与测试」里开了模拟）。 */
+    fun aiConfigured(): Boolean = senseAi.isLive || senseAi.mode != app.yejian.english.ai.fake.FakeMode.NORMAL
+    /** 点词时自动查「本句语境义」（默认开）；关掉后浮层只有一个「AI 翻译」按钮。 */
+    val autoSense = MutableStateFlow(true)
+    fun setAutoSense(on: Boolean) { autoSense.value = on; viewModelScope.launch { repo.putKv("auto_sense", on.toString()) } }
+    /** 从文章页跳到「设置 → AI 模型」。 */
+    val goAiSettings = MutableStateFlow(false)
     /** 联网资料：AI 联网搜索开启时走搜索链；深度搜索再读取前两条结果的网页正文。 */
     suspend fun webContextFor(query: String): app.yejian.english.ai.web.WebContext? = if (!aiBook.data.webSearch) null
         else app.yejian.english.ai.web.WebAugment.gather(query, aiBook.webMode == "deep", { q, n -> webSearch(q, n) }, { u -> webFetch(u) })
     val translationAi = FakeTranslationAi()
     val rankAi = FakeRankAi()
-    val consent = ConsentManager()
+    /** 「AI 重点」：配置了通用文本模型时由真实模型挑选；没配置时为空（不再用本地规则冒充 AI）。返回候选 key。 */
+    suspend fun rankFocus(cands: List<Candidate>, text: String): List<String> {
+        val t = textTarget() ?: return emptyList()
+        val picked = runCatching { app.yejian.english.ai.ChatRankAi(t).rank(cands.map { it.point.headword }.distinct(), text) }.getOrDefault(emptyList())
+        return picked.flatMap { h -> cands.filter { it.point.headword == h }.map { it.point.key } }
+    }
     var online = true
-    val lookup = LookupCoordinator(viewModelScope, senseAi, consent) { online }
+    val lookup = LookupCoordinator(viewModelScope, senseAi, isConfigured = { aiConfigured() }, autoFetch = { autoSense.value },
+        store = { k, r -> viewModelScope.launch { repo.putKv(SenseCache.kvKey(k), kotlinx.serialization.json.Json.encodeToString(app.yejian.english.domain.ai.AiSenseResult.serializer(), r)) } }) { online }
+    // ===== AI 全文翻译（逐段，按文章版本缓存，不重复花 Token） =====
+    val translations = MutableStateFlow<Map<String, List<String?>>>(emptyMap())
+    val translating = MutableStateFlow<Map<String, Pair<Int, Int>>>(emptyMap())
+    val translateError = MutableStateFlow<Map<String, String>>(emptyMap())
+    val showTranslation = MutableStateFlow<Set<String>>(emptySet())
+    fun translationKey(a: Article) = a.id + ":" + a.current.versionNo
+    var paragraphTranslator: (suspend (String) -> String)? = null
+    /** 开始 / 继续翻译整篇；没配置 AI 模型时返回 false（界面提示去设置）。已缓存的段落不再请求。 */
+    fun translateArticle(a: Article): Boolean {
+        val tr = paragraphTranslator ?: textTarget()?.let { t -> val x = app.yejian.english.ai.ChatParagraphTranslator(t); x::translate } ?: return false
+        val k = translationKey(a); if (k in translating.value) return true
+        val paras = a.current.paragraphs.map { p -> p.segments.joinToString(" ") { it.text } }
+        showTranslation.value = showTranslation.value + k; translateError.value = translateError.value - k
+        translating.value = translating.value + (k to (0 to paras.size))
+        viewModelScope.launch {
+            val out = app.yejian.english.ai.ArticleTranslation.run(paras, translations.value[k], tr, onParagraph = { list, done ->
+                translations.value = translations.value + (k to list); translating.value = translating.value + (k to (done to paras.size)) })
+            translating.value = translating.value - k
+            if (out.failures > 0) translateError.value = translateError.value + (k to ("有 " + out.failures + " 段没翻译成功：" + out.lastError + "。再点一次只补翻失败的段落。"))
+            repo.putKv("trans:$k", kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), out.list.map { it ?: "" }))
+        }
+        return true
+    }
+    fun toggleTranslation(a: Article) { val k = translationKey(a); showTranslation.value = if (k in showTranslation.value) showTranslation.value - k else showTranslation.value + k }
+    /** 预取：文章里标了「不懂」的词，提前取好本句语境义（最多 12 个），点词时即时显示。 */
+    fun prefetchSenses(a: Article) { if (!aiConfigured() || !autoSense.value) return
+        viewModelScope.launch { var n = 0
+            for (seg in a.current.segments) { for ((ti, t) in Tokenizer.tokens(seg.text).withIndex()) {
+                if (n >= 12) return@launch
+                if (wordBook.effective(t.text, emptyMap()) != app.yejian.english.domain.vocab.WordStatus.MARKED_UNKNOWN) continue
+                val local = wordLookup.lookupAt(seg.text, ti) ?: continue
+                if (lookup.prefetch(seg.id, a.current.versionNo, seg.text, local)) n++ } } } }
     val scheduler = ReviewScheduler()
     var book = CardBook()
     val drafts = DraftStore()
@@ -300,6 +355,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
 
     suspend fun loadAll() {
         spaceBook.load(repo.loadSpaces()); spaceBook.ensureDefault(System.currentTimeMillis())?.let { repo.saveSpace(it) }
+        spaceBook.migrateDefaultName(System.currentTimeMillis())?.let { repo.saveSpace(it) } // 收件箱 → 默认书架（id 不变）
         val rawArticles = repo.loadArticles(); articles.value = spaceBook.sanitize(rawArticles)
         articles.value.filter { a -> rawArticles.first { it.id == a.id }.spaceId != a.spaceId }.forEach { repo.saveArticle(it) }
         wordBook.load(repo.loadWords())
@@ -311,6 +367,10 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         kv["retention"]?.toDoubleOrNull()?.let { setRetention(it, persist = false) }
         prefs.value = ReadingPrefs(kv["serif"]?.toBoolean() ?: true, kv["size"]?.toIntOrNull() ?: 21, kv["lh"]?.toFloatOrNull() ?: 1.65f)
         kv["ui:space"]?.let { selectedSpace.value = it }
+        kv["auto_sense"]?.toBooleanStrictOrNull()?.let { autoSense.value = it }
+        translations.value = kv.filterKeys { it.startsWith("trans:") }.mapNotNull { (k, v) -> runCatching { k.removePrefix("trans:") to kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v).map { it.ifBlank { null } } }.getOrNull() }.toMap()
+        lookup.preload(kv.filterKeys { it.startsWith(SenseCache.PREFIX) }.mapNotNull { (k, v) -> val key = SenseCache.parse(k) ?: return@mapNotNull null
+            runCatching { key to kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.domain.ai.AiSenseResult.serializer(), v) }.getOrNull() }.toMap())
         refreshSpaces()
         kv["dark"]?.let { dark.value = it.toBooleanStrictOrNull() }
         lastExport.value = kv["lastExport"]

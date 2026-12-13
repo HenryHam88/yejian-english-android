@@ -8,7 +8,7 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 
-enum class Rating(val v: Int, val zh: String) { AGAIN(1, "忘了"), HARD(2, "困难"), GOOD(3, "记得"), EASY(4, "轻松") }
+enum class Rating(val v: Int, val zh: String) { AGAIN(1, "重来"), HARD(2, "困难"), GOOD(3, "良好"), EASY(4, "简单") }
 
 @Serializable
 data class SrsState(

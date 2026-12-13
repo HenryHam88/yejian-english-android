@@ -37,7 +37,7 @@ enum class ImportMode(val zh: String) { PASTE("粘贴文本"), URL("网页链接
 fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, initialMode: ImportMode = ImportMode.PASTE, initialUrl: String = "", onDone: (String) -> Unit) {
     val c = LocalYejian.current
     androidx.activity.compose.BackHandler(onBack = onCancel)
-    // 从空间内进入 → 预选该空间；从书架/今天进入 → 收件箱
+    // 从空间内进入 → 预选该空间；从书架/今天进入 → 默认书架
     var target by rememberSaveable { mutableStateOf(state.spaceBook.resolve(initialTarget)) }
     var mode by rememberSaveable { mutableStateOf(initialMode) }
     var raw by rememberSaveable { mutableStateOf("") }
@@ -54,7 +54,7 @@ fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, i
             IconActionButton(Icons.Default.Close, "取消导入", onClick = onCancel)
             Text("导入文章", style = MaterialTheme.typography.titleMedium)
         }
-        SettingsGroup("存入空间", "文章导入后进入这个空间。从某个空间里点「导入」会自动选中它；从书架首页导入默认进「收件箱」。") {
+        SettingsGroup("存入空间", "文章导入后进入这个空间。从某个空间里点「导入」会自动选中它；从书架首页导入默认进「默认书架」。") {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     Row(Modifier.heightIn(min = 48.dp).clickable { menu = true }, verticalAlignment = Alignment.CenterVertically) {

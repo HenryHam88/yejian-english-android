@@ -21,7 +21,7 @@ class LookupTest {
         val r = wl.lookupAt(s1, idx(s1, "broke"))!!
         assertTrue(r.isPhrase); assertEquals("broke down", r.surface); assertEquals("break down", r.entry!!.headword)
         val alt = r.alternatives.last(); assertFalse(alt.isPhrase); assertEquals("break", alt.entry!!.headword)
-        assertTrue(r.sourceLabel.contains("内置"))
+        assertFalse(r.sourceLabel.contains("自编示例数据"))
     }
     @Test fun tapParticleAlsoFindsPhrase() { assertEquals("break down", wl.lookupAt(s1, idx(s1, "down"))!!.entry!!.headword) }
     @Test fun adjustBoundary() {
@@ -42,35 +42,39 @@ class LookupTest {
         assertTrue(perMs < 200, "local lookup avg ${perMs}ms")
     }
 
-    private fun coord(scope: CoroutineScope, ai: FakeSenseAi, consent: ConsentManager = ConsentManager(), online: Boolean = true) =
-        LookupCoordinator(scope, ai, consent) { online }
+    private fun coord(scope: CoroutineScope, ai: FakeSenseAi, @Suppress("UNUSED_PARAMETER") consent: Any? = null, online: Boolean = true, configured: Boolean = true, auto: Boolean = true) =
+        LookupCoordinator(scope, ai, isConfigured = { configured }, autoFetch = { auto }) { online }
 
-    @Test fun consentRequiredFirst() = runTest {
-        val ai = FakeSenseAi(); val c = coord(this, ai)
+    @Test fun autoFetchesWithoutConsentPrompt() = runTest {
+        val c = coord(this, FakeSenseAi())
         val p = c.tap("s1", 1, s1, wl.lookupAt(s1, idx(s1, "broke"))!!)
-        assertTrue(p.ai is AiSenseState.NeedsConsent); assertEquals(0, c.aiCalls)
-        c.answerConsent(ConsentDecision.ALLOW_ONCE); advanceUntilIdle()
-        assertTrue(c.panel.value!!.ai is AiSenseState.Ready)
-        // allow once => next tap asks again
-        val p2 = c.tap("s2", 1, s2, wl.lookupAt(s2, idx(s2, "car"))!!)
-        assertTrue(p2.ai is AiSenseState.NeedsConsent)
-    }
-    @Test fun rememberAndRevokeAndServiceChange() = runTest {
-        val consent = ConsentManager()
-        val c = coord(this, FakeSenseAi(), consent)
-        c.tap("s1", 1, s1, wl.lookupAt(s1, idx(s1, "broke"))!!); c.answerConsent(ConsentDecision.REMEMBER_SERVICE); advanceUntilIdle()
-        assertTrue(c.tap("s2", 1, s2, wl.lookupAt(s2, idx(s2, "broke"))!!).ai is AiSenseState.Loading)
+        assertTrue(p.ai is AiSenseState.Loading) // 不再出现「允许本次 / 记住此服务」
         advanceUntilIdle()
-        val other = coord(this, FakeSenseAi(serviceId = "other"), consent)
-        assertTrue(other.tap("s1", 1, s1, wl.lookupAt(s1, idx(s1, "union"))!!).ai is AiSenseState.NeedsConsent)
-        consent.revoke()
-        assertTrue(c.tap("s1", 1, s1, wl.lookupAt(s1, idx(s1, "city"))!!).ai is AiSenseState.NeedsConsent)
+        assertTrue(c.panel.value!!.ai is AiSenseState.Ready); assertEquals(1, c.aiCalls)
+        assertTrue(c.tap("s2", 1, s2, wl.lookupAt(s2, idx(s2, "car"))!!).ai is AiSenseState.Loading)
     }
-    @Test fun localOnlyNeverCalls() = runTest {
-        val consent = ConsentManager(); val c = coord(this, FakeSenseAi(), consent)
-        c.tap("s1", 1, s1, wl.lookupAt(s1, idx(s1, "broke"))!!); c.answerConsent(ConsentDecision.LOCAL_ONLY); advanceUntilIdle()
-        assertTrue(c.tap("s2", 1, s2, wl.lookupAt(s2, idx(s2, "broke"))!!).ai is AiSenseState.LocalOnly)
-        assertEquals(0, c.aiCalls)
+    @Test fun notConfiguredShowsSetupHintAndNeverCalls() = runTest {
+        val c = coord(this, FakeSenseAi(), configured = false)
+        assertTrue(c.tap("s1", 1, s1, wl.lookupAt(s1, idx(s1, "broke"))!!).ai is AiSenseState.NotConfigured)
+        c.requestAi(); advanceUntilIdle(); assertEquals(0, c.aiCalls)
+    }
+    @Test fun manualModeSingleAiButton() = runTest {
+        val c = coord(this, FakeSenseAi(), auto = false)
+        assertTrue(c.tap("s1", 1, s1, wl.lookupAt(s1, idx(s1, "broke"))!!).ai is AiSenseState.Manual); assertEquals(0, c.aiCalls)
+        c.requestAi(); advanceUntilIdle()
+        assertTrue(c.panel.value!!.ai is AiSenseState.Ready); assertEquals(1, c.aiCalls)
+    }
+    @Test fun prefetchAndPersistMakeTapInstant() = runTest {
+        val stored = mutableMapOf<LookupKey, app.yejian.english.domain.ai.AiSenseResult>()
+        val ai = FakeSenseAi()
+        val c = LookupCoordinator(this, ai, store = { k, r -> stored[k] = r }) { true }
+        val local = wl.lookupAt(s1, idx(s1, "broke"))!!
+        assertTrue(c.prefetch("s1", 1, s1, local)); assertFalse(c.prefetch("s1", 1, s1, local))
+        assertTrue((c.tap("s1", 1, s1, local).ai as AiSenseState.Ready).fromCache)
+        // 重启后从持久化缓存恢复
+        val k = stored.keys.single(); assertEquals(k, SenseCache.parse(SenseCache.kvKey(k)))
+        val c2 = LookupCoordinator(this, ai) { true }; c2.preload(stored)
+        assertTrue((c2.tap("s1", 1, s1, local).ai as AiSenseState.Ready).fromCache); assertEquals(0, c2.aiCalls)
     }
     @Test fun raceLateResponseDoesNotOverwrite() = runTest {
         val consent = ConsentManager().apply { decide("fake-local", ConsentDecision.REMEMBER_SERVICE, 0) }
