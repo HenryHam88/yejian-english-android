@@ -96,6 +96,9 @@ fun OcrSettingsScreen(state: AppState, onBack: () -> Unit) {
                 IconActionButton(Icons.Default.Add, "增加 10 页", enabled = batch < 200) { book.setOcrBatchPages(batch + 10); state.saveAiBook() }
             }
         }
+        Spacer(Modifier.height(12.dp))
+        YCard { ConcurrencyEditor(book.ocrConcurrency, "OCR 并发数（1–1000）") { book.setOcrConcurrency(it); state.saveAiBook() }
+            Text("多页扫描件按页同时识别，同时在途的请求不超过这个数。", style = MaterialTheme.typography.bodySmall, color = LocalYejian.current.text2, modifier = Modifier.padding(top = 4.dp)) }
         Spacer(Modifier.height(40.dp))
     }
 }

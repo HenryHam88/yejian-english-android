@@ -18,6 +18,8 @@ import app.yejian.english.ui.OcrSettingsScreen
 import app.yejian.english.ui.SettingsScreen
 import app.yejian.english.ui.theme.LocalYejian
 import app.yejian.english.ui.theme.YejianTheme
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performClick
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,11 +43,12 @@ class SettingsScreenshots {
         s.aiBook.applyFetched(ds.id, listOf("deepseek-v4-flash" to null, "deepseek-v4-pro" to null))
         s.setProviderKey(ds.id, "sk-demo-1234567890abcdef")
         s.aiBook.setAssignment(AiUse.TEXT, ModelChoice(ds.id, "deepseek-v4-flash"))
+        s.aiBook.setConcurrency(ds.id, "deepseek-v4-flash", 20); s.aiBook.setOcrConcurrency(10)
         s.saveAiBook()
         return s
     }
 
-    private fun shoot(name: String, dark: Boolean, tested: Boolean = false, content: @androidx.compose.runtime.Composable (AppState) -> Unit) {
+    private fun shoot(name: String, dark: Boolean, tested: Boolean = false, action: () -> Unit = {}, content: @androidx.compose.runtime.Composable (AppState) -> Unit) {
         val s = state()
         if (tested) {
             val pid = s.aiBook.providers.first().id
@@ -57,7 +60,7 @@ class SettingsScreenshots {
             s.searchTests["bocha"] = ConnResult(false, "博查搜索 余额不足（HTTP 402）", 402, "", ChannelTestErrorType.quota, 410, model = "博查搜索")
         }
         rule.setContent { YejianTheme(dark) { androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = LocalYejian.current.bg, contentColor = LocalYejian.current.text) { content(s) } } }
-        rule.waitForIdle()
+        rule.waitForIdle(); action(); rule.waitForIdle()
         val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
         val dir = File("../screenshots").apply { mkdirs() }
         File(dir, name + (if (dark) "-dark" else "-light") + ".png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -67,6 +70,9 @@ class SettingsScreenshots {
     @Test fun settingsDark() = shoot("settings", true) { SettingsScreen(it) }
     @Test fun aiModelsLight() = shoot("ai-models", false) { AiModelsScreen(it) {} }
     @Test fun aiModelsDark() = shoot("ai-models", true) { AiModelsScreen(it) {} }
+    private val openConcurrency = { rule.onAllNodesWithText("调整")[0].performClick(); Unit }
+    @Test fun aiModelsConcurrencyLight() = shoot("ai-models-concurrency", false, action = openConcurrency) { AiModelsScreen(it) {} }
+    @Test fun aiModelsConcurrencyDark() = shoot("ai-models-concurrency", true, action = openConcurrency) { AiModelsScreen(it) {} }
     @Test fun aiModelsTestedLight() = shoot("ai-models-tested", false, true) { AiModelsScreen(it) {} }
     @Test fun aiModelsTestedDark() = shoot("ai-models-tested", true, true) { AiModelsScreen(it) {} }
     @Test fun importUrlLight() = shoot("import-url", false) { app.yejian.english.ui.ImportScreen(it, "inbox", {}, app.yejian.english.ui.ImportMode.URL, "https://www.bbc.com/future/article/sleep") {} }

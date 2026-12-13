@@ -96,7 +96,7 @@ fun DocumentImportSection(state: AppState, mode: ImportMode, onText: (title: Str
                 busy = true
                 val b = bytes ?: return@launch
                 val imgs = withContext(Dispatchers.IO) { pl.pages.map { p -> runCatching { state.docReader.renderPage(b, p) }.getOrDefault(ByteArray(0)) } }
-                val r = runCatching { state.ocr.recognize(OcrUpload("pages.png", "image/png", imgs.fold(ByteArray(0)) { a, x -> a + x }, pl.pages), OcrPurpose.TEXT) }.getOrNull()
+                val r = runCatching { app.yejian.english.ai.ocr.OcrBatch.recognizePages(state.ocr, pl.pages.zip(imgs).filter { it.second.isNotEmpty() }, "image/png", OcrPurpose.TEXT, state.aiBook.ocrConcurrency) }.getOrNull()
                 val s = proof ?: ProofreadSession(pl.pages.map { ProofPage(it, pages.first { p -> p.userPage == it }.text, "", PageStatus.PENDING) })
                 s.applyRetry(pl.pages.associateWith { p -> r?.pages?.firstOrNull { it.userPage == p }?.text })
                 proof = s; busy = false; if (r == null) msg = "识别失败（未上传成功的页可只重试）"

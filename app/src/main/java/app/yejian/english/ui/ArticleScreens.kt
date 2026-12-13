@@ -234,27 +234,39 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
     }
 }
 
-/** 阅读页顶部：AI 全文翻译（逐段中英对照，按文章版本缓存，可开关）。 */
+/** 阅读页顶部：「AI 译文」（全文逐段翻译）+「一键语境义」（全篇生词的本句语境义），都按通用文本模型的并发数并发、结果缓存。 */
 @Composable
 fun TranslateBar(state: AppState, article: Article) {
     val c = LocalYejian.current
     val trAll by state.translations.collectAsState(); val busyAll by state.translating.collectAsState(); val shown by state.showTranslation.collectAsState(); val errs by state.translateError.collectAsState()
-    val av by state.aiVersion.collectAsState()
+    val senseAll by state.senseBatch.collectAsState(); val av by state.aiVersion.collectAsState(); val wv by state.wordsVersion.collectAsState()
     val k = state.translationKey(article); val tr = trAll[k]; val busy = busyAll[k]; val n = article.current.paragraphs.size
+    val sb = senseAll[k]
     val doneCount = tr?.count { !it.isNullOrBlank() } ?: 0
+    val cacheStatus = remember(k, sb, wv, av) { state.senseCacheStatus(article) }
     var hint by remember { mutableStateOf(false) }
+    val conc = remember(av) { state.aiBook.concurrencyFor(app.yejian.english.ai.config.AiUse.TEXT) }
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-        when {
-            busy != null -> YButton("翻译中 " + busy.first + "/" + busy.second, Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, enabled = false) {}
-            tr != null && doneCount >= n -> YButton(if (k in shown) "隐藏译文" else "显示译文", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) { state.toggleTranslation(article) }
-            else -> YButton(if (doneCount > 0) "继续翻译（已译 $doneCount/$n 段）" else "AI 译文 · 一键翻译全文", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) {
-                hint = !state.translateArticle(article) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            when {
+                busy != null -> YButton("翻译中 " + busy.first + "/" + busy.second, Modifier.weight(1f), kind = ButtonKind.SECONDARY, enabled = false) {}
+                tr != null && doneCount >= n -> YButton(if (k in shown) "隐藏译文" else "显示译文", Modifier.weight(1f), kind = ButtonKind.SECONDARY) { state.toggleTranslation(article) }
+                else -> YButton(if (doneCount > 0) "继续翻译" else "AI 译文", Modifier.weight(1f), kind = ButtonKind.SECONDARY) { hint = !state.translateArticle(article) }
+            }
+            if (sb?.running == true) YButton("停止", Modifier.weight(1f), kind = ButtonKind.SECONDARY) { state.stopSenseBatch(article) }
+            else YButton("一键语境义", Modifier.weight(1f), kind = ButtonKind.SECONDARY) { hint = !state.startSenseBatch(article) }
         }
-        if (av >= 0 && hint && !state.aiConfigured()) {
-            Caption("还没配置 AI 模型：到「设置 → AI 模型」添加服务商并选好通用文本模型，就能一键翻译全文。", Modifier.padding(top = 6.dp))
+        if (busy != null) Caption("正在翻译 " + busy.first + "/" + busy.second + " 段（并发 " + conc + "）…", Modifier.padding(top = 6.dp))
+        if (sb?.running == true) {
+            Caption("正在解析语境义 " + sb.done + "/" + sb.total + "（并发 " + sb.concurrency + "）…", Modifier.padding(top = 6.dp))
+            LinearProgressIndicator({ if (sb.total == 0) 1f else sb.done.toFloat() / sb.total }, Modifier.fillMaxWidth().padding(top = 4.dp), color = c.text, trackColor = c.line)
+        } else if (cacheStatus.first > 0) Caption("已缓存 " + cacheStatus.first + "/" + cacheStatus.second + " 词的本句语境义，点词秒出", Modifier.padding(top = 6.dp))
+        if (hint && !state.aiConfigured()) {
+            Caption("还没配置 AI 模型：到「设置 → AI 模型」添加服务商并选好通用文本模型，就能一键翻译全文、一键解析语境义。", Modifier.padding(top = 6.dp))
             YButton("去设置 AI 模型", Modifier.fillMaxWidth().padding(top = 6.dp), kind = ButtonKind.SECONDARY) { state.goAiSettings.value = true }
         }
         errs[k]?.let { Warn(it) }
+        sb?.error?.takeIf { sb.running.not() }?.let { Warn(it) }
         if (tr != null && doneCount >= n && busy == null) Caption("译文已缓存，再次打开不重复消耗 Token", Modifier.padding(top = 4.dp))
     }
 }

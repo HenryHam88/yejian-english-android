@@ -67,7 +67,7 @@ object OcrEndpoint {
         }
     }
     val sharedClient: OkHttpClient by lazy {
-        OkHttpClient.Builder().connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS).writeTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
+        OkHttpClient.Builder().dispatcher(app.yejian.english.ai.AiDispatch.okDispatcher()).connectionPool(app.yejian.english.ai.AiDispatch.pool()).connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS).writeTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS).callTimeout(190, java.util.concurrent.TimeUnit.SECONDS).build()
     }
 }
@@ -85,10 +85,10 @@ class DeepSeekOcrService(private val baseUrl: String = OcrEndpoint.DEEPSEEK, pri
         .addFormDataPart("purpose", purpose.wire).build()
     fun buildRequest(upload: OcrUpload, purpose: OcrPurpose): Request = Request.Builder().url(endpoint)
         .header("Authorization", "Bearer " + apiKey()).post(buildMultipart(upload, purpose)).build()
-    override suspend fun recognize(upload: OcrUpload, purpose: OcrPurpose): OcrResult = withContext(Dispatchers.IO) {
+    override suspend fun recognize(upload: OcrUpload, purpose: OcrPurpose): OcrResult = withContext(app.yejian.english.ai.AiDispatch.io) {
         client.newCall(buildRequest(upload, purpose)).execute().use { r ->
             if (!r.isSuccessful) { val msg = runCatching { Json.parseToJsonElement(r.body.string()).jsonObject["error"]!!.jsonObject["message"]!!.jsonPrimitive.content }.getOrNull()
-                error("OCR HTTP " + r.code + (msg?.let { "：" + it } ?: "")) }
+                throw app.yejian.english.ai.AiHttpException(r.code, "OCR HTTP " + r.code + (msg?.let { "：" + it } ?: ""), app.yejian.english.ai.AiDispatch.retryAfterMs(r.header("Retry-After"))) }
             OcrResponseParser.parse(r.body.string(), upload.userPages)
         }
     }
@@ -128,4 +128,20 @@ class ConfiguredOcr(private val inner: OcrService, private val modes: () -> List
     override val endpoint get() = inner.endpoint
     override suspend fun recognize(upload: OcrUpload, purpose: OcrPurpose): OcrResult =
         inner.recognize(upload, if (modes().firstOrNull() == "rich_layout_recognition") OcrPurpose.RICH_LAYOUT else purpose)
+}
+
+
+/** 多页并发识别：每页单独请求，同时在途不超过 OCR 并发数（1–1000）；某页失败只记为缺页，可单独重试。 */
+object OcrBatch {
+    suspend fun recognizePages(svc: OcrService, pages: List<Pair<Int, ByteArray>>, mime: String, purpose: OcrPurpose, concurrency: Int,
+                               policy: app.yejian.english.ai.RetryPolicy = app.yejian.english.ai.RetryPolicy(), onProgress: (Int, Int) -> Unit = { _, _ -> }): OcrResult {
+        val got = java.util.concurrent.ConcurrentHashMap<Int, String>(); val issues = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val n = java.util.concurrent.atomic.AtomicInteger()
+        app.yejian.english.ai.ConcurrentRunner.run(pages, concurrency, policy, onEach = { (page, _), err -> if (err != null) issues += "第 $page 页：" + (err.message ?: "失败"); onProgress(n.incrementAndGet(), pages.size) }) { (page, bytes) ->
+            val r = svc.recognize(OcrUpload("page-$page." + (if (mime.contains("png")) "png" else "pdf"), mime, bytes, listOf(page)), purpose)
+            got[page] = r.pages.joinToString("\n\n") { it.text }.trim()
+        }
+        val ordered = pages.map { it.first }
+        return OcrResult(ordered.filter { got.containsKey(it) }.mapIndexed { i, p -> OcrPageResult(i, p, got[p]!!) }, ordered.filter { !got.containsKey(it) }, issues.toList())
+    }
 }

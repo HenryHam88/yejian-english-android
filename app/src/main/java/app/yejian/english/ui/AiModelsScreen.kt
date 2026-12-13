@@ -264,6 +264,18 @@ private fun UseRow(state: AppState, u: AiUse, v: Int, onPick: () -> Unit) {
             }
         }
         if (r.follow && spec != null) Caption("思考强度跟随通用文本模型的设置。", Modifier.padding(top = 8.dp))
+        if (provider != null && r.model.isNotEmpty()) {
+            var open by remember { mutableStateOf(false) }
+            val n = book.concurrencyOf(provider.id, r.model)
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(Radii.control)).border(1.dp, c.line, RoundedCornerShape(Radii.control)).clickable { open = !open }.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("并发", style = MaterialTheme.typography.bodyMedium, color = c.text2); Spacer(Modifier.width(10.dp))
+                Text(n.toString(), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                Text(if (r.follow) "  与通用文本模型共用" else "  1–1000", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.weight(1f))
+                Text(if (open) "收起" else "调整", style = MaterialTheme.typography.bodyMedium, color = c.text2)
+            }
+            if (open) Box(Modifier.padding(top = 8.dp)) { ConcurrencyEditor(n) { book.setConcurrency(provider.id, r.model, it); state.saveAiBook() } }
+        }
         UseTest(state, u, r.model)
     }
 }
@@ -337,6 +349,8 @@ private fun ModelEditDialog(state: AppState, providerId: String, modelId: String
             OutlinedTextField(id, { id = it }, label = { Text("模型 ID") }, placeholder = { Text("例如 deepseek-flash") }, singleLine = true, enabled = modelId == null, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(nick, { nick = it }, label = { Text("昵称（可不填）") }, placeholder = { Text("例如 我的 DeepSeek") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             if (id.isNotBlank()) ConnTestRow("测试能不能用", resetKey = id) { state.testModel(providerId, id.trim()) }
+            if (id.isNotBlank()) { var cc by remember(id) { mutableStateOf(state.aiBook.concurrencyOf(providerId, id.trim())) }
+                ConcurrencyEditor(cc) { cc = it; state.aiBook.setConcurrency(providerId, id.trim(), it); state.saveAiBook() } }
             if (modelId != null) YButton("删除这个模型", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = Icons.Default.Delete) { state.aiBook.removeModel(providerId, modelId); state.saveAiBook(); onDismiss() }
         } },
         confirmButton = { TextButton({ state.aiBook.addModel(providerId, id, nick); state.saveAiBook(); onDismiss() }, Modifier.heightIn(min = 48.dp), enabled = id.isNotBlank()) { Text(if (modelId == null) "添加" else "保存", color = c.text) } },
@@ -574,4 +588,26 @@ private fun PullRow(label: String, hint: String, run: suspend () -> String) {
     YButton(if (busy) "正在读取…" else label, Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, enabled = !busy, icon = Icons.Default.Refresh) {
         busy = true; msg = null; scope.launch { msg = run(); busy = false } }
     msg?.let { m -> val ok = !m.startsWith("拉取失败"); Text(m, style = MaterialTheme.typography.bodySmall, color = connColor(ok), modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)) } ?: Spacer(Modifier.height(8.dp))
+}
+
+
+/** 并发数编辑：数字输入（夹到 1–1000）+ 常用档位 + 说明。每个模型单独一份。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ConcurrencyEditor(value: Int, title: String = "并发数（1–1000）", onChange: (Int) -> Unit) {
+    val c = LocalYejian.current
+    var text by remember(value) { mutableStateOf(value.toString()) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            OutlinedTextField(text, { s -> text = s.filter { it.isDigit() }.take(5); app.yejian.english.ai.Concurrency.parse(text)?.let { if (it != value) onChange(it) } },
+                Modifier.width(104.dp), singleLine = true, shape = RoundedCornerShape(Radii.control),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.SemiBold))
+        }
+        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            app.yejian.english.ai.Concurrency.PRESETS.forEach { n -> YChip(n.toString(), value == n) { text = n.toString(); onChange(n) } }
+        }
+        Text(app.yejian.english.ai.Concurrency.HINT, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 6.dp))
+    }
 }

@@ -67,12 +67,15 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         else { vault.put("kimi_key", key.trim(), hostKeyOf(aiBook.data.ocr.kimiBaseUrl)); aiBook.data = aiBook.data.copy(ocr = aiBook.data.ocr.copy(kimiOwnKey = true)) }; saveAiBook() }
     /** 联网开关 / 模式、文档解析方式 / 模式 / 每批页数是普通偏好（不含地址与密钥），单独存键，进备份。 */
     fun prefKvOf(b: app.yejian.english.ai.config.AiBook): Map<String, String> = mapOf("web_search" to b.data.webSearch.toString(), "web_mode" to b.webMode,
-        "ocr_provider" to b.ocrProvider.name, "ocr_modes" to b.ocrModes.joinToString(","), "ocr_batch" to b.data.ocrBatchPages.toString())
+        "ocr_provider" to b.ocrProvider.name, "ocr_modes" to b.ocrModes.joinToString(","), "ocr_batch" to b.data.ocrBatchPages.toString(),
+        "ocr_concurrency" to b.ocrConcurrency.toString(), "ai_concurrency" to app.yejian.english.ai.config.ConcurrencyKv.encode(b.data.concurrency))
     fun applyPrefKv(b: app.yejian.english.ai.config.AiBook, kv: Map<String, String>) {
         kv["web_search"]?.toBooleanStrictOrNull()?.let { b.setWebSearch(it) }; kv["web_mode"]?.let { b.setWebMode(it) }
         kv["ocr_provider"]?.let { p -> runCatching { b.setOcrProvider(app.yejian.english.ai.config.OcrProvider.valueOf(p)) } }
         kv["ocr_modes"]?.let { m -> b.data = b.data.copy(ocrModes = m.split(",").filter { it.isNotBlank() }) }
         kv["ocr_batch"]?.toIntOrNull()?.let { b.setOcrBatchPages(it) }
+        kv["ocr_concurrency"]?.toIntOrNull()?.let { b.setOcrConcurrency(it) }
+        kv["ai_concurrency"]?.let { s -> b.data = b.data.copy(concurrency = b.data.concurrency + app.yejian.english.ai.config.ConcurrencyKv.decode(s)) }
     }
     fun saveAiBook() { syncAiCenter(); aiVersion.value++; val s = app.yejian.english.ai.config.AiBook.encode(aiBook); val pk = prefKvOf(aiBook)
         viewModelScope.launch { repo.putKv("ai:book", s); pk.forEach { (k, v) -> repo.putKv(k, v) } } }
@@ -322,13 +325,39 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         translating.value = translating.value + (k to (0 to paras.size))
         viewModelScope.launch {
             val out = app.yejian.english.ai.ArticleTranslation.run(paras, translations.value[k], tr, onParagraph = { list, done ->
-                translations.value = translations.value + (k to list); translating.value = translating.value + (k to (done to paras.size)) })
+                translations.value = translations.value + (k to list); translating.value = translating.value + (k to (done to paras.size)) },
+                concurrency = aiBook.concurrencyFor(app.yejian.english.ai.config.AiUse.TEXT))
             translating.value = translating.value - k
             if (out.failures > 0) translateError.value = translateError.value + (k to ("有 " + out.failures + " 段没翻译成功：" + out.lastError + "。再点一次只补翻失败的段落。"))
             repo.putKv("trans:$k", kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), out.list.map { it ?: "" }))
         }
         return true
     }
+    // ===== 一键解析全篇语境义（按通用文本模型的并发数并发，结果逐个写入缓存） =====
+    data class SenseBatchState(val done: Int, val total: Int, val concurrency: Int, val running: Boolean, val cached: Int, val all: Int, val failed: Int = 0, val error: String? = null)
+    val senseBatch = MutableStateFlow<Map<String, SenseBatchState>>(emptyMap())
+    private val senseJobs = HashMap<String, kotlinx.coroutines.Job>()
+    /** 文章里要解析的词：所有没掌握的实词（熟词 / 已掌握跳过），同一句同一个词只算一次。 */
+    fun senseTargets(a: Article): List<SenseTarget> { val lem = cardLemmas()
+        return SenseBatch.targets(a.current.segments, a.current.versionNo, wordLookup) { w -> wordBook.effective(w, lem) != app.yejian.english.domain.vocab.WordStatus.KNOWN } }
+    /** (已缓存, 总数)。 */
+    fun senseCacheStatus(a: Article): Pair<Int, Int> { val t = senseTargets(a); return t.count { lookup.isCached(it) } to t.size }
+    fun startSenseBatch(a: Article): Boolean {
+        if (!aiConfigured()) return false
+        val k = translationKey(a); if (senseJobs[k]?.isActive == true) return true
+        val targets = senseTargets(a); val n = aiBook.concurrencyFor(app.yejian.english.ai.config.AiUse.TEXT)
+        val cached0 = targets.count { lookup.isCached(it) }
+        senseBatch.value = senseBatch.value + (k to SenseBatchState(0, targets.size - cached0, n, true, cached0, targets.size))
+        senseJobs[k] = viewModelScope.launch {
+            var out: app.yejian.english.ai.ConcurrentRunner.Outcome? = null
+            try { out = lookup.runBatch(targets, n) { done, total -> senseBatch.value = senseBatch.value + (k to SenseBatchState(done, total, n, true, cached0 + done, targets.size)) } }
+            finally { val cached = targets.count { lookup.isCached(it) }
+                senseBatch.value = senseBatch.value + (k to SenseBatchState(cached - cached0, targets.size - cached0, n, false, cached, targets.size, out?.failed ?: 0,
+                    out?.lastError?.let { e -> "有 " + out.failed + " 个词没解析成功：" + e + "。再点一次只补没成功的。" })) }
+        }
+        return true
+    }
+    fun stopSenseBatch(a: Article) { senseJobs[translationKey(a)]?.cancel() }
     fun toggleTranslation(a: Article) { val k = translationKey(a); showTranslation.value = if (k in showTranslation.value) showTranslation.value - k else showTranslation.value + k }
     /** 预取：文章里标了「不懂」的词，提前取好本句语境义（最多 12 个），点词时即时显示。 */
     fun prefetchSenses(a: Article) { if (!aiConfigured() || !autoSense.value) return

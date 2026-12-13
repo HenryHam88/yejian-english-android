@@ -48,10 +48,10 @@ class ConfiguredSenseAi(
         val web = if (t.web) runCatching { webContext(query(req)) }.getOrNull() else null
         lastWeb = web
         val body = ChatRequest.body(t.model, messages(req, web), t.kind, t.level)
-        val text = withContext(Dispatchers.IO) {
+        val text = withContext(AiDispatch.io) {
             val rb = Request.Builder().url(ChatRequest.url(t.baseUrl)).post(body.toString().toRequestBody("application/json".toMediaType()))
             if (t.key.isNotBlank()) rb.header("Authorization", "Bearer " + t.key.trim())
-            try { client.newCall(rb.build()).execute().use { r -> val s = r.body.string(); if (!r.isSuccessful) throw IllegalStateException(ConnTest.explain(r.code, s).message); s } }
+            try { client.newCall(rb.build()).execute().use { r -> val s = r.body.string(); if (!r.isSuccessful) throw AiHttpException(r.code, ConnTest.explain(r.code, s).message, AiDispatch.retryAfterMs(r.header("Retry-After"))); s } }
             catch (e: IOException) { throw AiOfflineException() }
         }
         val content = runCatching { Json.parseToJsonElement(text).jsonObject["choices"]!!.jsonArray[0].jsonObject["message"]!!.jsonObject["content"]!!.jsonPrimitive.content }

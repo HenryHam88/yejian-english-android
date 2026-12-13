@@ -198,6 +198,10 @@ data class AiBookData(
     val ocrBatchPages: Int = 30,
     /** 搜索服务链（ham 同款，按顺序，失败自动换下一个）。密钥存在 Keystore：search_key_<id>。 */
     val searchServices: List<app.yejian.english.ai.web.SearchService> = app.yejian.english.ai.web.SearchService.defaults,
+    /** 每个模型独立的并发数（键：服务商 id|模型 id；1–1000，没设过用默认 5）。 */
+    val concurrency: Map<String, Int> = emptyMap(),
+    /** 文档解析 / OCR 的并发数（1–1000）。 */
+    val ocrConcurrency: Int = app.yejian.english.ai.Concurrency.DEFAULT,
 )
 
 class AiBook(var data: AiBookData = AiBookData()) {
@@ -269,6 +273,12 @@ class AiBook(var data: AiBookData = AiBookData()) {
     /** 至少保留一种模式；返回是否生效。 */
     fun setOcrMode(mode: String, on: Boolean): Boolean { val l = ocrModes.toMutableList(); if (on) { if (mode !in l) l += mode } else l.remove(mode)
         if (l.isEmpty()) return false; data = data.copy(ocrModes = listOf(OcrModes.TEXT, OcrModes.RICH).filter { it in l }); return true }
+    fun concurrencyOf(providerId: String?, modelId: String): Int = data.concurrency[app.yejian.english.ai.Concurrency.key(providerId.orEmpty(), modelId)]?.let(app.yejian.english.ai.Concurrency::clamp) ?: app.yejian.english.ai.Concurrency.DEFAULT
+    fun setConcurrency(providerId: String, modelId: String, n: Int) { data = data.copy(concurrency = data.concurrency + (app.yejian.english.ai.Concurrency.key(providerId, modelId) to app.yejian.english.ai.Concurrency.clamp(n))) }
+    /** 某个用途实际用的模型的并发数（跟随通用文本时用通用文本模型的）。 */
+    fun concurrencyFor(u: AiUse): Int { val r = resolved(u); return concurrencyOf(r.providerId, r.model) }
+    val ocrConcurrency: Int get() = app.yejian.english.ai.Concurrency.clamp(data.ocrConcurrency)
+    fun setOcrConcurrency(n: Int) { data = data.copy(ocrConcurrency = app.yejian.english.ai.Concurrency.clamp(n)) }
     fun setOcrBatchPages(n: Int) { data = data.copy(ocrBatchPages = n.coerceIn(10, 200)) }
 
     /** 兼容旧代码：为每个功能生成一个 ServiceConfig（只用于展示与 OCR 解析）。 */
@@ -304,4 +314,10 @@ class AiBook(var data: AiBookData = AiBookData()) {
             return b to keyMap
         }
     }
+}
+
+/** 并发设置的偏好 / 备份格式：每行「服务商 id|模型 id=并发数」，读回时夹到 1–1000。 */
+object ConcurrencyKv {
+    fun encode(m: Map<String, Int>): String = m.entries.joinToString("\n") { it.key + "=" + it.value }
+    fun decode(s: String): Map<String, Int> = s.lines().mapNotNull { line -> val i = line.lastIndexOf('='); if (i <= 0) null else line.substring(i + 1).trim().toIntOrNull()?.let { line.substring(0, i) to app.yejian.english.ai.Concurrency.clamp(it) } }.toMap()
 }

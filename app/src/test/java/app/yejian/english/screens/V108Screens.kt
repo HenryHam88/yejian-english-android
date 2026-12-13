@@ -119,7 +119,6 @@ class V108Screens {
             "我最喜欢的季节无疑是秋天。夏天结束后，天气渐渐变得凉爽宜人。树上的叶子变成金色和红色，乡村看起来像一幅美丽的画。",
             "秋天，农民收割庄稼，市场上满是新鲜的苹果、梨和南瓜。我喜欢放学后在公园里散步，听脚下落叶清脆的沙沙声。",
             "秋天也提醒我要心怀感恩。我希望这个宁静的季节每年都能再长一点。"))
-        s.showTranslation.value = setOf(s.translationKey(a))
         val seg = a.current.segments.first { it.text.contains("undoubtedly") }
         val local = s.wordLookup.lookupAt(seg.text, Tokenizer.tokens(seg.text).indexOfFirst { it.text == "undoubtedly" })!!
         val panel = LookupPanel(1, s.lookup.keyOf(seg.id, a.current.versionNo, seg.text, local), local, seg.text,
@@ -128,6 +127,13 @@ class V108Screens {
             androidx.compose.material3.HorizontalDivider(); androidx.compose.material3.Surface(color = LocalYejian.current.surface) { LookupPanelContent(s, a, panel) {} } } }
     }
     @Test fun readerLight() = reader(false)
+    private fun readerSense(dark: Boolean) {
+        val s = state(); configureAi(s); val a = season(s)
+        s.senseBatch.value = mapOf(s.translationKey(a) to AppState.SenseBatchState(14, 49, 10, true, 0, 49))
+        shoot("reader-sense", dark, s) { Box(Modifier.height(900.dp)) { ReaderTab(s, a, rememberLazyListState(), 20.dp, false) } }
+    }
+    @Test fun readerSenseLight() = readerSense(false)
+    @Test fun readerSenseDark() = readerSense(true)
     @Test fun readerDark() = reader(true)
 
     private fun cards(dark: Boolean) {

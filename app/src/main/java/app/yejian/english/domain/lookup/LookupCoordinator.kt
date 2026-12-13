@@ -60,12 +60,13 @@ class LookupCoordinator(
     private val store: (LookupKey, AiSenseResult) -> Unit = { _, _ -> },
     private val isOnline: () -> Boolean,
 ) {
-    private val cache = HashMap<LookupKey, AiSenseResult>()
+    private val cache = java.util.concurrent.ConcurrentHashMap<LookupKey, AiSenseResult>()
+    private val calls = java.util.concurrent.atomic.AtomicInteger()
     private val _panel = MutableStateFlow<LookupPanel?>(null)
     val panel: StateFlow<LookupPanel?> = _panel
     private var seq = 0L
     private var job: Job? = null
-    var aiCalls = 0; private set
+    val aiCalls: Int get() = calls.get()
 
     fun keyOf(segmentId: String, versionNo: Int, sentence: String, local: LocalLookup) =
         LookupKey(segmentId, versionNo, local.start, local.end, sentence.hashCode(), ai.modelId, ai.promptVersion)
@@ -100,7 +101,7 @@ class LookupCoordinator(
     private fun fetch(p: LookupPanel) {
         if (!isOnline()) { _panel.value = p.copy(ai = AiSenseState.Failed("离线：已显示本地释义，不会排队补发")); return }
         job = scope.launch {
-            aiCalls++
+            calls.incrementAndGet()
             val r = runCatching { ai.contextSense(request(p.local, p.sentence)) }
             val cur = _panel.value
             r.onSuccess { remember(p.key, it) }
@@ -114,12 +115,29 @@ class LookupCoordinator(
     private fun remember(k: LookupKey, r: AiSenseResult) { cache[k] = r; runCatching { store(k, r) } }
 
     /** 预取：提前把某个词在本句的语境义取好放进缓存（已缓存则跳过）。返回是否真的发了请求。 */
-    suspend fun prefetch(segmentId: String, versionNo: Int, sentence: String, local: LocalLookup): Boolean {
+    suspend fun prefetch(segmentId: String, versionNo: Int, sentence: String, local: LocalLookup): Boolean =
+        runCatching { prefetchOrThrow(segmentId, versionNo, sentence, local) }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; true }
+    /** 同上，但失败时抛出（批量引擎据此做 429 退避重试）。 */
+    suspend fun prefetchOrThrow(segmentId: String, versionNo: Int, sentence: String, local: LocalLookup): Boolean {
         val k = keyOf(segmentId, versionNo, sentence, local)
-        if (k in cache || !isConfigured() || !isOnline()) return false
-        aiCalls++
-        runCatching { ai.contextSense(request(local, sentence)) }.onSuccess { remember(k, it) }
+        if (cache.containsKey(k) || !isConfigured() || !isOnline()) return false
+        calls.incrementAndGet()
+        remember(k, ai.contextSense(request(local, sentence)))
         return true
+    }
+    fun isCached(t: SenseTarget) = cache.containsKey(keyOf(t.segmentId, t.versionNo, t.sentence, t.local))
+    /**
+     * 一键解析全篇语境义：跳过已缓存的词，按模型并发数（1–1000）同时请求，429 自动退避；
+     * 每个词完成立即写入缓存（并持久化），中途取消已完成的保留。onProgress(已完成, 本次总数)。
+     */
+    suspend fun runBatch(targets: List<SenseTarget>, concurrency: Int, policy: app.yejian.english.ai.RetryPolicy = app.yejian.english.ai.RetryPolicy(),
+                         onProgress: (Int, Int) -> Unit = { _, _ -> }): app.yejian.english.ai.ConcurrentRunner.Outcome {
+        val todo = targets.filterNot(::isCached)
+        val n = java.util.concurrent.atomic.AtomicInteger()
+        onProgress(0, todo.size)
+        return app.yejian.english.ai.ConcurrentRunner.run(todo, concurrency, policy, onEach = { _, _ -> onProgress(n.incrementAndGet(), todo.size) }) { t ->
+            prefetchOrThrow(t.segmentId, t.versionNo, t.sentence, t.local)
+        }
     }
     /** 从持久化缓存恢复。 */
     fun preload(entries: Map<LookupKey, AiSenseResult>) { cache.putAll(entries) }
@@ -134,4 +152,25 @@ object SenseCache {
     fun kvKey(k: LookupKey) = PREFIX + listOf(k.segmentId, k.versionNo, k.start, k.end, k.contextHash, k.model, k.promptVersion).joinToString("|")
     fun parse(s: String): LookupKey? { val p = s.removePrefix(PREFIX).split("|"); if (p.size != 7) return null
         return runCatching { LookupKey(p[0], p[1].toInt(), p[2].toInt(), p[3].toInt(), p[4].toInt(), p[5], p[6]) }.getOrNull() }
+}
+
+/** 批量语境义的一个目标：某句里的某个词（或短语）。 */
+data class SenseTarget(val segmentId: String, val versionNo: Int, val sentence: String, val local: LocalLookup)
+
+object SenseBatch {
+    /** 收集文章里要解析的词：跳过功能词与 include 返回 false 的（如已掌握 / 熟词）；同一句里同一个词只算一次。 */
+    fun targets(segments: List<app.yejian.english.domain.article.Segment>, versionNo: Int, lookup: app.yejian.english.domain.dict.WordLookup, include: (String) -> Boolean): List<SenseTarget> {
+        val seen = HashSet<String>(); val out = ArrayList<SenseTarget>()
+        for (seg in segments) {
+            val toks = app.yejian.english.domain.dict.Tokenizer.tokens(seg.text)
+            for ((i, t) in toks.withIndex()) {
+                if (app.yejian.english.domain.cards.CandidateGenerator.isFunctionWord(t.text) || !include(t.text)) continue
+                val local = lookup.lookupAt(seg.text, i) ?: continue
+                val head = (local.entry?.headword ?: t.text).lowercase()
+                if (!seen.add(seg.id + "|" + head) || !seen.add(seg.id + "@" + local.start + ":" + local.end)) continue
+                out += SenseTarget(seg.id, versionNo, seg.text, local)
+            }
+        }
+        return out
+    }
 }

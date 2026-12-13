@@ -109,12 +109,12 @@ class V108Test {
     @Test fun fullArticleTranslationCachesAndResumes() = runBlocking {
         var calls = 0; var fail = true
         val tr: suspend (String) -> String = { p -> calls++; if (p.startsWith("In autumn") && fail) error("429 请求过快") else "【译】" + p.take(10) }
-        val first = ArticleTranslation.run(SEASON, null, tr)
+        val first = ArticleTranslation.run(SEASON, null, tr, policy = app.yejian.english.ai.RetryPolicy(maxRetries = 0))
         assertEquals(3, calls); assertEquals(1, first.failures); assertNull(first.list[1]); assertNotNull(first.list[0])
         fail = false
-        val second = ArticleTranslation.run(SEASON, first.list, tr)
+        val second = ArticleTranslation.run(SEASON, first.list, tr, policy = app.yejian.english.ai.RetryPolicy(maxRetries = 0))
         assertEquals(4, calls); assertEquals(1, second.requested); assertTrue(second.list.all { it != null })
-        val third = ArticleTranslation.run(SEASON, second.list, tr)
+        val third = ArticleTranslation.run(SEASON, second.list, tr, policy = app.yejian.english.ai.RetryPolicy(maxRetries = 0))
         assertEquals(4, calls); assertEquals(0, third.requested) // 缓存命中，不再花 Token
     }
     @Test fun defaultShelfRenamedWithoutDataLoss() {

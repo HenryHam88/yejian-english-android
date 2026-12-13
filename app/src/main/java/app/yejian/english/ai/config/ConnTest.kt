@@ -106,7 +106,7 @@ object ChannelTestError {
 object ConnTest {
     private val JSON = "application/json".toMediaType()
     private val parser = Json { ignoreUnknownKeys = true }
-    val defaultClient: OkHttpClient by lazy { OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS).build() }
+    val defaultClient: OkHttpClient by lazy { OkHttpClient.Builder().dispatcher(app.yejian.english.ai.AiDispatch.okDispatcher()).connectionPool(app.yejian.english.ai.AiDispatch.pool()).connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS).build() }
 
     fun checkUrl(baseUrl: String): String? {
         if (baseUrl.isBlank()) return "还没有填写接口地址"
