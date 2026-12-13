@@ -50,18 +50,21 @@ class WordLookup(private val dict: LocalDictionary) {
 
     private fun findPhrases(sentence: String, toks: List<Token>, idx: Int): List<LocalLookup> {
         val lemmas = Lemmatizer.candidates(toks[idx].text)
-        val cands = lemmas.flatMap { dict.phrasesContaining(it) }.distinct()
+        // 性能：先只比对短语词头（"the"/"in" 这类词有 1600+ 个短语），命中后才解析释义，避免每次点词解析上千条
+        val heads = lemmas.flatMap { dict.phraseHeadwords(it) }.distinct()
         val found = mutableListOf<LocalLookup>()
-        for (e in cands) {
-            val n = e.tokens.size
-            for (pos in e.tokens.indices) {
-                if (e.tokens[pos] !in lemmas) continue
+        for (h in heads) {
+            val ht = h.split(' ')
+            val n = ht.size
+            for (pos in ht.indices) {
+                if (ht[pos] !in lemmas) continue
                 val begin = idx - pos
                 if (begin < 0 || begin + n > toks.size) continue
                 // 词形表说 leaves 的原形是 leaf，就不能当成 leave on 里的 leave
-                val ok = (0 until n).all { k -> e.tokens[k] in Lemmatizer.candidates(toks[begin + k].text) &&
-                    dict.baseForm(toks[begin + k].text).let { b -> b == null || b == e.tokens[k] || toks[begin + k].text.lowercase() == e.tokens[k] } }
-                if (ok) {
+                val ok = (0 until n).all { k -> ht[k] in Lemmatizer.candidates(toks[begin + k].text) &&
+                    dict.baseForm(toks[begin + k].text).let { b -> b == null || b == ht[k] || toks[begin + k].text.lowercase() == ht[k] } }
+                val e = if (ok) dict.phraseEntry(h) else null
+                if (e != null) {
                     val s = toks[begin].start; val en = toks[begin + n - 1].end
                     found += LocalLookup(sentence.substring(s, en), s, en, e, true, sourceLabel = dict.sourceLabel)
                 }

@@ -97,6 +97,16 @@ class V108Screens {
         assertEquals("默认书架", spaces.first { it.id == DEFAULT_SPACE_ID }.name) // 改名已写回数据库
     }
 
+    /** v1.0.10：阅读页滚动 / 进度刷新时「一键语境义」统计不再全篇重算（记忆化），词汇状态变了才重算；预取在后台线程查词。 */
+    @Test fun senseTargetsMemoizedAndMainThreadStaysFree() {
+        val s = state(); configureAi(s); val a = season(s)
+        val t1 = s.senseTargets(a); assertSame(t1, s.senseTargets(a)); assertTrue(t1.size >= 40)
+        val t0 = System.nanoTime(); repeat(200) { s.senseCacheStatus(a) }; val per = (System.nanoTime() - t0) / 1e6 / 200
+        assertTrue("senseCacheStatus " + per + " ms", per < 2.0)
+        s.markWord("autumn", WordStatus.KNOWN); assertNotSame(t1, s.senseTargets(a))
+        val p0 = System.nanoTime(); s.prefetchSenses(a); assertTrue((System.nanoTime() - p0) / 1e6 < 50.0)
+    }
+
     private fun shoot(name: String, dark: Boolean, s: AppState, content: @androidx.compose.runtime.Composable () -> Unit) {
         rule.setContent { YejianTheme(dark) { androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = LocalYejian.current.bg, contentColor = LocalYejian.current.text) { content() } } }
         rule.waitForIdle()

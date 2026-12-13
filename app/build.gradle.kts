@@ -15,13 +15,15 @@ android {
         applicationId = "app.yejian.english"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.0.9"
+        versionCode = 10
+        versionName = "1.0.10"
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8：Compose 在未优化的 APK 里有大量 lambda / 内联开销，开启后滚动与启动明显更流畅、体积更小。
+            // 不混淆（-dontobfuscate，见 proguard-rules.pro），只做代码优化与裁剪，降低反射 / 序列化风险。
+            isMinifyEnabled = true
             signingConfig = signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

@@ -172,8 +172,15 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     var openTab = 0
     private var tts: android.speech.tts.TextToSpeech? = null
     /** 本机系统 TTS 发音（不联网、不外发）。 */
-    fun speak(text: String) { val t = tts ?: android.speech.tts.TextToSpeech(getApplication()) { st -> if (st == android.speech.tts.TextToSpeech.SUCCESS) tts?.let { it.language = java.util.Locale.US; it.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") } }.also { tts = it; return }
-        t.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") }
+    @Volatile private var ttsReady = false
+    @Volatile private var ttsPending: String? = null
+    private fun ensureTts(): android.speech.tts.TextToSpeech = tts ?: android.speech.tts.TextToSpeech(getApplication()) { st ->
+        if (st == android.speech.tts.TextToSpeech.SUCCESS) tts?.let { it.language = java.util.Locale.US; ttsReady = true
+            ttsPending?.let { p -> ttsPending = null; it.speak(p, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") } } }.also { tts = it }
+    /** 预热发音引擎：查词浮层弹出动画结束后再初始化（构造 TextToSpeech 在部分机型上要几百毫秒），点发音时即刻出声。 */
+    fun warmTts() { runCatching { ensureTts() } }
+    fun speak(text: String) { val t = ensureTts()
+        if (ttsReady) t.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") else ttsPending = text }
     override fun onCleared() { tts?.shutdown(); super.onCleared() }
     val readProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
     val lastOpened = MutableStateFlow<String?>(null)
@@ -279,6 +286,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val loaded = runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { DictAssets.loadAll({ am.open(it) }, BuiltinDictionary()) } }
             .onFailure { dictError.value = "内置词典加载失败：" + (it.message ?: it.javaClass.simpleName); android.util.Log.e("yejian", "dict load failed", it) }.getOrNull() ?: return
         installBundled(loaded)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { banks.warm() }
     }
     val fakeSense = FakeSenseAi()
     /** 点词补义：配置了通用文本模型时走真实模型（开启 AI 联网搜索时先走搜索链 / 深度搜索读网页），否则用本地替身。 */
@@ -338,20 +346,28 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val senseBatch = MutableStateFlow<Map<String, SenseBatchState>>(emptyMap())
     private val senseJobs = HashMap<String, kotlinx.coroutines.Job>()
     /** 文章里要解析的词：所有没掌握的实词（熟词 / 已掌握跳过），同一句同一个词只算一次。 */
-    fun senseTargets(a: Article): List<SenseTarget> { val lem = cardLemmas()
+    private var targetsMemo: Pair<String, List<SenseTarget>>? = null
+    /** 记忆化：同一篇文章版本 + 词汇 / 卡片版本 + 词典状态不变时直接复用（阅读页滚动、进度刷新时不再全篇重算）。 */
+    fun senseTargets(a: Article): List<SenseTarget> { val memoKey = translationKey(a) + "|" + wordsVersion.value + "|" + cardsVersion.value + "|" + dict.ready
+        targetsMemo?.let { (mk, t) -> if (mk == memoKey) return t }
+        return computeSenseTargets(a).also { targetsMemo = memoKey to it } }
+    private fun computeSenseTargets(a: Article): List<SenseTarget> { val lem = cardLemmas()
         return SenseBatch.targets(a.current.segments, a.current.versionNo, wordLookup) { w -> wordBook.effective(w, lem) != app.yejian.english.domain.vocab.WordStatus.KNOWN } }
     /** (已缓存, 总数)。 */
-    fun senseCacheStatus(a: Article): Pair<Int, Int> { val t = senseTargets(a); return t.count { lookup.isCached(it) } to t.size }
+    fun senseCacheStatus(a: Article): Pair<Int, Int> { val t = senseTargets(a); return lookup.countCached(t) to t.size }
     fun startSenseBatch(a: Article): Boolean {
         if (!aiConfigured()) return false
         val k = translationKey(a); if (senseJobs[k]?.isActive == true) return true
         val targets = senseTargets(a); val n = aiBook.concurrencyFor(app.yejian.english.ai.config.AiUse.TEXT)
-        val cached0 = targets.count { lookup.isCached(it) }
+        val cached0 = lookup.countCached(targets)
         senseBatch.value = senseBatch.value + (k to SenseBatchState(0, targets.size - cached0, n, true, cached0, targets.size))
         senseJobs[k] = viewModelScope.launch {
             var out: app.yejian.english.ai.ConcurrentRunner.Outcome? = null
-            try { out = lookup.runBatch(targets, n) { done, total -> senseBatch.value = senseBatch.value + (k to SenseBatchState(done, total, n, true, cached0 + done, targets.size)) } }
-            finally { val cached = targets.count { lookup.isCached(it) }
+            // 进度节流：高并发时每秒可能完成上百个词，界面最多约 10 次/秒刷新（最后一个一定刷新）
+            var lastEmit = 0L
+            try { out = lookup.runBatch(targets, n) { done, total -> val now = System.nanoTime()
+                if (done == 0 || done >= total || now - lastEmit >= 100_000_000L) { lastEmit = now; senseBatch.value = senseBatch.value + (k to SenseBatchState(done, total, n, true, cached0 + done, targets.size)) } } }
+            finally { val cached = lookup.countCached(targets)
                 senseBatch.value = senseBatch.value + (k to SenseBatchState(cached - cached0, targets.size - cached0, n, false, cached, targets.size, out?.failed ?: 0,
                     out?.lastError?.let { e -> "有 " + out.failed + " 个词没解析成功：" + e + "。再点一次只补没成功的。" })) }
         }
@@ -361,12 +377,15 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun toggleTranslation(a: Article) { val k = translationKey(a); showTranslation.value = if (k in showTranslation.value) showTranslation.value - k else showTranslation.value + k }
     /** 预取：文章里标了「不懂」的词，提前取好本句语境义（最多 12 个），点词时即时显示。 */
     fun prefetchSenses(a: Article) { if (!aiConfigured() || !autoSense.value) return
+        // 先在主线程挑出标了「不懂」的词（只查哈希表，很快）；查词典 / 短语放到后台线程，不阻塞打开文章
+        val marked = a.current.segments.flatMap { seg -> Tokenizer.tokens(seg.text).withIndex().filter { (_, t) -> wordBook.effective(t.text, emptyMap()) == app.yejian.english.domain.vocab.WordStatus.MARKED_UNKNOWN }.map { (ti, _) -> seg to ti } }
+        if (marked.isEmpty()) return
+        val versionNo = a.current.versionNo
         viewModelScope.launch { var n = 0
-            for (seg in a.current.segments) { for ((ti, t) in Tokenizer.tokens(seg.text).withIndex()) {
+            for ((seg, ti) in marked) {
                 if (n >= 12) return@launch
-                if (wordBook.effective(t.text, emptyMap()) != app.yejian.english.domain.vocab.WordStatus.MARKED_UNKNOWN) continue
-                val local = wordLookup.lookupAt(seg.text, ti) ?: continue
-                if (lookup.prefetch(seg.id, a.current.versionNo, seg.text, local)) n++ } } } }
+                val local = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { wordLookup.lookupAt(seg.text, ti) } ?: continue
+                if (lookup.prefetch(seg.id, versionNo, seg.text, local)) n++ } } }
     val scheduler = ReviewScheduler()
     var book = CardBook()
     val drafts = DraftStore()
@@ -380,7 +399,9 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val prefs = MutableStateFlow(ReadingPrefs())
     val retention = MutableStateFlow(0.9)
 
-    init { viewModelScope.launch { loadAll() }; viewModelScope.launch { loadBundledDict() } }
+    init { viewModelScope.launch { loadAll() }; viewModelScope.launch { loadBundledDict() }
+        // 后台预热 Keystore：提前解密已保存的密钥，点词 / 一键语境义时不再在主线程跨进程解密
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { (vault as? app.yejian.english.data.KeystoreVault)?.warm() } } }
 
     suspend fun loadAll() {
         spaceBook.load(repo.loadSpaces()); spaceBook.ensureDefault(System.currentTimeMillis())?.let { repo.saveSpace(it) }

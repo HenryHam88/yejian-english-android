@@ -126,6 +126,9 @@ class LookupCoordinator(
         return true
     }
     fun isCached(t: SenseTarget) = cache.containsKey(keyOf(t.segmentId, t.versionNo, t.sentence, t.local))
+    /** 批量统计已缓存数：模型 / 提示版本只取一次（每次取都会解析当前模型配置）。 */
+    fun countCached(targets: List<SenseTarget>): Int { if (targets.isEmpty()) return 0; val m = ai.modelId; val pv = ai.promptVersion
+        return targets.count { t -> cache.containsKey(LookupKey(t.segmentId, t.versionNo, t.local.start, t.local.end, t.sentence.hashCode(), m, pv)) } }
     /**
      * 一键解析全篇语境义：跳过已缓存的词，按模型并发数（1–1000）同时请求，429 自动退避；
      * 每个词完成立即写入缓存（并持久化），中途取消已完成的保留。onProgress(已完成, 本次总数)。

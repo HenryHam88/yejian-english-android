@@ -19,6 +19,10 @@ interface LocalDictionary {
     fun allEntries(): List<DictEntry>
     /** 词形表里的原形（leaves → leaf、broke → break）；没有时为 null。 */
     fun baseForm(word: String): String? = null
+    /** 包含该词元的短语词头（只要词头，不解析释义；查短语时先按词头比对，命中才解析）。 */
+    fun phraseHeadwords(lemma: String): List<String> = phrasesContaining(lemma).map { it.headword }.distinct()
+    /** 按词头取短语词条（与 phrasesContaining 返回的同一条）。 */
+    fun phraseEntry(headword: String): DictEntry? = phrasesContaining(headword.substringBefore(' ')).firstOrNull { it.headword == headword }
 }
 
 object Lemmatizer {

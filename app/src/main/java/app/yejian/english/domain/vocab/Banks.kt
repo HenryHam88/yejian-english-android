@@ -32,10 +32,12 @@ class BankRegistry {
         banks[p.bankId] = WordBank(p.bankId, p.name, p.source, p.version, if (p.bundled) BankStatus.BUNDLED else if (p.licensed) BankStatus.LICENSED else BankStatus.DEMO_SAMPLE, p.entries().toMutableList())
         index.remove(p.bankId)
     }
-    private val index = HashMap<String, Pair<Int, Set<String>>>()
+    private val index = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Set<String>>>()
+    /** 后台预热考试词表索引（6.7 万词建 HashSet），避免第一次点词时在主线程现建。 */
+    fun warm() { runCatching { banks.values.toList().filter { it.status != BankStatus.PERSONAL }.forEach { indexOf(it) } } }
     private fun indexOf(b: WordBank): Set<String> { val cur = index[b.id]; if (cur != null && cur.first == b.entries.size) return cur.second
         val s = b.entries.map { it.headword.lowercase() }.toHashSet(); index[b.id] = b.entries.size to s; return s }
-    fun examTags(headword: String): List<String> = banks.values.filter { b -> b.status != BankStatus.PERSONAL && headword.lowercase() in indexOf(b) }.map { it.name.substringBefore(' ') }
+    fun examTags(headword: String): List<String> = banks.values.toList().filter { b -> b.status != BankStatus.PERSONAL && headword.lowercase() in indexOf(b) }.map { it.name.substringBefore(' ') }
     fun search(bankId: String, q: String, state: LearnState? = null, stateOf: (TestPoint) -> LearnState): List<BankEntry> =
         banks[bankId]?.entries.orEmpty().filter { (q.isBlank() || it.headword.contains(q, true) || it.zh.contains(q)) && (state == null || stateOf(it.point) == state) }
 

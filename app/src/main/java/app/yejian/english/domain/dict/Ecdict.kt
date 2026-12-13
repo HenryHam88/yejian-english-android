@@ -37,6 +37,8 @@ class EcdictDictionary(private val records: Map<String, String>, private val for
 
     override fun lookup(lemma: String): List<DictEntry> { val k = lemmaOf(lemma) ?: return emptyList(); return parse(k, records[k]!!) }
     override fun phrasesContaining(lemma: String): List<DictEntry> = phraseIndex[lemma.lowercase()].orEmpty().flatMap { k -> parse(k, records[k]!!).take(1) }
+    override fun phraseHeadwords(lemma: String): List<String> = phraseIndex[lemma.lowercase()].orEmpty()
+    override fun phraseEntry(headword: String): DictEntry? = records[headword]?.let { parse(headword, it).firstOrNull() }
     override fun allEntries(): List<DictEntry> = emptyList() // 6 万词不做全量枚举
     override fun baseForm(word: String): String? = forms[word.lowercase()]
 
@@ -85,6 +87,8 @@ class LayeredDictionary(private val builtin: LocalDictionary) : LocalDictionary 
     override fun phrasesContaining(lemma: String) = (builtin.phrasesContaining(lemma) + full?.phrasesContaining(lemma).orEmpty()).distinctBy { it.headword }
     override fun allEntries() = builtin.allEntries()
     override fun baseForm(word: String) = full?.baseForm(word)
+    override fun phraseHeadwords(lemma: String) = (builtin.phraseHeadwords(lemma) + full?.phraseHeadwords(lemma).orEmpty()).distinct()
+    override fun phraseEntry(headword: String) = builtin.phraseEntry(headword) ?: full?.phraseEntry(headword)
 }
 
 /** 内置考试词表（开源）：词头来自词表，释义统一取自 ECDICT。 */

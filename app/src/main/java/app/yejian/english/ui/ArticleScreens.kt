@@ -108,6 +108,12 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
     var savedScroll by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val wv by state.wordsVersion.collectAsState(); val cv by state.cardsVersion.collectAsState(); val filter by state.readFilter.collectAsState()
     val cardLemmas = remember(wv, cv) { state.cardLemmas() }
+    // 性能：分词 / 句段区间只依赖文章版本；词状态只依赖词汇与卡片版本（不随滚动、点词重算）
+    val paraLayouts = remember(v) { v.paragraphs.associate { it.id to ParagraphLayout.of(it) } }
+    val statuses = remember(paraLayouts, wv, cv, cardLemmas) { paraLayouts.mapValues { (_, pl) -> pl.statuses { w -> state.wordBook.effective(w, cardLemmas) } } }
+    val style = remember(prefs, c) { readingStyle(prefs, c) }
+    val sel = panel?.let { Triple(it.key.segmentId, it.local.start, it.local.end) }
+    LaunchedEffect(panel != null) { if (panel != null) { kotlinx.coroutines.delay(700); state.warmTts() } }
     fun onTap(pi: Int, segId: String, sentence: String, tokenIdx: Int) {
         val local = state.wordLookup.lookupAt(sentence, tokenIdx) ?: return
         if (savedScroll == null) savedScroll = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
@@ -116,47 +122,28 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
         // 防遮挡：底部半屏时把原句滚入上半屏可见区
         if (!wide) scope.launch { list.animateScrollToItem(pi) }
     }
+    val onTapLatest by rememberUpdatedState<(Int, String, String, Int) -> Unit>(::onTap)
     fun close() { state.lookup.close(); savedScroll?.let { (i, o) -> scope.launch { list.scrollToItem(i, o) } }; savedScroll = null }
     LaunchedEffect(article.id) { state.prefetchSenses(article) }
     val trAll by state.translations.collectAsState(); val shownTr by state.showTranslation.collectAsState()
     val tk = state.translationKey(article); val tr = trAll[tk]; val showTr = tk in shownTr && tr != null
     Row(Modifier.fillMaxSize()) {
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = edge, vertical = 16.dp)) {
-            item(key = "translate-bar") { TranslateBar(state, article) }
-            itemsIndexed(v.paragraphs, key = { _, p -> p.id }) { pi, p ->
-                val style = readingStyle(prefs, c)
-                val ranges = mutableListOf<Triple<Int, Int, String>>()
-                val text = buildAnnotatedString {
-                    p.segments.forEachIndexed { i, s ->
-                        if (i > 0) append(" ")
-                        val st = length; append(s.text); ranges += Triple(st, length, s.id)
-                        // 熟词淡出 / 不懂高亮（跨文章全局状态）
-                        Tokenizer.tokens(s.text).forEach { t ->
-                            val ws = state.wordBook.effective(t.text, cardLemmas)
-                            val marked = ws == WordStatus.MARKED_UNKNOWN
-                            val styleT = when (filter) {
-                                ReadFilter.ALL -> if (marked) SpanStyle(background = c.selection) else null
-                                ReadFilter.HIDE_FAMILIAR -> if (ws == WordStatus.KNOWN) SpanStyle(color = c.text.copy(alpha = 0.30f)) else if (marked) SpanStyle(background = c.selection) else null
-                                ReadFilter.MARKED_ONLY -> if (marked) SpanStyle(background = c.selection, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) else SpanStyle(color = c.text.copy(alpha = 0.42f))
-                            }
-                            if (styleT != null) addStyle(styleT, st + t.start, st + t.end)
-                        }
-                        val pp = panel
-                        if (pp != null && pp.key.segmentId == s.id) addStyle(SpanStyle(background = c.selection, textDecoration = TextDecoration.Underline), st + pp.local.start, st + pp.local.end)
-                    }
-                }
+            item(key = "translate-bar", contentType = "translate-bar") { TranslateBar(state, article) }
+            itemsIndexed(v.paragraphs, key = { _, p -> p.id }, contentType = { _, _ -> "paragraph" }) { pi, p ->
+                val pl = paraLayouts.getValue(p.id)
+                val mySel = sel?.takeIf { s -> pl.hasSegment(s.first) }
+                // 只在本段的词状态 / 筛选 / 配色 / 本段高亮变化时重建；滚动和点别的段不会重算
+                val text = remember(pl, statuses, filter, c, mySel) { pl.annotated(statuses.getValue(p.id), filter, c, mySel) }
                 var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
                 val zh = if (showTr) tr?.getOrNull(pi) else null
                 Column(Modifier.padding(bottom = 20.dp)) {
                 Text(text, style = style, onTextLayout = { layout = it },
-                    modifier = Modifier.semantics { contentDescription = text.text }.pointerInput(text) {
+                    modifier = Modifier.semantics { contentDescription = pl.text }.pointerInput(pl) {
                         detectTapGestures { pos ->
                             val off = layout?.getOffsetForPosition(pos) ?: return@detectTapGestures
-                            val r = ranges.firstOrNull { off >= it.first && off < it.second } ?: return@detectTapGestures
-                            val seg = p.segments.first { it.id == r.third }
-                            val local = off - r.first
-                            val ti = Tokenizer.tokens(seg.text).indexOfFirst { local >= it.start && local < it.end }
-                            if (ti >= 0) onTap(pi, seg.id, seg.text, ti)
+                            val (seg, ti) = pl.hit(off) ?: return@detectTapGestures
+                            onTapLatest(pi, seg.id, seg.text, ti)
                         }
                     })
                 if (zh != null) Text(zh, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = androidx.compose.ui.unit.TextUnit(1.6f, androidx.compose.ui.unit.TextUnitType.Em)), color = c.text2,
@@ -187,7 +174,9 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
             if (e != null) Pill(e.pos, Tone.NEUTRAL)
             if (p.local.isPhrase) Pill("短语优先", Tone.ACCENT)
-            e?.let { state.banks.examTags(it.headword) }?.forEach { Pill(it, Tone.OUTLINE) }
+            val bv by state.banksVersion.collectAsState()
+            val tags = remember(e?.headword, bv) { e?.let { state.banks.examTags(it.headword) }.orEmpty() }
+            tags.forEach { Pill(it, Tone.OUTLINE) }
         }
         WordMarkRow(state, e?.headword ?: p.local.surface)
         YCard(padding = 12.dp) {
@@ -614,6 +603,49 @@ fun FlashcardView(state: AppState, f: app.yejian.english.domain.cards.CardFaces,
                 if (f.back.contextZh.isNotBlank()) { Text("本句语境义", style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(top = 12.dp)); Text(f.back.contextZh, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
                 if (f.back.note.isNotBlank()) Caption(f.back.note, Modifier.padding(top = 4.dp))
             }
+        }
+    }
+}
+
+
+/** 一段的预计算排版数据：整段文本、句段区间与词元（只依赖文章版本，滚动 / 点词时不重算）。 */
+class ParagraphLayout private constructor(val text: String, private val segs: List<Seg>) {
+    class Seg(val segment: app.yejian.english.domain.article.Segment, val start: Int, val end: Int, val tokens: List<app.yejian.english.domain.dict.Token>)
+    private val segIds = segs.mapTo(HashSet()) { it.segment.id }
+    fun hasSegment(id: String) = id in segIds
+    val tokenCount: Int get() = segs.sumOf { it.tokens.size }
+    /** 每个词元的有效状态（按段内顺序）。 */
+    fun statuses(of: (String) -> WordStatus): List<WordStatus> = segs.flatMap { s -> s.tokens.map { of(it.text) } }
+    /** 点击位置 → (句段, 句内词序号)。 */
+    fun hit(off: Int): Pair<app.yejian.english.domain.article.Segment, Int>? {
+        val s = segs.firstOrNull { off >= it.start && off < it.end } ?: return null
+        val local = off - s.start
+        val ti = s.tokens.indexOfFirst { local >= it.start && local < it.end }
+        return if (ti >= 0) s.segment to ti else null
+    }
+    /** 与旧版逐词 buildAnnotatedString 完全相同的样式：熟词淡出 / 不懂高亮 / 只看不懂 + 当前查词下划线高亮。 */
+    fun annotated(st: List<WordStatus>, filter: ReadFilter, c: app.yejian.english.ui.theme.YejianColors, sel: Triple<String, Int, Int>?): AnnotatedString = buildAnnotatedString {
+        append(text)
+        var k = 0
+        for (s in segs) {
+            for (t in s.tokens) {
+                val ws = st.getOrElse(k++) { WordStatus.UNKNOWN }
+                val marked = ws == WordStatus.MARKED_UNKNOWN
+                val styleT = when (filter) {
+                    ReadFilter.ALL -> if (marked) SpanStyle(background = c.selection) else null
+                    ReadFilter.HIDE_FAMILIAR -> if (ws == WordStatus.KNOWN) SpanStyle(color = c.text.copy(alpha = 0.30f)) else if (marked) SpanStyle(background = c.selection) else null
+                    ReadFilter.MARKED_ONLY -> if (marked) SpanStyle(background = c.selection, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) else SpanStyle(color = c.text.copy(alpha = 0.42f))
+                }
+                if (styleT != null) addStyle(styleT, s.start + t.start, s.start + t.end)
+            }
+            if (sel != null && sel.first == s.segment.id) addStyle(SpanStyle(background = c.selection, textDecoration = TextDecoration.Underline), s.start + sel.second, s.start + sel.third)
+        }
+    }
+    companion object {
+        fun of(p: app.yejian.english.domain.article.Paragraph): ParagraphLayout {
+            val sb = StringBuilder(); val segs = ArrayList<Seg>(p.segments.size)
+            p.segments.forEachIndexed { i, s -> if (i > 0) sb.append(' '); val st = sb.length; sb.append(s.text); segs += Seg(s, st, sb.length, Tokenizer.tokens(s.text)) }
+            return ParagraphLayout(sb.toString(), segs)
         }
     }
 }
