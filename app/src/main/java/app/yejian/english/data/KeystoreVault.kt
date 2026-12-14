@@ -56,8 +56,10 @@ class KeystoreVault(ctx: Context) : CredentialVault {
 
     override fun put(ref: String, secret: String, boundHost: String) {
         val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+        // boundHost 作为 AES-GCM AAD：篡改 prefs 里的绑定主机（h:$ref）会导致解密认证失败。
+        c.updateAAD(boundHost.toByteArray(Charsets.UTF_8))
         commitOrThrow(ref, prefs.edit()
-            .putString("s:$ref", b64(c.iv) + ":" + b64(c.doFinal(secret.toByteArray())))
+            .putString("s:$ref", "v2:" + b64(c.iv) + ":" + b64(c.doFinal(secret.toByteArray())))
             .putString("h:$ref", boundHost), "保存")
         plain[ref] = secret; missing.remove(ref); lastError = null
     }
@@ -67,12 +69,22 @@ class KeystoreVault(ctx: Context) : CredentialVault {
         val stored = prefs.getString("s:$ref", null)
         if (stored == null) { missing.add(ref); return null }
         val r = try {
-            val parts = stored.split(":")
-            require(parts.size == 2) { "密文格式损坏" }
-            val c = Cipher.getInstance("AES/GCM/NoPadding").apply {
-                init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, unb64(parts[0])))
+            Cipher.getInstance("AES/GCM/NoPadding").let { c ->
+                if (stored.startsWith("v2:")) {
+                    // v2：boundHost 绑定在 AAD 里，用当前 prefs 里的 h:$ref 参与解密认证。
+                    val parts = stored.removePrefix("v2:").split(":")
+                    require(parts.size == 2) { "密文格式损坏" }
+                    c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, unb64(parts[0])))
+                    c.updateAAD((prefs.getString("h:$ref", null) ?: "").toByteArray(Charsets.UTF_8))
+                    String(c.doFinal(unb64(parts[1])))
+                } else {
+                    // 老格式（无 AAD）保留兼容解密路径。
+                    val parts = stored.split(":")
+                    require(parts.size == 2) { "密文格式损坏" }
+                    c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, unb64(parts[0])))
+                    String(c.doFinal(unb64(parts[1])))
+                }
             }
-            String(c.doFinal(unb64(parts[1])))
         } catch (e: Exception) {
             // 解密失败上报不静默：不缓存为 missing（下次仍重试），UI 凭 lastError/errorListener 提示重填。
             report(ref, "已保存的密钥无法解密（Keystore 密钥可能已失效），请重新填写", e)
@@ -83,7 +95,13 @@ class KeystoreVault(ctx: Context) : CredentialVault {
     }
     override fun boundHost(ref: String) = prefs.getString("h:$ref", null)
     override fun rebind(ref: String, host: String) {
-        commitOrThrow(ref, prefs.edit().putString("h:$ref", host), "绑定更新")
+        // v2 密文把 boundHost 作为 AAD，单纯改 h:$ref 会让密文解不开；有密文时用新 host 重新加密落盘。
+        val secret = plain[ref] ?: get(ref)
+        if (secret == null) {
+            commitOrThrow(ref, prefs.edit().putString("h:$ref", host), "绑定更新")
+        } else {
+            put(ref, secret, host)
+        }
     }
     override fun remove(ref: String) {
         commitOrThrow(ref, prefs.edit().remove("s:$ref").remove("h:$ref"), "删除")

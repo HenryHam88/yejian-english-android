@@ -40,7 +40,7 @@ fun AppRoot(state: AppState) {
     val goAi by state.goAiSettings.collectAsState()
     // 全局上报横幅与确认弹窗（S5/S6/中19/中23）：不论在哪个页面都可见
     GlobalAlerts(state)
-    LaunchedEffect(goAi) { if (goAi) { state.lookup.close(); openArticle = null; importing = false; top = Top.SETTINGS } }
+    LaunchedEffect(goAi) { if (goAi) { state.lookup.close(); openArticle = null; importing = false; top = Top.SETTINGS; state.goAiSettings.value = false } }
     // 页面切换用 key 隔离组合 + 实底背景，旧页面状态/动画不残留叠加（重影修复）
     if (globalReview) { key("global-review") { Box(Modifier.fillMaxSize().background(c.bg).systemBarsPadding()) { GlobalStudyView(state, 20.dp) { globalReview = false } } }; return }
     if (wordBook) { key("word-book") { Box(Modifier.fillMaxSize().background(c.bg).systemBarsPadding().padding(horizontal = 20.dp)) { WordBookScreen(state) { wordBook = false } } }; return }
@@ -140,13 +140,13 @@ fun GlobalAlerts(state: AppState) {
                 TextButton({ state.vaultError.value = null }, Modifier.heightIn(min = 48.dp)) { Text("知道了", color = c.text) }
             }
         }
-        if (loadedNow && report?.hasIssues == true) {
-            var dismissed by remember(report) { mutableStateOf(false) }
+        if (loadedNow) report?.takeIf { it.hasIssues }?.let { r ->
+            var dismissed by remember(r) { mutableStateOf(false) }
             if (!dismissed) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().background(c.surface, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).border(1.dp, c.line, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                Text("加载时跳过了 " + report!!.skippedTotal + " 行损坏数据" +
-                    if (report!!.sectionErrors.isNotEmpty()) "（" + report!!.sectionErrors.keys.joinToString("、") + " 加载失败）" else "" +
-                    "，其余数据正常。建议导出一份备份。",
+                val errs = if (r.sectionErrors.isNotEmpty()) "（" + r.sectionErrors.keys.joinToString("、") + " 加载失败）" else ""
+                val tail = "，其余数据正常。建议导出一份备份。"
+                Text("加载时跳过了 " + r.skippedTotal + " 行损坏数据" + errs + tail,
                     style = MaterialTheme.typography.bodySmall, color = c.warn, modifier = Modifier.weight(1f))
                 TextButton({ dismissed = true }, Modifier.heightIn(min = 48.dp)) { Text("知道了", color = c.text) }
             }

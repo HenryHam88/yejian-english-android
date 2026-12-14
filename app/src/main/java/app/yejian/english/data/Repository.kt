@@ -46,7 +46,11 @@ class Repository(private val dao: YejianDao, private val db: YejianDb? = null) {
 
     private class WriteHeld : AbstractCoroutineContextElement(Key) { companion object Key : CoroutineContext.Key<WriteHeld> }
 
-    /** 串行写：同一时刻只有一个写在执行；已在写临界区内时直接执行（可重入）。异常原样上抛。 */
+    /**
+     * 串行写：同一时刻只有一个写在执行；已在写临界区内时直接执行（可重入）。异常原样上抛。
+     * 注意：不要在 write 块内 launch 新协程再调用写方法（子协程会继承 WriteHeld 临界区标记而跳过互斥）；
+     * 需要并发写请把 launch 放到临界区外。
+     */
     suspend fun <T> write(block: suspend () -> T): T {
         if (currentCoroutineContext()[WriteHeld] != null) return block()
         return writeMutex.withLock { withContext(WriteHeld()) { block() } }

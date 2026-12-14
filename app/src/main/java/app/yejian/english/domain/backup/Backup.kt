@@ -3,6 +3,8 @@ package app.yejian.english.domain.backup
 import app.yejian.english.domain.importer.Hashing
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
@@ -437,13 +439,40 @@ class RestoreManager(private val codec: BackupCodec, private val store: LocalSto
     private var staged: BackupPayload? = null
     private var stagedDropped: List<String> = emptyList()
     private var rollbackSnapshot: BackupPayload? = null
+    private val json = Json { ignoreUnknownKeys = true }
+
+    /** 递归收集 JsonElement 里所有 key == "articleId" 的字符串值（不再用正则抠字段：转义/空白/嵌套都能正确解析）。 */
+    private fun collectArticleIds(el: JsonElement, out: MutableSet<String>) {
+        when (el) {
+            is JsonObject -> for ((k, v) in el) {
+                if (k == "articleId") {
+                    val s = (v as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    if (s != null) out += s
+                }
+                collectArticleIds(v, out)
+            }
+            is JsonArray -> el.forEach { collectArticleIds(it, out) }
+            else -> Unit
+        }
+    }
 
     fun stage(bytes: ByteArray, password: CharArray, wipePassword: Boolean = false): RestorePreview {
         BackupLimits.checkFileSize(bytes.size.toLong())
         val (h, p, dropped) = codec.decodeWithReport(bytes, password, wipePassword)
         val warnings = mutableListOf<String>()
-        val articleIds = p.articles.mapNotNull { Regex("\"id\":\"([^\"]+)\"").find(it)?.groupValues?.get(1) }.toSet()
-        val broken = p.cards.count { c -> Regex("\"articleId\":\"([^\"]+)\"").findAll(c).any { it.groupValues[1] !in articleIds } }
+        val articleIds = p.articles.mapNotNull { row ->
+            runCatching {
+                val o = json.parseToJsonElement(row) as? JsonObject
+                val id = (o?.get("id") as? JsonPrimitive)?.takeIf { it.isString }?.content
+                id?.takeIf { it.isNotEmpty() }
+            }.getOrNull()
+        }.toSet()
+        // 解析失败的行按「不算断链」处理（保守），不产生误报。
+        val broken = p.cards.count { row ->
+            val refs = HashSet<String>()
+            val parsed = runCatching { collectArticleIds(json.parseToJsonElement(row), refs); true }.getOrDefault(false)
+            parsed && refs.any { it !in articleIds }
+        }
         if (broken > 0) warnings += "$broken 张卡的出处文章不在备份中（卡片保留，可重新关联）"
         val note = BackupText.attachmentNote(p, h.includesAttachments)
         if (!h.includesAttachments || p.missingAttachmentCount > 0) warnings += note

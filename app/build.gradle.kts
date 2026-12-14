@@ -15,8 +15,21 @@ android {
         applicationId = "app.yejian.english"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.0.11"
+        versionCode = 12
+        versionName = "1.0.12"
+    }
+
+    // 可选 release 签名：传入 -PyejianReleaseKeystore=<keystore 路径>（配套 -PyejianReleaseStorePassword / -PyejianReleaseKeyAlias / -PyejianReleaseKeyPassword）时创建 release 签名配置；
+    // 未传 property 时保持原有回退 debug 签名，保证默认构建仍可正常求值。
+    // 回退 debug 签名仅供本地调试，不可上架/正式分发。
+    val releaseKeystorePath = (project.findProperty("yejianReleaseKeystore") as String?)?.takeIf { it.isNotBlank() }
+    val releaseSigning = releaseKeystorePath?.let { path ->
+        signingConfigs.create("release") {
+            storeFile = project.file(path)
+            storePassword = project.findProperty("yejianReleaseStorePassword")?.toString()
+            keyAlias = project.findProperty("yejianReleaseKeyAlias")?.toString()
+            keyPassword = project.findProperty("yejianReleaseKeyPassword")?.toString()
+        }
     }
 
     buildTypes {
@@ -25,7 +38,7 @@ android {
             // 不混淆（-dontobfuscate，见 proguard-rules.pro），只做代码优化与裁剪，降低反射 / 序列化风险。
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = releaseSigning ?: signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

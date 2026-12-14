@@ -67,5 +67,5 @@ data class ArticleEntity(@PrimaryKey val id: String, val title: String, val isDe
     @Query("DELETE FROM kv WHERE k = :k") fun deleteKvSync(k: String): Int
 }
 
-@Database(entities = [ArticleEntity::class, SpaceEntity::class, WordMasteryEntity::class, CardEntity::class, DraftEntity::class, EventEntity::class, KvEntity::class], version = 3, exportSchema = false)
+@Database(entities = [ArticleEntity::class, SpaceEntity::class, WordMasteryEntity::class, CardEntity::class, DraftEntity::class, EventEntity::class, KvEntity::class], version = 3, exportSchema = true)
 abstract class YejianDb : RoomDatabase() { abstract fun dao(): YejianDao }

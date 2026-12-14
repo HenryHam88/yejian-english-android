@@ -69,7 +69,8 @@ object AiDispatch {
     /** Retry-After 解析：秒数或 HTTP 日期；夹到 0..60 秒。 */
     fun retryAfterMs(header: String?, nowMs: Long = System.currentTimeMillis()): Long? {
         val h = header?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        h.toLongOrNull()?.let { return (it * 1000).coerceIn(0, 60_000) }
+        // 先夹秒数再乘 1000：避免超大数乘 1000 溢出成负数后被夹成 0。
+        h.toLongOrNull()?.let { return it.coerceIn(0L, 60L) * 1000 }
         val date = runCatching {
             java.time.ZonedDateTime.parse(h, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
         }.getOrNull() ?: return null

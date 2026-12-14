@@ -47,12 +47,12 @@ fun simulationOn(state: AppState): Boolean =
     val av by state.aiVersion.collectAsState(); av.let { }
     val configured = state.aiConfigured(); val sim = simulationOn(state)
     when {
-        !configured -> {
+        !configured && !sim -> {
             Warn("还没配置 AI 模型：$feature 需要先配置，配置前不能提交。")
             YButton("去设置 AI 模型", Modifier.fillMaxWidth().padding(vertical = 6.dp), kind = ButtonKind.SECONDARY) { state.goAiSettings.value = true }
         }
         sim -> Warn("模拟替身模式：$feature 的结果由本地替身生成，不是真实 AI，不计入正式统计。")
         fakeBackend -> Warn("测试替身：$feature 目前由本地替身生成，不是真实 AI 批改/出题，结果不计入正式统计。")
     }
-    return configured
+    return configured || sim
 }

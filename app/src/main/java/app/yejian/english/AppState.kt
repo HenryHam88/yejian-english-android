@@ -20,6 +20,7 @@ import app.yejian.english.domain.suggestion.*
 import app.yejian.english.domain.text.ImportDraft
 import app.yejian.english.domain.translation.*
 import app.yejian.english.ui.theme.ReadingPrefs
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.time.ZoneId
@@ -121,8 +122,9 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun providerKey(id: String): String { val p = aiBook.providerById(id) ?: return ""
         val secret = vault.get(p.keyRef) ?: return ""
         val bound = vault.boundHost(p.keyRef); val current = hostKeyOf(p.baseUrl)
-        if (bound != null && bound.isNotEmpty() && current.isNotEmpty() && bound != current) {
-            if (pendingHostChange.value?.providerId != id || pendingHostChange.value?.newUrl != p.baseUrl)
+        // current 为空（地址解析不出 host）也视为不匹配：绝不放行密钥
+        if (bound != null && bound.isNotEmpty() && bound != current) {
+            if (current.isNotEmpty() && (pendingHostChange.value?.providerId != id || pendingHostChange.value?.newUrl != p.baseUrl))
                 pendingHostChange.value = PendingHostChange(id, "", p.baseUrl, bound, current)
             return ""
         }
@@ -135,7 +137,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun ocrKey(): String { val ref = aiBook.ocrKeyRef() ?: return ""
         val secret = vault.get(ref) ?: return ""
         val bound = vault.boundHost(ref); val current = hostKeyOf(aiBook.data.ocr.baseUrl)
-        return if (bound != null && bound.isNotEmpty() && current.isNotEmpty() && bound != current) "" else secret }
+        return if (bound != null && bound.isNotEmpty() && bound != current) "" else secret }
     fun setOcrKey(key: String) { if (key.isBlank()) { vault.remove("ocr_key"); aiBook.data = aiBook.data.copy(ocr = aiBook.data.ocr.copy(ownKey = false)) }
         else { vault.put("ocr_key", key.trim(), hostKeyOf(aiBook.data.ocr.baseUrl)); aiBook.data = aiBook.data.copy(ocr = aiBook.data.ocr.copy(ownKey = true)) }; saveAiBook() }
     /**
@@ -153,7 +155,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun kimiKey(): String { val ref = aiBook.kimiKeyRef() ?: return ""
         val secret = vault.get(ref) ?: return ""
         val bound = vault.boundHost(ref); val current = hostKeyOf(aiBook.data.ocr.kimiBaseUrl)
-        return if (bound != null && bound.isNotEmpty() && current.isNotEmpty() && bound != current) "" else secret }
+        return if (bound != null && bound.isNotEmpty() && bound != current) "" else secret }
     fun setKimiKey(key: String) { if (key.isBlank()) { vault.remove("kimi_key"); aiBook.data = aiBook.data.copy(ocr = aiBook.data.ocr.copy(kimiOwnKey = false)) }
         else { vault.put("kimi_key", key.trim(), hostKeyOf(aiBook.data.ocr.kimiBaseUrl)); aiBook.data = aiBook.data.copy(ocr = aiBook.data.ocr.copy(kimiOwnKey = true)) }; saveAiBook() }
     /** 联网开关 / 模式、文档解析方式 / 模式 / 每批页数是普通偏好（不含地址与密钥），单独存键，进备份。 */
@@ -203,7 +205,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val svc = aiBook.data.searchServices.firstOrNull { it.id == id } ?: return secret
         val bound = vault.boundHost("search_key_" + id)
         val current = hostKeyOf(if (svc.baseUrl.isNotBlank()) svc.baseUrl else "https://" + svc.k.site.substringBefore('/'))
-        return if (bound != null && bound.isNotEmpty() && current.isNotEmpty() && bound != current) "" else secret }
+        return if (bound != null && bound.isNotEmpty() && bound != current) "" else secret }
     fun setSearchKey(id: String, key: String) { val s = aiBook.data.searchServices.firstOrNull { it.id == id } ?: return
         if (key.isBlank()) vault.remove("search_key_" + id) else vault.put("search_key_" + id, key.trim(), hostKeyOf(if (s.baseUrl.isNotBlank()) s.baseUrl else "https://" + s.k.site.substringBefore('/')))
         searchTests.remove(id) }
@@ -289,7 +291,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun warmTts() { runCatching { ensureTts() } }
     fun speak(text: String) { val t = ensureTts()
         if (ttsReady) t.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") else ttsPending = text }
-    override fun onCleared() { tts?.shutdown(); super.onCleared() }
+    override fun onCleared() { tts?.shutdown(); runCatching { lookup.close() }; runCatching { db.close() }; super.onCleared() }
     val readProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
     val lastOpened = MutableStateFlow<String?>(null)
     fun setReadProgress(id: String, f: Float) { if ((readProgress.value[id] ?: -1f) == f) return; readProgress.value = readProgress.value + (id to f); launchWrite { repo.putKv("pos:read:" + id, f.toString()) } }
@@ -310,7 +312,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     /** 批量删除文章（闪卡与复习记录是全局的，保留）。 */
     fun deleteArticles(ids: Set<String>): Int { val (keep, gone) = app.yejian.english.domain.space.Shelf.remove(articles.value, ids); articles.value = keep
         readProgress.value = readProgress.value - gone; if (lastOpened.value in gone) lastOpened.value = null
-        launchWrite { gone.forEach { repo.deleteArticle(it) }
+        launchWrite { repo.writeTx { gone.forEach { repo.deleteArticle(it) } }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 java.io.File(appContext.filesDir, "attachments").listFiles()
                     ?.filter { f -> gone.any { f.name.startsWith(it + "__") } }?.forEach { it.delete() } } }
@@ -344,7 +346,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun deleteSpace(id: String): app.yejian.english.domain.space.SpaceResult? {
         val (err, moved) = spaceBook.delete(id, articles.value, System.currentTimeMillis()); if (err != null) return err
         val ids = moved.map { it.id }.toSet(); articles.value = articles.value.map { a -> moved.firstOrNull { it.id == a.id } ?: a }
-        launchWrite { moved.forEach { repo.saveArticle(it) }; repo.deleteSpace(id) }; refreshSpaces(); return null }
+        launchWrite { repo.writeTx { moved.forEach { repo.saveArticle(it) }; repo.deleteSpace(id) } }; refreshSpaces(); return null }
     fun moveArticle(articleId: String, toSpace: String) { val a = article(articleId) ?: return; val n = spaceBook.move(a, toSpace) ?: return; updateArticle(n); refreshSpaces() }
     fun spaceSummaries(): List<app.yejian.english.domain.space.SpaceSummary> { val now = System.currentTimeMillis()
         val due = scheduler.queue(QueueKind.DUE_TODAY, book.cards.values.filter { !it.isDemo }.map { it.id }, emptySet(), now, StudyDay.endOfDayMillis(now)).toSet()
@@ -464,18 +466,30 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val digest = java.security.MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
         return "rank:" + digest.joinToString("") { "%02x".format(it) }.take(32)
     }
+    /** 在途 AI 重点请求去重：同一内容哈希并发的多次调用共用一次网络请求。 */
+    private val rankInFlight = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<List<String>>>()
     /**
      * 「AI 重点」（中11）：真实模型挑选，结果按内容哈希缓存（内存+kv）；
      * 未配置抛 AiNotConfiguredException、请求失败抛错，与「AI 没挑出重点」（空列表）明确区分，不再伪装。
      */
-    suspend fun rankFocus(cands: List<Candidate>, text: String): List<String> {
-        val key = rankCacheKey(cands, text)
-        rankCache.value[key]?.let { heads -> return heads.flatMap { h -> cands.filter { it.point.headword == h }.map { it.point.key } } }
+    private suspend fun computeRankFocus(key: String, cands: List<Candidate>, text: String): List<String> {
         val t = textTarget() ?: throw app.yejian.english.domain.ai.AiNotConfiguredException("还没有配置 AI 模型，无法 AI 重点排序：请到「设置 → AI 模型」添加服务商、填密钥并选择通用文本模型")
         val picked = app.yejian.english.ai.ChatRankAi(t, promptProvider = promptProvider).rank(cands.map { it.point.headword }.distinct(), text)
         rankCache.value = rankCache.value + (key to picked)
         launchWrite { repo.putKv(key, kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), picked)) }
         return picked.flatMap { h -> cands.filter { it.point.headword == h }.map { it.point.key } }
+    }
+    suspend fun rankFocus(cands: List<Candidate>, text: String): List<String> {
+        val key = rankCacheKey(cands, text)
+        rankCache.value[key]?.let { heads -> return heads.flatMap { h -> cands.filter { it.point.headword == h }.map { it.point.key } } }
+        // 去重后的请求挂在 viewModelScope 上：某个调用方（如 LaunchedEffect）取消不打断共享请求，结果照常进缓存
+        val d: kotlinx.coroutines.Deferred<List<String>> = rankInFlight[key] ?: run {
+            val created = viewModelScope.async { computeRankFocus(key, cands, text) }
+            rankInFlight[key] = created
+            created.invokeOnCompletion { if (rankInFlight[key] === created) rankInFlight.remove(key) }
+            created
+        }
+        return d.await()
     }
     /** 按文章的 rank 入口：缓存键含文章 id+版本+内容哈希（中11）。 */
     suspend fun rankFocus(article: Article, cands: List<Candidate>): List<String> =
@@ -527,6 +541,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             translating.value = translating.value - k
             if (out.failures > 0) translateError.value = translateError.value + (k to ("有 " + out.failures + " 段没翻译成功：" + out.lastError + "。再点一次只补翻失败的段落。"))
             repo.putKv("trans:$k", kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), out.list.map { it ?: "" }))
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) { translateError.value = translateError.value + (k to ("翻译中断：" + (e.message ?: e.javaClass.simpleName)))
             } finally { translating.value = translating.value - k; translateJobs.remove(k) }
         }
         return true
@@ -553,13 +569,16 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         senseBatch.value = senseBatch.value + (k to SenseBatchState(0, targets.size - cached0, n, true, cached0, targets.size))
         senseJobs[k] = viewModelScope.launch {
             var out: app.yejian.english.ai.ConcurrentRunner.Outcome? = null
+            var errMsg: String? = null
             // 进度节流：高并发时每秒可能完成上百个词，界面最多约 10 次/秒刷新（最后一个一定刷新）
             var lastEmit = 0L
             try { out = lookup.runBatch(targets, n) { done, total -> val now = System.nanoTime()
                 if (done == 0 || done >= total || now - lastEmit >= 100_000_000L) { lastEmit = now; senseBatch.value = senseBatch.value + (k to SenseBatchState(done, total, n, true, cached0 + done, targets.size)) } } }
-            finally { val cached = lookup.countCached(targets)
-                senseBatch.value = senseBatch.value + (k to SenseBatchState(cached - cached0, targets.size - cached0, n, false, cached, targets.size, out?.failed ?: 0,
-                    out?.lastError?.let { e -> "有 " + out.failed + " 个词没解析成功：" + e + "。再点一次只补没成功的。" })) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) { errMsg = "一键语境义中断：" + (e.message ?: e.javaClass.simpleName)
+            } finally { val cached = lookup.countCached(targets)
+                val batchErr = errMsg ?: out?.lastError?.let { e -> "有 " + out.failed + " 个词没解析成功：" + e + "。再点一次只补没成功的。" }
+                senseBatch.value = senseBatch.value + (k to SenseBatchState(cached - cached0, targets.size - cached0, n, false, cached, targets.size, out?.failed ?: 0, batchErr)) }
         }
         return true
     }
@@ -653,7 +672,14 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val prefs = MutableStateFlow(ReadingPrefs())
     val retention = MutableStateFlow(0.9)
 
-    init { viewModelScope.launch { loadAll() }; viewModelScope.launch { loadBundledDict() }
+    init { viewModelScope.launch {
+            try { loadAll() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                android.util.Log.e("yejian", "loadAll failed", e)
+                writeError.value = "加载数据失败：" + (e.message ?: e.javaClass.simpleName) + "（数据可能未完全加载，请重试或导出备份）"
+            }
+        }; viewModelScope.launch { loadBundledDict() }
         // 后台预热 Keystore：提前解密已保存的密钥，点词 / 一键语境义时不再在主线程跨进程解密
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { (vault as? app.yejian.english.data.KeystoreVault)?.warm() } } }
 
@@ -662,7 +688,10 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
      * 先清全部内存状态（事件/草稿/排期/缓存/AI 配置/建议等），再以 loadAllSafe 的结果填充，
      * 恢复后旧数据不复活、不合并；kv 走 kvForStartup（排除 sense:），点词缓存分页补载。
      */
-    suspend fun loadAll() {
+    suspend fun loadAll() { repo.write { loadAllLocked() } }
+
+    /** loadAll 的实际工作：调用方已持有 Repository 写锁（与在途写串行化，避免加载期间旧写回写）。 */
+    private suspend fun loadAllLocked() {
         loaded.value = false
         // —— 全量重置（不合并旧状态）——
         translateJobs.values.forEach { it.cancel() }; translateJobs.clear()
@@ -695,7 +724,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         spaceBook.load(data.spaces); spaceBook.ensureDefault(System.currentTimeMillis())?.let { repo.saveSpace(it) }
         spaceBook.migrateDefaultName(System.currentTimeMillis())?.let { repo.saveSpace(it) } // 收件箱 → 默认书架（id 不变）
         articles.value = spaceBook.sanitize(data.articles)
-        articles.value.filter { a -> data.articles.firstOrNull { it.id == a.id }?.spaceId != a.spaceId }.forEach { repo.saveArticle(it) }
+        val byId = data.articles.associateBy { it.id }
+        articles.value.filter { a -> byId[a.id]?.spaceId != a.spaceId }.forEach { repo.saveArticle(it) }
         wordBook.load(data.words)
         val pendingSenses = kv["pending:senses"]?.let { raw -> runCatching {
             kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(PendingSense.serializer()), raw)
