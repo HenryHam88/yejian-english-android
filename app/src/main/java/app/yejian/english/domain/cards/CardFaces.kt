@@ -22,7 +22,7 @@ object CardFaceBuilder {
         val w = card.point.headword
         val entries = full?.definitions(w)?.takeIf { it.isNotEmpty() } ?: dict.lookup(w)
         val phonetic = full?.phonetic(w)?.takeIf { it.isNotBlank() } ?: entries.firstOrNull()?.phonetic.orEmpty()
-        val defs = entries.flatMap { en -> en.senses.map { (en.pos.ifBlank { "" }) to it.zh } }.filter { it.second.isNotBlank() }.distinct().take(6)
+        val defs = entries.flatMap { en -> en.senses.map { (en.pos.ifBlank { "" }) to it.zh } }.filter { it.second.isNotBlank() }.distinct() // 全部词性释义全显示，不截断（中34）
         val tags = buildList {
             full?.collins(w)?.takeIf { it > 0 }?.let { add("柯林斯 " + "★".repeat(it)) }
             if (full?.oxford(w) == true) add("牛津 3000")

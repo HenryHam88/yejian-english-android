@@ -19,7 +19,10 @@ class StatsTest {
         val s = StatsEngine(ev)
         val due = s.due(d1, d1); assertEquals(2, due.dueCards); assertEquals(1, due.relearnCount)
         val fr = s.firstRecall(d1, d1); assertEquals(1, fr.numerator); assertEquals(3, fr.denominator); assertTrue(fr.display.contains("样本不足")); assertEquals("基于自评", fr.note)
-        assertEquals(listOf("c1", "c2", "c3"), fr.evidence)
+        // 证据列表可读化：事件摘要而非裸 id（中32）
+        assertEquals(3, fr.evidence.size)
+        assertTrue(fr.evidence.all { it.contains("复习卡片") && it.contains(d1.toString()) }, fr.evidence.toString())
+        assertTrue(fr.evidence.none { it in setOf("c1", "c2", "c3", "e1") })
         assertEquals("暂无记录", s.newSentence(d1, d1).display)
     }
     @Test fun a42TranslationErrorRetestReading() {
@@ -55,5 +58,39 @@ class StatsTest {
         assertTrue(agg.display.startsWith("2/10（20%）")) // 不是 (100%+11%)/2
         assertEquals(LocalDate.of(2026, 12, 5) to d2, Ranges.of(StatRange.WEEK, d2))
         assertTrue(agg.accessibleText.contains("20%"))
+    }
+
+    @Test fun dueUsesRealDueCardsAndExcludesSubstitute() {
+        val ev = listOf(
+            StatEvent("e1", StatKind.CARD_REVIEW, "c1", d1, firstAttempt = true, selfRating = 3),
+            StatEvent("e2", StatKind.CARD_REVIEW, "c2", d1, firstAttempt = true, selfRating = 3, isSubstitute = true),
+            StatEvent("e3", StatKind.CARD_REVIEW, "c3", d1, relearn = true, selfRating = 1))
+        val s = StatsEngine(ev)
+        // 真到期集合含未复习的 c9：到期数以它为准，不拿复习过的冒充
+        val due = s.due(d1, d1, dueCardIds = listOf("c1", "c9"))
+        assertEquals(2, due.dueCards); assertEquals(1, due.completedCards); assertEquals(1, due.relearnCount)
+        assertEquals(1, s.firstRecall(d1, d1).denominator) // 替身事件排除
+    }
+    @Test fun dedupOrderIndependentAndGranularityStrict() {
+        val ev = listOf(
+            StatEvent("t1", StatKind.FIRST_DRAFT, "s1", d1, correct = true, granularity = "SENTENCE"),
+            StatEvent("t1", StatKind.FIRST_DRAFT, "s1", d1, correct = false, granularity = "SENTENCE"),
+            StatEvent("t2", StatKind.FIRST_DRAFT, "s2", d1, correct = true, granularity = null),
+            StatEvent("t3", StatKind.REVISION, "s1", d1, correct = true, granularity = "paragraph"))
+        val a = StatsEngine(ev); val b = StatsEngine(ev.reversed())
+        assertEquals(a.firstDraft(d1, d1, "SENTENCE").numerator, b.firstDraft(d1, d1, "SENTENCE").numerator)
+        assertEquals(1, a.firstDraft(d1, d1, "SENTENCE").denominator) // 粒度不明不混入分句
+        assertEquals(1, a.revisionFix(d1, d1, "PARAGRAPH").numerator)
+        assertEquals(0, a.revisionFix(d1, d1, "SENTENCE").denominator)
+    }
+    @Test fun fromLearningEventKeepsZoneGranularityRevision() {
+        val t = java.time.Instant.parse("2026-12-14T16:30:00Z").toEpochMilli() // 上海 12-15
+        val e = app.yejian.english.domain.events.LearningEvent("r1",
+            app.yejian.english.domain.events.EventType.TRANSLATION_REVISION, "s1", "art", false, false, false,
+            t, "Asia/Shanghai", true, null, granularity = "PARAGRAPH")
+        val se = StatEvent.fromLearningEvent(e, emptySet())!!
+        assertEquals(StatKind.REVISION, se.kind); assertEquals("PARAGRAPH", se.granularity)
+        assertEquals(java.time.LocalDate.of(2026, 12, 15), se.localDay)
+        assertTrue(se.summary().contains("逐段改译"))
     }
 }

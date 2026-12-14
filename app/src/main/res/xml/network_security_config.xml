@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 中31：默认禁止明文流量；仅本机回环例外（Ollama 等本地服务 http://127.0.0.1:11434）。
+     与代码侧 EndpointGuard.checkUrl 规则一致：明文 http 仅 127.0.0.1/localhost。
+     注：NSC domain 不支持 IPv6 字面量，::1 明文在系统层仍被禁（代码侧放行但系统拦截，属更严）。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

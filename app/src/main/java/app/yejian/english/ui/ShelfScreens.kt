@@ -66,7 +66,11 @@ fun ShelfHome(state: AppState, onImport: () -> Unit, onOpenSpace: (String) -> Un
     var describing by remember { mutableStateOf<Space?>(null) }
     var deleting by remember { mutableStateOf<Space?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(toast) { if (toast != null) { kotlinx.coroutines.delay(3000); toast = null } }
     val now = System.currentTimeMillis()
+    val hits by produceState(emptyList<app.yejian.english.domain.space.SearchHit>(), q, articles) {
+        if (q.isBlank()) { value = emptyList() } else { kotlinx.coroutines.delay(150)
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Shelf.search(articles, q) } } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val cols = if (maxWidth >= 600.dp) 2 else 1
         LazyColumn(Modifier.fillMaxSize()) {
@@ -81,7 +85,6 @@ fun ShelfHome(state: AppState, onImport: () -> Unit, onOpenSpace: (String) -> Un
                 toast?.let { Caption(it, Modifier.padding(top = 8.dp)) }
             }
             if (q.isNotBlank()) {
-                val hits = Shelf.search(articles, q)
                 item { Text(if (hits.isEmpty()) "没有找到匹配的文章" else "在所有空间中找到 " + hits.size + " 篇", style = MaterialTheme.typography.labelLarge, color = c.text2, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)) }
                 items(hits, key = { "hit:" + it.article.id }) { h ->
                     Spacer(Modifier.height(8.dp))
@@ -122,7 +125,7 @@ fun ShelfHome(state: AppState, onImport: () -> Unit, onOpenSpace: (String) -> Un
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 14.dp)) {
                         Text("学习空间", style = MaterialTheme.typography.labelLarge, color = c.text2)
-                        HelpTooltipIcon("把文章按目的分开放：考研、工作、兴趣……新文章默认进「默认书架」。卡片去重与 FSRS 复习进度是全局的，跨空间同一个考点只会有一张卡。删除空间不会删除文章，文章会回到收件箱。", "学习空间", Modifier.offset(x = (-6).dp))
+                        HelpTooltipIcon("把文章按目的分开放：考研、工作、兴趣……新文章默认进「默认书架」。卡片去重与 FSRS 复习进度是全局的，跨空间同一个考点只会有一张卡。删除空间不会删除文章，文章会回到默认书架。", "学习空间", Modifier.offset(x = (-6).dp))
                     }
                 }
                 items(sums.chunked(cols), key = { row -> row.joinToString { it.space.id } }) { row ->
@@ -184,7 +187,7 @@ fun SpaceCard(s: ShelfSummary, now: Long, modifier: Modifier, onClick: () -> Uni
         }
         Column(Modifier.padding(end = 12.dp)) {
             Spacer(Modifier.height(12.dp))
-            Text(s.articleCount.toString() + " 篇 · 已完成 " + s.completed + " · 学习中 " + s.inProgress, style = MaterialTheme.typography.bodyMedium)
+            Text(s.articleCount.toString() + " 篇文章 · 已完成 " + s.completed + " 篇 · 学习中 " + s.inProgress + " 篇", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(8.dp)); ThinProgress(s.progress, height = 3.dp)
             Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (s.dueCardCount > 0) s.dueCardCount.toString() + " 张待复习" else "暂无待复习", style = MaterialTheme.typography.labelLarge, color = if (s.dueCardCount > 0) c.text else c.text2, modifier = Modifier.weight(1f))
@@ -198,9 +201,11 @@ fun SpaceCard(s: ShelfSummary, now: Long, modifier: Modifier, onClick: () -> Uni
 @Composable
 fun SpaceEditDialog(title: String, name: String, desc: String, showDesc: Boolean, nameEditable: Boolean = true, onDismiss: () -> Unit, onSave: (String, String) -> String?) {
     val c = LocalYejian.current
-    var n by remember { mutableStateOf(name) }; var d by remember { mutableStateOf(desc) }; var err by remember { mutableStateOf<String?>(null) }
+    var n by remember(title, name) { mutableStateOf(name) }; var d by remember(title, desc) { mutableStateOf(desc) }; var err by remember(title, name) { mutableStateOf<String?>(null) }
     AlertDialog(onDismiss, containerColor = c.surface, title = { Text(title) }, text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (nameEditable) OutlinedTextField(n, { n = it; err = null }, label = { Text("名称（最多 20 字）") }, singleLine = true, modifier = Modifier.fillMaxWidth()) else Text(name, style = MaterialTheme.typography.titleMedium)
+        if (nameEditable) OutlinedTextField(n, { n = it.take(20); err = null }, label = { Text("空间名称") },
+            supportingText = { Text(n.length.toString() + " / 20 字" + if (title == "新建空间") " · 文章之后可随时移动到这个空间" else "") },
+            singleLine = true, modifier = Modifier.fillMaxWidth()) else Text(name, style = MaterialTheme.typography.titleMedium)
         if (showDesc) OutlinedTextField(d, { d = it; err = null }, label = { Text("说明（可选）") }, modifier = Modifier.fillMaxWidth())
         err?.let { Warn(it) } } },
         confirmButton = { YButton("保存", kind = ButtonKind.PRIMARY, compact = true, enabled = !nameEditable || n.isNotBlank()) { err = onSave(n, d) } },
@@ -229,10 +234,13 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
     var deletingIds by remember { mutableStateOf<Set<String>?>(null) }
     var sortMenu by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(toast) { if (toast != null) { kotlinx.coroutines.delay(3000); toast = null } }
     fun exitSelect() { selecting = false; selected = emptySet() }
     BackHandler { if (selecting) exitSelect() else onBack() }
     val inSpace = if (isAll) articles else articles.filter { it.spaceId == spaceId }
-    val searched = if (q.isBlank()) inSpace else Shelf.search(inSpace, q).map { it.article }
+    val searched by produceState(inSpace, q, inSpace) {
+        value = if (q.isBlank()) inSpace else { kotlinx.coroutines.delay(150)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Shelf.search(inSpace, q).map { it.article } } } }
     val shown = Shelf.sort(Shelf.filter(searched, status), sort)
     selected = selected.filter { id -> inSpace.any { it.id == id } }.toSet()
     val due = remember(articles, v, spaceId) { state.dueCount(if (isAll) null else inSpace.map { it.id }.toSet()) }
@@ -304,7 +312,7 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
             Text(when (s) { ReadingStatus.UNREAD -> "还没开始读"; ReadingStatus.IN_PROGRESS -> "正在读、记、译"; ReadingStatus.COMPLETED -> "这篇已经学完" }, style = MaterialTheme.typography.bodyMedium, color = c.text2) } } } },
         confirmButton = {}, dismissButton = { GhostButton("取消") { statusFor = null } }) }
     deletingIds?.let { ids -> AlertDialog({ deletingIds = null }, containerColor = c.surface, title = { Text("确定删除选中的 " + ids.size + " 篇文章？") },
-        text = { Text("文章正文与阅读进度会被删除，且无法撤销。已制作的闪卡与复习记录是全局的，会保留在词库中。") },
+        text = { Text("文章正文与阅读进度会被删除，且无法撤销。已制作的闪卡、复习记录与生词标记是全局的，会保留；该文的翻译草稿与译文缓存不会随之清理。") },
         confirmButton = { DestructiveButton("删除 " + ids.size + " 篇") { val n = state.deleteArticles(ids); deletingIds = null; toast = "已删除 " + n + " 篇"; exitSelect() } },
         dismissButton = { GhostButton("取消") { deletingIds = null } }) }
 }

@@ -119,6 +119,37 @@ class HamParityTest {
         assertEquals("official", WebTools.resolveDeepSeekKey("", null, "official"))
         assertEquals("official", WebTools.resolveDeepSeekKey("", "https://api.deepseek.com", "official"))
         assertEquals("", WebTools.resolveDeepSeekKey("", "https://other.com/v1", "official"))
+        // S5 绕过用例：仿冒域名 / http / 非标端口 / 子域名后缀都不是官方，不得复用官方密钥
+        for (evil in listOf("https://evildeepseek.com", "https://evildeepseek.com/v1", "https://api.deepseek.com.evil.com",
+            "https://deepseek.com.evil.com", "http://api.deepseek.com", "https://api.deepseek.com:8443",
+            "https://api.deepseek.com@evil.com", "https://sub.api.deepseek.com"))
+            assertEquals("", WebTools.resolveDeepSeekKey("", evil, "official"), evil)
+        assertTrue(WebTools.isOfficialDeepSeekBase("https://api.deepseek.com/v1"))
+        assertFalse(WebTools.isOfficialDeepSeekBase("https://evildeepseek.com/v1"))
+    }
+
+    @Test fun errorRedactionCoversPasswordUserinfoAndKeyFormats() {
+        val cases = listOf(
+            "login failed password=hunter2secret" to "hunter2secret",
+            "POST https://user:p4ssw0rd@relay.example.com/v1 failed" to "p4ssw0rd",
+            "key is sk-1234567890abcdef" to "sk-1234567890abcdef",
+            "aws AKIAIOSFODNN7EXAMPLE denied" to "AKIAIOSFODNN7EXAMPLE",
+            "google AIzaSyD12345678901234567890123456789012 invalid" to "AIzaSyD12345678901234567890123456789012",
+            "token ghp_1234567890123456789012345678901234" to "ghp_1234567890123456789012345678901234",
+            "Authorization: Bearer abcdef1234567890" to "abcdef1234567890",
+            "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturepart" to "eyJhbGciOiJIUzI1NiJ9",
+            "{\"api_key\":\"supersecretvalue\"}" to "supersecretvalue",
+            "client_secret=shhh-do-not-leak" to "shhh-do-not-leak",
+        )
+        for ((input, secret) in cases) {
+            val out = ChannelTestError.summarizeDetail(input)!!
+            assertFalse(out.contains(secret), input + " -> " + out)
+            assertTrue(out.contains("[REDACTED]"), input + " -> " + out)
+        }
+        // 服务端 body 原样进 UI 的路径（ConnTest.detail / WebTools.statusError）同样脱敏
+        assertFalse(ConnTest.detail("{\"error\":{\"message\":\"bad password=hunter2secret\"}}").contains("hunter2secret"))
+        val e = WebTools.statusError("svc", 500, "boom password=hunter2secret sk-1234567890abcdef")
+        assertFalse(e.message!!.contains("hunter2secret")); assertFalse(e.body.contains("sk-1234567890abcdef"))
     }
 
     @Test fun htmlAndUrlSafety() {
@@ -130,6 +161,18 @@ class HamParityTest {
             assertThrows(WebToolError::class.java, { WebTools.assertPublicHttpUrl(bad) }, bad)
         assertThrows(WebToolError::class.java) { WebTools.assertPublicHttpUrl("ftp://example.com") }
         assertEquals("example.com", WebTools.assertPublicHttpUrl("https://example.com/a").host)
+        // 中30 SSRF 绕过用例：尾点 localhost、异形 IPv4、IPv4-mapped IPv6、保留/组播/文档段、内网后缀
+        for (bad in listOf("http://localhost./x", "http://sub.localhost./", "http://2130706433/", "http://0x7f000001/",
+            "http://0177.0.0.1/", "http://[::ffff:127.0.0.1]/", "http://[0:0:0:0:0:ffff:7f00:1]/", "http://[::1]/",
+            "http://[fe80::1]/", "http://[fd00::1]/", "http://[ff02::1]/", "http://[2001:db8::1]/",
+            "http://198.18.0.1/", "http://224.0.0.1/", "http://240.0.0.1/", "http://169.254.169.254/latest/meta-data/",
+            "http://100.64.0.1/", "http://172.31.255.255/", "http://nas.internal/", "http://router.home.arpa/",
+            "http://[64:ff9b::a9fe:a9fe]/", "http://0.0.0.0/"))
+            assertThrows(WebToolError::class.java, { WebTools.assertPublicHttpUrl(bad) }, bad)
+        // 公网地址（含尾点域名、公网 IP）放行
+        assertEquals("example.com.", WebTools.assertPublicHttpUrl("https://example.com./a").host)
+        assertEquals("8.8.8.8", WebTools.assertPublicHttpUrl("https://8.8.8.8/a").host)
+        assertFalse(WebTools.isNonPublicIpLiteral("8.8.8.8")); assertTrue(WebTools.isNonPublicIpLiteral("::ffff:10.0.0.1"))
         val (txt, cut) = WebTools.truncateText("x".repeat(25_000)); assertTrue(cut); assertTrue(txt.contains("已截断"))
         assertEquals(128, WebTools.clampQuery("y".repeat(300)).length)
     }

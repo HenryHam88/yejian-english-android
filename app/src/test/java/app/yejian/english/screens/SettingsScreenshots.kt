@@ -20,6 +20,7 @@ import app.yejian.english.ui.theme.LocalYejian
 import app.yejian.english.ui.theme.YejianTheme
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,7 +49,13 @@ class SettingsScreenshots {
         return s
     }
 
-    private fun shoot(name: String, dark: Boolean, tested: Boolean = false, action: () -> Unit = {}, content: @androidx.compose.runtime.Composable (AppState) -> Unit) {
+    private fun assertTexts(vararg texts: String) {
+        for (t in texts) assertTrue("missing node text: $t",
+            rule.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    private fun shoot(name: String, dark: Boolean, tested: Boolean = false, action: () -> Unit = {},
+                      checks: Array<String> = emptyArray(), content: @androidx.compose.runtime.Composable (AppState) -> Unit) {
         val s = state()
         if (tested) {
             val pid = s.aiBook.providers.first().id
@@ -61,22 +68,24 @@ class SettingsScreenshots {
         }
         rule.setContent { YejianTheme(dark) { androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = LocalYejian.current.bg, contentColor = LocalYejian.current.text) { content(s) } } }
         rule.waitForIdle(); action(); rule.waitForIdle()
+        assertTexts(*checks)
         val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
+        assertTrue("screenshot bitmap empty", bmp.width > 0 && bmp.height > 0)
         val dir = File("../screenshots").apply { mkdirs() }
         File(dir, name + (if (dark) "-dark" else "-light") + ".png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    @Test fun settingsLight() = shoot("settings", false) { SettingsScreen(it) }
-    @Test fun settingsDark() = shoot("settings", true) { SettingsScreen(it) }
-    @Test fun aiModelsLight() = shoot("ai-models", false) { AiModelsScreen(it) {} }
-    @Test fun aiModelsDark() = shoot("ai-models", true) { AiModelsScreen(it) {} }
+    @Test fun settingsLight() = shoot("settings", false, checks = arrayOf("设置", "AI 模型", "数据与备份")) { SettingsScreen(it) }
+    @Test fun settingsDark() = shoot("settings", true, checks = arrayOf("设置", "AI 模型")) { SettingsScreen(it) }
+    @Test fun aiModelsLight() = shoot("ai-models", false, checks = arrayOf("AI 模型", "添加服务商")) { AiModelsScreen(it) {} }
+    @Test fun aiModelsDark() = shoot("ai-models", true, checks = arrayOf("AI 模型", "添加服务商")) { AiModelsScreen(it) {} }
     private val openConcurrency = { rule.onAllNodesWithText("调整")[0].performClick(); Unit }
-    @Test fun aiModelsConcurrencyLight() = shoot("ai-models-concurrency", false, action = openConcurrency) { AiModelsScreen(it) {} }
-    @Test fun aiModelsConcurrencyDark() = shoot("ai-models-concurrency", true, action = openConcurrency) { AiModelsScreen(it) {} }
-    @Test fun aiModelsTestedLight() = shoot("ai-models-tested", false, true) { AiModelsScreen(it) {} }
-    @Test fun aiModelsTestedDark() = shoot("ai-models-tested", true, true) { AiModelsScreen(it) {} }
-    @Test fun importUrlLight() = shoot("import-url", false) { app.yejian.english.ui.ImportScreen(it, "inbox", {}, app.yejian.english.ui.ImportMode.URL, "https://www.bbc.com/future/article/sleep") {} }
-    @Test fun importUrlDark() = shoot("import-url", true) { app.yejian.english.ui.ImportScreen(it, "inbox", {}, app.yejian.english.ui.ImportMode.URL, "https://www.bbc.com/future/article/sleep") {} }
-    @Test fun ocrLight() = shoot("ocr", false) { OcrSettingsScreen(it) {} }
-    @Test fun ocrDark() = shoot("ocr", true) { OcrSettingsScreen(it) {} }
+    @Test fun aiModelsConcurrencyLight() = shoot("ai-models-concurrency", false, action = openConcurrency, checks = arrayOf("并发")) { AiModelsScreen(it) {} }
+    @Test fun aiModelsConcurrencyDark() = shoot("ai-models-concurrency", true, action = openConcurrency, checks = arrayOf("并发")) { AiModelsScreen(it) {} }
+    @Test fun aiModelsTestedLight() = shoot("ai-models-tested", false, true, checks = arrayOf("连接正常")) { AiModelsScreen(it) {} }
+    @Test fun aiModelsTestedDark() = shoot("ai-models-tested", true, true, checks = arrayOf("连接正常")) { AiModelsScreen(it) {} }
+    @Test fun importUrlLight() = shoot("import-url", false, checks = arrayOf("导入文章", "网页链接")) { app.yejian.english.ui.ImportScreen(it, "inbox", {}, app.yejian.english.ui.ImportMode.URL, "https://www.bbc.com/future/article/sleep") {} }
+    @Test fun importUrlDark() = shoot("import-url", true, checks = arrayOf("导入文章", "网页链接")) { app.yejian.english.ui.ImportScreen(it, "inbox", {}, app.yejian.english.ui.ImportMode.URL, "https://www.bbc.com/future/article/sleep") {} }
+    @Test fun ocrLight() = shoot("ocr", false, checks = arrayOf("文档解析", "每批页数")) { OcrSettingsScreen(it) {} }
+    @Test fun ocrDark() = shoot("ocr", true, checks = arrayOf("文档解析", "每批页数")) { OcrSettingsScreen(it) {} }
 }

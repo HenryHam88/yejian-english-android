@@ -115,13 +115,13 @@ fun <T> SegmentedControl(options: List<Pair<T, String>>, selected: T, onSelect: 
         if (maxWidth != Dp.Infinity && idx >= 0) {
             val w = maxWidth / n
             val x by animateDpAsState(w * idx, spring(dampingRatio = 0.85f, stiffness = 520f), label = "seg")
-            Box(Modifier.offset(x = x).width(w).height(42.dp).shadow(1.5.dp, thumb, clip = false).clip(thumb).background(c.raised).border(0.5.dp, c.line, thumb))
+            Box(Modifier.offset(x = x).width(w).height(48.dp).shadow(1.5.dp, thumb, clip = false).clip(thumb).background(c.raised).border(0.5.dp, c.line, thumb))
         }
         Row(Modifier.fillMaxWidth()) {
             options.forEach { (v, label) ->
                 val sel = v == selected
                 val fg by animateColorAsState(if (sel) c.text else c.text2, label = "segFg")
-                Box(Modifier.weight(1f).height(42.dp).clip(thumb).clickable(remember { MutableInteractionSource() }, indication = null) { onSelect(v) }
+                Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(thumb).clickable(remember { MutableInteractionSource() }, indication = null) { onSelect(v) }
                     .semantics { role = Role.Tab; this.selected = sel }, contentAlignment = Alignment.Center) {
                     Text(label, style = TextStyle(fontSize = 14.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, lineHeight = 20.sp), color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -144,8 +144,11 @@ fun HelpTooltipIcon(text: String, title: String? = null, modifier: Modifier = Mo
         Box(Modifier.size(18.dp).clip(CircleShape).background(if (open) c.track else Color.Transparent).border(1.dp, c.text2.copy(alpha = 0.45f), CircleShape), contentAlignment = Alignment.Center) {
             Text("?", style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, lineHeight = 12.sp), color = c.text2)
         }
-        if (open) Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, with(density) { 40.dp.roundToPx() }), onDismissRequest = { open = false },
-            properties = PopupProperties(focusable = true)) {
+        // 定位：优先锚点下方，下方空间不足（会压住下方按钮/超出屏幕）时翻到上方；
+        // 非 focusable + dismissOnClickOutside：点外部既关弹窗又穿透到下层按钮，不吞第一下点击。
+        if (open) Popup(popupPositionProvider = remember(density) { FlipPopupPositionProvider(with(density) { 52.dp.roundToPx() }) },
+            onDismissRequest = { open = false },
+            properties = PopupProperties(focusable = false, dismissOnBackPress = true, dismissOnClickOutside = true)) {
             val shape = RoundedCornerShape(12.dp)
             Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).widthIn(max = 288.dp)
                 .shadow(14.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.18f))
@@ -166,5 +169,23 @@ fun LabelWithHelp(label: String, help: String?, modifier: Modifier = Modifier, s
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = style)
         if (help != null) HelpTooltipIcon(help, label, Modifier.offset(x = (-6).dp))
+    }
+}
+
+
+/** 说明弹窗定位：下方放得下放下方，否则翻到锚点上方；水平夹在窗口内。 */
+private class FlipPopupPositionProvider(private val gapPx: Int) : androidx.compose.ui.window.PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize): IntOffset {
+        val belowY = anchorBounds.top + gapPx
+        val aboveY = anchorBounds.top - popupContentSize.height - 4
+        val y = when {
+            belowY + popupContentSize.height <= windowSize.height -> belowY
+            aboveY >= 0 -> aboveY
+            else -> (windowSize.height - popupContentSize.height).coerceAtLeast(0)
+        }
+        val x = (anchorBounds.left + anchorBounds.width / 2 - popupContentSize.width / 2)
+            .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+        return IntOffset(x, y)
     }
 }

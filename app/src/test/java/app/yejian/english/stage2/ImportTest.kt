@@ -100,28 +100,26 @@ class ImportTest {
         assertTrue(DocxParser.parse(docx("<w:document><w:body><w:p/></w:body></w:document>"), "img.docx") is DocParseResult.Failed)
         assertTrue(DocxParser.parse("garbage".toByteArray(), "x.docx") is DocParseResult.Failed)
     }
-    @Test fun batchProgressCancelResume() = runTest {
-        val bp = BatchProgress(10, 3); var calls = 0
-        bp.run { r -> calls++; if (calls == 2) { bp.cancel(); false } else true }
-        assertEquals(listOf(0..2), bp.ranges(BatchProgress.St.DONE)); assertEquals(listOf(3..5), bp.ranges(BatchProgress.St.FAILED)); assertEquals(listOf(6..9), bp.ranges(BatchProgress.St.PENDING))
-        assertEquals(listOf(0, 1, 2), bp.confirmedReadable())
-        bp.run { true }; assertEquals(listOf(0..9), bp.ranges(BatchProgress.St.DONE))
-    }
     @Test fun duplicateImportDetected() {
         val f = DuplicateDetector.fingerprint(listOf("Hello  World."))
         assertEquals("a1", DuplicateDetector.find(mapOf("a1" to f), listOf("hello world.")))
         assertNull(DuplicateDetector.find(mapOf("a1" to f), listOf("Other.")))
     }
-    @Test fun a04SplitAndEditAfterMergeKeepsTrace() {
+    @Test fun a04EditKeepsTraceAndColumnOrderWired() {
         assertEquals(1, SentenceSplitter.split("Dr. Lee said pay rose 3.5% this year.").size)
         var a = ArticleFactory.create("a", "t", listOf("The talks broke down. Neither side ruled out another meeting."), false, 0)
         val (s1, s2) = a.current.segments
         val cardAnchor = SpanAnchor(s2.id, 0, 7, 1)
-        a = ArticleEditor.merge(a, s1.id, s2.id)
         a = ArticleEditor.editText(a, s1.id, a.current.segments[0].text.replace("talks", "negotiations"))
         val m = ArticleEditor.remap(a, cardAnchor, "Neither")!!
         assertEquals("Neither", a.current.segment(m.segmentId)!!.text.substring(m.start, m.end))
-        assertEquals(4, a.versions.size.let { it + 1 }) // v1 + merge + edit = 3 versions
+        assertEquals(2, a.versions.size) // v1 + edit
         assertNotNull(a.versions.first { it.versionNo == 1 }.segment(s2.id)) // 旧版本仍可追溯
+        // 双栏顺序已接进 SourcePage.orderedText / OcrPlanner.merge
+        val page = SourcePage(1, longText, blocks = listOf(TextBlock("R1", 1, 0f), TextBlock("L1", 0, 0f)))
+        assertEquals("L1\nR1", page.orderedText)
+        assertEquals("L1\nR1", OcrPlanner.merge(listOf(page), emptyMap()).single().second)
+        // docx 超限拒绝
+        assertTrue(DocxParser.parse(ByteArray(DocxParser.MAX_BYTES + 1), "big.docx") is DocParseResult.Failed)
     }
 }

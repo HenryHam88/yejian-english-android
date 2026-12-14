@@ -107,20 +107,6 @@ object ThinkingChoices {
     }
 }
 
-/** 已添加模型列表的纯逻辑（多选添加 / 切换 / 移除）。 */
-object ModelList {
-    fun all(c: ServiceConfig): List<String> = (c.addedModels + listOfNotNull(c.model.takeIf { it.isNotBlank() })).distinct()
-    /** 多选结果即新列表：勾选的保留、取消勾选的移除；当前模型不在列表时改用第一个。 */
-    fun applySelection(c: ServiceConfig, selected: List<String>): ServiceConfig {
-        val list = selected.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        val active = if (c.model in list || list.isEmpty()) c.model else list.first()
-        return c.copy(addedModels = list, model = active)
-    }
-    fun add(c: ServiceConfig, id: String): ServiceConfig { val m = id.trim(); if (m.isEmpty()) return c; return c.copy(addedModels = (all(c) + m).distinct(), model = m) }
-    fun switchTo(c: ServiceConfig, id: String): ServiceConfig = c.copy(model = id, addedModels = (all(c) + id).distinct())
-    fun remove(c: ServiceConfig, id: String): ServiceConfig { val left = all(c) - id; return c.copy(addedModels = left, model = if (c.model == id) left.firstOrNull().orEmpty() else c.model) }
-}
-
 /** 思考模式参数映射：跟随时省略；关闭时不发强度。 */
 object ThinkingParams {
     fun map(mode: ThinkingMode, effort: String?): Map<String, Any> = when (mode) {
@@ -159,7 +145,7 @@ class AiConfigCenter {
         listOfNotNull(oneOff, task?.let { taskDefault[it] }, capabilityDefault[cap], configs.values.firstOrNull { it.capability == cap && it.enabled }?.id)
             .firstNotNullOfOrNull { configs[it]?.takeIf { c -> c.enabled && c.capability == cap } }
 
-    fun copyAddress(fromId: String, newId: String, cap: Capability): ServiceConfig { val f = configs[fromId]!!; val c = f.copy(id = newId, capability = cap, name = f.name + " 副本"); upsert(c); return c }
+    fun copyAddress(fromId: String, newId: String, cap: Capability): ServiceConfig { val f = configs[fromId] ?: throw ConfigException("配置不存在：$fromId"); val c = f.copy(id = newId, capability = cap, name = f.name + " 副本"); upsert(c); return c }
 
     fun editDraft(c: ServiceConfig) { drafts[c.id] = c }
     fun draft(id: String) = drafts[id]

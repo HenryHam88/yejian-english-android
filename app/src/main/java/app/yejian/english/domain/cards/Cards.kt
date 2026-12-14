@@ -137,17 +137,47 @@ data class DedupPlan(val items: List<PlanItem>) {
     val preview get() = "新建 $newCount · 复用 $reuseCount · 待判断 $pendingCount"
 }
 
-data class BatchResult(val batchId: String, val created: List<String>, val reusedLinks: List<Pair<String, Occurrence>>, val failed: List<String>)
+/** 待确认义项的落盘模型：制卡时义项未定不建卡，但必须可持久化、可列出、可在确认后转正，禁止静默消失（中4）。 */
+@Serializable
+data class PendingSense(
+    val id: String,
+    val point: TestPoint,
+    val senseZh: String,
+    val occurrences: List<Occurrence>,
+    val mode: CardMode,
+    val batchId: String,
+    val isDemo: Boolean = false,
+)
+
+data class BatchResult(
+    val batchId: String,
+    val created: List<String>,
+    val reusedLinks: List<Pair<String, Occurrence>>,
+    val failed: List<String>,
+    /** 本批产生的待确认义项（已落盘模型，调用方须持久化并向用户报数）。 */
+    val pending: List<PendingSense> = emptyList(),
+) {
+    val pendingCount: Int get() = pending.size
+    /** 制卡报数：新建/复用/待确认/失败四数齐全，待确认不再静默消失。 */
+    val summary: String get() = "新建 ${created.size} · 复用 ${reusedLinks.map { it.first }.distinct().size} · 待确认 $pendingCount · 失败 ${failed.size}"
+}
 
 /** 跨篇去重与批量制卡：幂等、单条重试、本批撤销（不动旧卡历史）。 */
-class CardBook(initial: List<StoredCard> = emptyList()) {
+class CardBook(
+    initial: List<StoredCard> = emptyList(),
+    initialPending: List<PendingSense> = emptyList(),
+    private val idGen: () -> String = { "c_" + java.util.UUID.randomUUID().toString() },
+) {
     val cards = LinkedHashMap<String, StoredCard>().apply { initial.forEach { put(it.id, it) } }
     private val batches = HashMap<String, BatchResult>()
-    /** 待确认义项的收词（不建卡，等用户在原文确认义项）。 */
-    val pending = LinkedHashMap<String, Candidate>()
-    private var n = cards.size
+    /** 待确认义项（落盘模型 PendingSense；不建卡，等用户确认义项后 resolvePending 转正）。 */
+    val pending = LinkedHashMap<String, PendingSense>().apply { initialPending.forEach { put(it.id, it) } }
+    fun pendingList(): List<PendingSense> = pending.values.toList()
 
-    fun plan(selected: List<Candidate>, mode: CardMode): DedupPlan = DedupPlan(selected.map { c ->
+    /** 删卡。ID 为 UUID，删卡后新建绝不与旧卡碰撞覆盖（S6）。 */
+    fun deleteCard(cardId: String): Boolean = cards.remove(cardId) != null
+
+    fun plan(selected: List<Candidate>, mode: CardMode): DedupPlan = DedupPlan(selected.distinctBy { it.point.key }.map { c ->
         val same = cards.values.firstOrNull { it.point == c.point && it.mode == mode && !it.excluded }
         when {
             c.ambiguous || c.point.senseId == null -> PlanItem(c, PlanAction.PENDING)
@@ -156,19 +186,30 @@ class CardBook(initial: List<StoredCard> = emptyList()) {
         }
     })
 
-    fun commit(batchId: String, plan: DedupPlan, mode: CardMode, failKeys: Set<String> = emptySet()): BatchResult {
+    /**
+     * 提交制卡。[isDemo] 必须由调用方按来源文章传入（示例文制卡为 true），新建卡与待确认项都带真标记（中5）；
+     * 调用点：AppState.commitCards 已有 isDemo 参数，须透传到这里（A 批接线）。
+     */
+    fun commit(batchId: String, plan: DedupPlan, mode: CardMode, failKeys: Set<String> = emptySet(), isDemo: Boolean = false): BatchResult {
         batches[batchId]?.let { return it } // 幂等：重复提交返回同一结果
         val created = mutableListOf<String>(); val links = mutableListOf<Pair<String, Occurrence>>(); val failed = mutableListOf<String>()
+        val pend = mutableListOf<PendingSense>()
         for (item in plan.items) {
             if (item.candidate.point.key in failKeys) { failed += item.candidate.point.key; continue }
             when (item.action) {
-                PlanAction.NEW -> { val id = "c" + (++n); cards[id] = StoredCard(id, item.candidate.point, mode, item.candidate.senseZh, item.candidate.occurrences, batchId); created += id }
+                PlanAction.NEW -> { val id = idGen(); cards[id] = StoredCard(id, item.candidate.point, mode, item.candidate.senseZh, item.candidate.occurrences, batchId, isDemo = isDemo); created += id }
                 PlanAction.REUSE -> { val old = cards[item.existingCardId]!!; val add = item.candidate.occurrences.filter { it !in old.occurrences }
                     cards[old.id] = old.copy(occurrences = old.occurrences + add); add.forEach { links += old.id to it } }
-                PlanAction.PENDING -> pending[batchId + "|" + item.candidate.point.key] = item.candidate
+                PlanAction.PENDING -> {
+                    // 同考点同考法已有待确认项则复用并合并出处，不重复堆积
+                    val exist = pending.values.firstOrNull { it.point == item.candidate.point && it.mode == mode }
+                    val rec = if (exist != null) exist.copy(occurrences = (exist.occurrences + item.candidate.occurrences).distinct())
+                        else PendingSense("p_" + java.util.UUID.randomUUID().toString(), item.candidate.point, item.candidate.senseZh, item.candidate.occurrences, mode, batchId, isDemo)
+                    pending[rec.id] = rec; if (pend.none { it.id == rec.id }) pend += rec
+                }
             }
         }
-        return BatchResult(batchId, created, links, failed).also { batches[batchId] = it }
+        return BatchResult(batchId, created, links, failed, pend).also { batches[batchId] = it }
     }
 
     fun retry(batchId: String, plan: DedupPlan, mode: CardMode, key: String): BatchResult {
@@ -177,7 +218,7 @@ class CardBook(initial: List<StoredCard> = emptyList()) {
         val sub = DedupPlan(plan.items.filter { it.candidate.point.key == key })
         batches.remove(batchId)
         val r = commit("$batchId#retry", sub, mode)
-        val merged = BatchResult(batchId, prev.created + r.created, prev.reusedLinks + r.reusedLinks, prev.failed - key)
+        val merged = BatchResult(batchId, prev.created + r.created, prev.reusedLinks + r.reusedLinks, prev.failed - key, (prev.pending + r.pending).distinctBy { it.id })
         batches.remove("$batchId#retry"); batches[batchId] = merged
         return merged
     }
@@ -186,9 +227,28 @@ class CardBook(initial: List<StoredCard> = emptyList()) {
     fun undo(batchId: String) {
         val b = batches.remove(batchId) ?: return
         b.created.forEach { cards.remove(it) }
-        pending.keys.filter { it.startsWith("$batchId|") }.forEach { pending.remove(it) }
+        b.pending.forEach { pending.remove(it.id) }
         b.reusedLinks.forEach { (id, occ) -> cards[id]?.let { c -> cards[id] = c.copy(occurrences = c.occurrences - occ) } }
     }
+
+    /**
+     * 待确认义项转正：用户确认义项后建卡（已有同考点同考法卡则合并出处复用），并移除待确认项。
+     * 返回转正后的卡；pendingId 不存在返回 null。调用方须持久化返回卡并删除待确认记录。
+     */
+    fun resolvePending(pendingId: String, senseId: String, senseZh: String? = null): StoredCard? {
+        val p = pending.remove(pendingId) ?: return null
+        val point = p.point.copy(senseId = senseId)
+        val same = cards.values.firstOrNull { it.point == point && it.mode == p.mode && !it.excluded }
+        if (same != null) {
+            val merged = same.copy(occurrences = (same.occurrences + p.occurrences).distinct())
+            cards[same.id] = merged; return merged
+        }
+        val id = idGen()
+        return StoredCard(id, point, p.mode, senseZh ?: p.senseZh, p.occurrences, p.batchId, isDemo = p.isDemo).also { cards[id] = it }
+    }
+
+    /** 放弃一条待确认义项。 */
+    fun discardPending(pendingId: String): Boolean = pending.remove(pendingId) != null
 
     /** 排除旧项：本次不再把该旧卡视为复用目标。 */
     fun excludeOld(cardId: String) { cards[cardId]?.let { cards[cardId] = it.copy(excluded = true) } }

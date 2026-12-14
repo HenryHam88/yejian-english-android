@@ -58,7 +58,3 @@ class FakeTranslationAi(var mode: FakeMode = FakeMode.NORMAL) : TranslationAi {
     }
     override suspend fun reference(source: String): String = "【测试替身参考译文】" + source.take(40)
 }
-
-class FakeRankAi : CardRankAi {
-    override suspend fun rank(candidateKeys: List<String>, articleText: String) = candidateKeys.filter { it.contains(' ') || it.startsWith("address") || it.startsWith("neither") }
-}

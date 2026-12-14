@@ -85,4 +85,41 @@ class VocabTest {
         val (rows, _) = WordListParser.rowsFromText("@@@ ### !!!\n??? ***\nfoo bar baz qux quux corge grault")
         assertTrue(WordListParser.preview(rows, "space", emptyList()).suggestAi)
     }
+
+    @Test fun xlsxMultiSheetAndColumnCap() {
+        val bo = ByteArrayOutputStream()
+        ZipOutputStream(bo).use { z ->
+            z.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
+            z.write("<worksheet><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>alpha</t></is></c><c r=\"ZZZZ1\" t=\"inlineStr\"><is><t>evil</t></is></c></row></sheetData></worksheet>".toByteArray()); z.closeEntry()
+            z.putNextEntry(ZipEntry("xl/worksheets/sheet2.xml"))
+            z.write("<worksheet><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>beta</t></is></c></row></sheetData></worksheet>".toByteArray()); z.closeEntry()
+        }
+        val sheets = XlsxReader.sheets(bo.toByteArray())
+        assertEquals(2, sheets.size) // 多 sheet 全读，不再只读 sheet1
+        assertEquals(listOf(listOf("alpha")), sheets[0]) // 超列上限的 ZZZZ 列被跳过，不溢出
+        assertEquals(listOf(listOf("alpha"), listOf("beta")), XlsxReader.rows(bo.toByteArray()))
+        assertThrows(IllegalArgumentException::class.java) { XlsxReader.rows(ByteArray(XlsxReader.MAX_BYTES + 1)) }
+    }
+    @Test fun sameWordDifferentSenseConflictAndPolicy() {
+        val (rows, d) = WordListParser.rowsFromText("address\tn\t地址\naddress\tn\t演讲\naddress\tv\t处理")
+        val p = WordListParser.preview(rows, d, emptyList())
+        assertEquals(listOf(RowOutcome.NEW, RowOutcome.CONFLICT, RowOutcome.NEW), p.rows.map { it.outcome })
+        assertEquals(listOf(2), p.conflictLines)
+        val r = BankRegistry(); val imp = PersonalBankImporter(r)
+        val b = imp.commit("b1", "mine", p) // 默认保留旧义但报数，不静默丢弃
+        assertEquals(1, b.conflictsKeptOld); assertTrue(b.summary.contains("冲突保留旧义 1"))
+        assertEquals(2, r.banks["mine"]!!.entries.size)
+        // 策略 API：KEEP_BOTH 时同词不同义共存
+        val r2 = BankRegistry(); val imp2 = PersonalBankImporter(r2)
+        imp2.commit("b1", "mine", p, defaultPolicy = ConflictPolicy.KEEP_BOTH)
+        assertEquals(3, r2.banks["mine"]!!.entries.size)
+    }
+    @Test fun wordListSizeCaps() {
+        assertThrows(IllegalArgumentException::class.java) {
+            WordListParser.rowsFromText("a".repeat(WordListParser.MAX_TEXT_CHARS + 1))
+        }
+        val many = (1..WordListParser.MAX_ROWS + 5).map { listOf("word$it", "义") }
+        val p = WordListParser.preview(many, "\t", emptyList(), columns = listOf(Field.WORD, Field.ZH))
+        assertTrue(p.truncated); assertEquals(WordListParser.MAX_ROWS, p.rows.size)
+    }
 }

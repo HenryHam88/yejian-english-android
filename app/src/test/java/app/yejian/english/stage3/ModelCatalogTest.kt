@@ -28,13 +28,13 @@ class ModelCatalogTest {
         assertTrue(ModelCatalog.fetch(ca.copy(credentialRef = "none"), vault) is ModelCatalog.Result.Fail)
         a.close(); b.close()
     }
-    @Test fun parseArraysAndPresets() {
+    @Test fun parseArraysAndCap() {
         assertEquals(listOf("a", "b"), ModelCatalog.parse("""["a","b","a"]"""))
         assertEquals(emptyList<String>(), ModelCatalog.parse("<html>"))
-        assertEquals(listOf("deepseek", "openai", "custom"), ServicePresets.all.map { it.id })
         val custom = ServiceConfig("i", Capability.IMAGE, "i", "https://api.example.com:9443/v1", "images/generations")
         assertEquals("https://api.example.com:9443/v1/images/generations", UrlResolver.resolve(custom).toString())
-        val oai = ServicePresets.apply(ServicePresets.all.first { it.id == "openai" }, ServiceConfig("t", Capability.TEXT, "t", "https://x"))
-        assertEquals("https://api.openai.com/v1/chat/completions", UrlResolver.resolve(oai).toString())
+        // 模型列表上限（轻微项）：超长列表截断
+        val many = (1..600).joinToString(",", "[", "]") { "\"m$it\"" }
+        assertEquals(500, ModelCatalog.parse(many).size)
     }
 }

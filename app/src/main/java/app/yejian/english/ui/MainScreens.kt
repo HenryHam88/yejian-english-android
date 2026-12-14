@@ -1,5 +1,6 @@
 package app.yejian.english.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -49,10 +50,10 @@ fun articleCardCount(state: AppState, a: Article) = state.book.cards.values.coun
 
 // ———————————— 今天 ————————————
 @Composable
-fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit) {
+fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit, onGlobalReview: () -> Unit = {}, onWordBook: () -> Unit = {}) {
     val c = LocalYejian.current
     var stats by remember { mutableStateOf(false) }
-    if (stats) { StatsScreen(state) { stats = false }; return }
+    if (stats) { key("today-stats") { Box(Modifier.fillMaxSize().background(c.bg)) { StatsScreen(state) { stats = false } } }; return }
     val articles by state.articles.collectAsState()
     val v by state.cardsVersion.collectAsState()
     val progress by state.readProgress.collectAsState()
@@ -87,7 +88,10 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         val cont = real.firstOrNull { it.id == last } ?: real.first()
         val p = progress[cont.id] ?: 0f
         YCard(emphasized = true, onClick = { state.openTab = 0; onOpen(cont.id) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) { Pill("继续上次", Tone.STRONG); Spacer(Modifier.width(8.dp)); Text("已读 " + (p * 100).toInt() + "%", style = MaterialTheme.typography.bodySmall, color = c.text2) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Pill(if (p >= 0.99f) "已读完" else "继续上次", Tone.STRONG); Spacer(Modifier.width(8.dp))
+                Text(if (p >= 0.99f) "正文已读完，可复习卡片或做翻译练习" else "已读 " + (p * 100).toInt() + "%",
+                    style = MaterialTheme.typography.bodySmall, color = c.text2) }
             Spacer(Modifier.height(10.dp))
             Text(cont.title, style = MaterialTheme.typography.titleLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontWeight = FontWeight.SemiBold), maxLines = 2)
             Text(cont.current.segments.firstOrNull()?.text ?: "", style = MaterialTheme.typography.bodyMedium, color = c.text2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
@@ -98,36 +102,30 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         }
         Spacer(Modifier.height(12.dp))
         val now = System.currentTimeMillis()
-        val due = remember(v, selSp) { state.scheduler.queue(QueueKind.DUE_TODAY, SpaceScope.cardsIn(state.book.cards.values.filter { !it.isDemo }, scopeIds).map { it.id }, emptySet(), now, now + 86_400_000L).size }
+        val due = remember(v, selSp) { state.scheduler.queue(QueueKind.DUE_TODAY, SpaceScope.cardsIn(state.book.cards.values.filter { !it.isDemo }, scopeIds).map { it.id }, emptySet(), now, app.yejian.english.domain.events.StudyDay.endOfDayMillis(now)).size }
         val sugs = remember(sugTick, v) { state.suggestions.summary() }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatTile(due.toString(), "到期复习", Modifier.weight(1f)) { state.openTab = 1; onOpen(cont.id) }
-            StatTile(retry.size.toString(), "待改译文", Modifier.weight(1f)) { state.openTab = 2; onOpen(cont.id) }
-            StatTile(sugs.size.toString(), "待再练", Modifier.weight(1f)) { state.openTab = 3; onOpen(cont.id) }
+            // 统计块跳对应页：到期→全局复习，待改→翻译页，待再练→练习页
+            StatTile(due.toString(), "到期复习", Modifier.weight(1f), sub = "张卡到点待复习") { onGlobalReview() }
+            StatTile(retry.size.toString(), "待改译文", Modifier.weight(1f), sub = "处错因待再练") { state.openTab = 2; onOpen(cont.id) }
+            StatTile(sugs.size.toString(), "待再练", Modifier.weight(1f), sub = "条加练建议") { state.openTab = 3; onOpen(cont.id) }
         }
-        if (sugs.isNotEmpty()) SettingsGroup("加练建议 · 确认后才执行", "答错或忘记时只会生成建议，不会自动建卡或发起请求") {
-            sugs.forEachIndexed { i, s -> if (i > 0) GroupDivider()
-                var open by remember(s.id) { mutableStateOf(false) }
-                Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Text(s.reason, style = MaterialTheme.typography.bodyLarge)
-                    Text(s.questionCount.toString() + " 题 · 约 " + s.estMinutes + " 分钟 · 新增长期卡 " + s.newLongTermCards, style = MaterialTheme.typography.bodySmall, color = c.text2)
-                    if (open) Text("依据：" + s.id.substringBefore(":") + " 记录 · " + s.id.substringAfter(":"), style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                        QuietButton("接受") { state.suggestions.confirm(s.id); sugTick++ }
-                        TextButton({ state.suggestions.dismiss(s.id); sugTick++ }, Modifier.heightIn(min = 48.dp)) { Text("跳过", color = c.text2) }
-                    }
-                }
-            }
-        }
+        SuggestionSummary(state, cont)
         Spacer(Modifier.height(12.dp))
         val week = remember(v, selSp) { val t = LocalDate.now(); StatsEngine(SpaceScope.statsIn(state.statEvents(), scopeIds)).firstRecall(t.minusDays(6), t) }
         YCard(onClick = { stats = true }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text("本周学习小结", style = MaterialTheme.typography.titleMedium); Text("首次回忆 · " + week.display, style = MaterialTheme.typography.bodySmall, color = c.text2) }
+                Column(Modifier.weight(1f)) { Text("最近 7 天学习小结", style = MaterialTheme.typography.titleMedium)
+                    Text("首次独立回忆 · " + week.display + "（含今天）", style = MaterialTheme.typography.bodySmall, color = c.text2) }
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2)
             }
         }
         Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            QuietButton("全局复习", Modifier.weight(1f), onClick = onGlobalReview)
+            QuietButton("生词本", Modifier.weight(1f), onClick = onWordBook)
+        }
+        Spacer(Modifier.height(10.dp))
         QuietButton("导入新文章", Modifier.fillMaxWidth(), onClick = onImport)
         Spacer(Modifier.height(32.dp))
     }

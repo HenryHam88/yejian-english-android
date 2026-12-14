@@ -14,7 +14,7 @@ object WebArticle {
 
     fun latinRatio(s: String): Double { val letters = s.count { it.isLetter() }; if (letters == 0) return 0.0; return s.count { it in 'a'..'z' || it in 'A'..'Z' }.toDouble() / letters }
 
-    fun paragraphs(content: String): List<String> = content.replace("\r", "").split(Regex("\n\\s*\n")).mapNotNull { block ->
+    fun paragraphs(content: String): List<String> = content.take(5_000_000).replace("\r", "").split(Regex("\n\\s*\n")).mapNotNull { block ->
         val lines = block.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.contains(" | ") && !it.startsWith("|") }
             .map { it.replace(Regex("^#{1,6}\\s+"), "").replace(Regex("^[-*•]\\s+"), "").trim() }
             .filter { it.isNotEmpty() && !boiler.containsMatchIn(it) }

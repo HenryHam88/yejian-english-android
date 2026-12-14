@@ -1,6 +1,5 @@
 package app.yejian.english.domain
 
-import app.yejian.english.ai.fake.FakeSenseAi
 import app.yejian.english.domain.ai.AiSenseRequest
 import app.yejian.english.domain.article.ArticleFactory
 import app.yejian.english.domain.cards.*
@@ -37,7 +36,8 @@ class DemoAndBindingTest {
     @Test fun bindingUsesAiSenseOrMarksPending() = runTest {
         val s = demo.current.segments[1].text
         val l = look(s, "broke")
-        val ai = FakeSenseAi().contextSense(AiSenseRequest(l.surface, l.entry!!.headword, s, l.entry!!.senses.map { it.id }))
+        // 用桩返回指定 senseId 验证绑定逻辑，不背书替身硬编码词表
+        val ai = app.yejian.english.domain.ai.AiSenseResult("break down", "破裂", "talks", senseId = "break_down.fail")
         val b = SenseBinder.bind(l.entry!!, ai)
         assertEquals(TestPoint("break down", "phr v", "break_down.fail"), b.point); assertFalse(b.needsConfirm)
         val pending = SenseBinder.bind(l.entry!!, null)

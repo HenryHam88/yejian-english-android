@@ -38,10 +38,10 @@ class PracticeTest {
         val a = ArticleFactory.create("demo", DemoArticle.TITLE, DemoArticle.PARAGRAPHS, true, 0)
         val p1 = a.current.paragraphs[0].id; val all = a.current.paragraphs.map { it.id }.toSet()
         val s2 = a.current.segments[1].id; val s4 = a.current.segments[3].id
-        val detail = ReadingQuestion("r1", ReadingType.DETAIL, "Why did the talks break down?", listOf("Over pay", "Over hours", "Over holidays"), 0, mapOf(1 to "原文未提工时", 2 to "原文未提假期"), listOf(s2), "")
+        val detail = ReadingQuestion("r1", ReadingType.DETAIL, "Why did the talks break down?", listOf("Over pay", "Over hours", "Over holidays"), 0, mapOf(1 to "原文未提工时", 2 to "原文未提假期"), listOf(s2), "第二句说明谈判因薪酬破裂")
         assertEquals(Validation.Ok, PracticeValidator.reading(detail, a, setOf(p1)))
         assertEquals("选段练习（1/2 段）", PracticeValidator.coverageLabel(a, setOf(p1))); assertEquals("全文练习", PracticeValidator.coverageLabel(a, all))
-        val main = ReadingQuestion("r2", ReadingType.MAIN, "Main idea?", listOf("Talks failed then resumed without a deal yet", "A strike began"), 0, mapOf(1 to "未提罢工"), listOf(s2, s4), "")
+        val main = ReadingQuestion("r2", ReadingType.MAIN, "Main idea?", listOf("Talks failed then resumed without a deal yet", "A strike began"), 0, mapOf(1 to "未提罢工"), listOf(s2, s4), "全文讲谈判破裂后仍未达成协议")
         assertTrue(PracticeValidator.reading(main, a, setOf(p1)) is Validation.Rejected); assertEquals(Validation.Ok, PracticeValidator.reading(main, a, all))
         assertTrue(PracticeValidator.reading(detail.copy(distractorReasons = mapOf(1 to "x")), a, all) is Validation.Rejected)
         assertTrue(PracticeValidator.reading(detail.copy(evidenceSegmentIds = listOf("nope")), a, all) is Validation.Rejected)
@@ -52,5 +52,32 @@ class PracticeTest {
         s.add(detail); s.answer("r1", AttemptKind.READING, correct = false, readingType = ReadingType.DETAIL, full = false)
         assertEquals(1, gate.summary().size) // 只生成建议，未入队
         val voided = s.reportProblem("r1", "证据无效")!!; assertTrue(voided.voided); assertTrue(s.questions.isEmpty())
+    }
+}
+
+class PracticeValidatorStrengthTest {
+    @Test fun templateAndUnrelatedAndBadAnswerRejected() {
+        val a = ArticleFactory.create("a1", DemoArticle.TITLE, DemoArticle.PARAGRAPHS, false, 0)
+        val all = a.current.paragraphs.map { it.id }.toSet()
+        val seg = a.current.segments.first { it.text.contains("broke down") }
+        val good = ReadingQuestion("r1", ReadingType.DETAIL, "What happened to the talks about pay?",
+            listOf("They broke down", "They reached a deal", "They were cancelled"), 0,
+            mapOf(1 to "没达成", 2 to "举行过"), listOf(seg.id), "原文说破裂")
+        assertEquals(Validation.Ok, PracticeValidator.reading(good, a, all))
+        // 答案不在选项内
+        assertTrue(PracticeValidator.reading(good.copy(answer = 5), a, all) is Validation.Rejected)
+        // 与文章无关
+        assertTrue(PracticeValidator.reading(good.copy(stem = "What colour is the submarine?",
+            options = listOf("Yellow", "Purple"), distractorReasons = mapOf(1 to "x")), a, all) is Validation.Rejected)
+        // 模板句换句题
+        val bd = TestPoint("break down", "phr v", "break_down.fail")
+        val tpl = ParaphraseQuestion("q", bd, "This is an AI example using break down.", "break_down.fail",
+            acceptableMeanings = listOf("破裂"), originCardId = "c1")
+        assertTrue(PracticeValidator.paraphrase(tpl, "break_down.fail", listOf("break down"), emptySet()) is Validation.Rejected)
+        // 会话 isDemo 打标传到作答
+        val gate = SuggestionGate { }
+        val s = PracticeSession<ReadingQuestion>(PracticeRequest(PracticeKind.READING, all.toList(), 1, Difficulty.EASY, true), gate, isDemo = true) { it.id }
+        s.add(good)
+        assertTrue(s.answer("r1", AttemptKind.READING, true).isDemo)
     }
 }

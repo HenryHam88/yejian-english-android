@@ -39,7 +39,8 @@ data class AiProvider(
     val modelNames: Map<String, String> = emptyMap(),
 ) {
     fun labelOf(modelId: String): String = modelNames[modelId]?.trim()?.takeIf { it.isNotEmpty() } ?: modelId
-    val isDeepSeek: Boolean get() = kind == "deepseek" || baseUrl.toHttpUrlOrNull()?.host == "api.deepseek.com"
+    /** 真·官方 DeepSeek：kind 与地址都对，且 https + 精确主机 api.deepseek.com + 443（S5，evildeepseek.com/http/非标端口都不算）。 */
+    val isDeepSeek: Boolean get() = kind == "deepseek" && EndpointGuard.isOfficialEndpoint("deepseek", baseUrl)
     val keyRef: String get() = "provider_key_" + id
 }
 
@@ -118,26 +119,119 @@ object Reasoning {
         }
     }
 
-    /** 按接口地址识别内置服务商。 */
+    /**
+     * 按接口地址识别内置服务商（S5）：只认官方精确主机 + https + 443。
+     * evildeepseek.com、api.deepseek.com.evil.com、http、非标端口、含 moonshot 子串的仿冒域名一律 custom，
+     * 不得冒充官方服务商复用其密钥/思考参数。
+     */
     fun kindOfUrl(baseUrl: String): String {
-        val host = baseUrl.trim().toHttpUrlOrNull()?.host?.lowercase().orEmpty()
-        return when {
-            host == "api.deepseek.com" -> "deepseek"
-            host.contains("dashscope.aliyuncs.com") -> "qwen"
-            host.contains("open.bigmodel.cn") || host.contains("api.z.ai") -> "zhipu"
-            host.contains("moonshot.cn") || host.contains("kimi.com") -> "kimi"
-            host.contains("volces.com") -> "doubao"
-            host.contains("siliconflow.cn") -> "siliconflow"
-            host.contains("openrouter.ai") -> "openrouter"
-            host == "127.0.0.1" || host == "localhost" -> "ollama"
-            else -> "custom"
-        }
+        val u = baseUrl.trim().toHttpUrlOrNull() ?: return "custom"
+        if (EndpointGuard.isLoopbackHost(u.host)) return "ollama"
+        return EndpointGuard.officialKindOf(baseUrl) ?: "custom"
     }
+}
+
+/**
+ * 统一目标解析与主机校验（S5）：所有带密钥的请求先经 [resolveTarget] 校验再发。
+ * 规则：https 任意主机；明文 http 仅本机回环（127.0.0.1 / localhost / ::1，Ollama 等本地服务，须在 UI 标注）；
+ * 拒绝 URL 内嵌用户名/口令、query/fragment；官方服务商只认精确主机 + https + 443。
+ * ConnTest 全部入口已改用本方法；AppState 发请求前应再用 [checkForTarget] 核对密钥绑定主机，主机变化须用户显式确认后 rebind。
+ */
+object EndpointGuard {
+    /** 各内置服务商的官方精确主机（不含子域名通配）。 */
+    val officialHosts: Map<String, Set<String>> = mapOf(
+        "deepseek" to setOf("api.deepseek.com"),
+        "qwen" to setOf("dashscope.aliyuncs.com"),
+        "zhipu" to setOf("open.bigmodel.cn", "api.z.ai"),
+        "kimi" to setOf("api.moonshot.cn", "api.moonshot.ai"),
+        "doubao" to setOf("ark.cn-beijing.volces.com"),
+        "siliconflow" to setOf("api.siliconflow.cn"),
+        "openrouter" to setOf("openrouter.ai"),
+    )
+
+    fun isLoopbackHost(host: String): Boolean {
+        val h = host.lowercase().trim('[', ']').trimEnd('.')
+        return h == "localhost" || h == "127.0.0.1" || h == "::1"
+    }
+
+    /** 是否官方端点：https + 443 + 精确主机。三者缺一即不是官方（http/非标端口/仿冒域名都不算）。 */
+    fun isOfficialEndpoint(kind: String, baseUrl: String): Boolean {
+        val u = baseUrl.trim().toHttpUrlOrNull() ?: return false
+        return u.scheme == "https" && u.port == 443 && u.host.lowercase() in (officialHosts[kind] ?: emptySet())
+    }
+
+    /** 地址属于哪个官方服务商（精确匹配）；不属于返回 null。 */
+    fun officialKindOf(baseUrl: String): String? =
+        officialHosts.keys.firstOrNull { isOfficialEndpoint(it, baseUrl) }
+
+    data class ResolvedTarget(
+        val url: okhttp3.HttpUrl,
+        /** host:port 绑定键（与 CredentialVault.boundHost 同格式）。 */
+        val hostKey: String,
+        val isLoopback: Boolean,
+        /** 明文 http 本机例外时为 true，UI 须标注「本地明文连接」。 */
+        val cleartextLoopback: Boolean,
+        val officialKind: String?,
+    )
+
+    /** 校验并拼出最终请求 URL；不合法抛 ConfigException（中文原因，可直接展示）。 */
+    fun resolveTarget(baseUrl: String, path: String = ""): ResolvedTarget {
+        if (baseUrl.isBlank()) throw ConfigException("还没有填写接口地址")
+        val raw = baseUrl.trim().trimEnd('/')
+        val joined = when {
+            path.isBlank() -> raw
+            raw.endsWith("/" + path.trim('/')) -> raw
+            else -> raw + "/" + path.trim('/')
+        }
+        val u = joined.toHttpUrlOrNull() ?: throw ConfigException("接口地址格式不对，应该以 https:// 开头")
+        if (u.username.isNotEmpty() || u.password.isNotEmpty())
+            throw ConfigException("接口地址不能包含用户名或口令（请把密钥填在密钥栏）")
+        if (u.query != null || u.fragment != null)
+            throw ConfigException("接口地址不能包含 ?参数 或 #片段")
+        val loopback = isLoopbackHost(u.host)
+        when (u.scheme) {
+            "https" -> Unit
+            "http" -> if (!loopback)
+                throw ConfigException("接口地址必须用 https（明文 http 仅允许本机 127.0.0.1/localhost，用于 Ollama 等本地服务）")
+            else -> throw ConfigException("接口地址格式不对，应该以 https:// 开头")
+        }
+        return ResolvedTarget(u, u.host.lowercase() + ":" + u.port, loopback,
+            cleartextLoopback = u.scheme == "http", officialKind = officialKindOf(baseUrl))
+    }
+
+    /** 表单校验：合法返回 null，否则返回中文原因。 */
+    fun check(baseUrl: String): String? = try { resolveTarget(baseUrl); null } catch (e: ConfigException) { e.message }
+
+    fun hostKeyOf(baseUrl: String): String? = runCatching { resolveTarget(baseUrl).hostKey }.getOrNull()
+
+    /** 两个地址是否同源（scheme+host+port 全同），OCR 密钥复用的前提。 */
+    fun sameOrigin(a: String, b: String): Boolean {
+        val ua = a.trim().toHttpUrlOrNull() ?: return false
+        val ub = b.trim().toHttpUrlOrNull() ?: return false
+        return ua.scheme == ub.scheme && ua.host.lowercase() == ub.host.lowercase() && ua.port == ub.port
+    }
+}
+
+/**
+ * 发请求前核对密钥绑定（S5，checkFor 的统一路径版）：目标经 [EndpointGuard.resolveTarget] 校验后，
+ * 与 vault 里该密钥绑定的 host:port 比对。未绑定（boundHost 为空）也返回 NeedsRebind，
+ * 调用方须让用户显式确认目标主机后 rebind 再发，禁止改地址后静默 rebind。
+ */
+fun CredentialVault.checkForTarget(ref: String?, baseUrl: String, path: String = ""): CredentialCheck {
+    if (ref.isNullOrEmpty()) return CredentialCheck.Missing
+    val secret = get(ref) ?: return CredentialCheck.Missing
+    val target = try { EndpointGuard.resolveTarget(baseUrl, path) } catch (e: ConfigException) {
+        return CredentialCheck.NeedsRebind(boundHost(ref).orEmpty(), "")
+    }
+    val bound = boundHost(ref)
+    return if (bound.isNullOrEmpty() || bound != target.hostKey) CredentialCheck.NeedsRebind(bound.orEmpty(), target.hostKey)
+    else CredentialCheck.Ok(secret)
 }
 
 /** 干净的 chat/completions 请求体：只有 model / messages / stream（+ 可选 max_tokens），思考字段只在用户选过档位时按服务商约定加入。 */
 object ChatRequest {
-    fun url(baseUrl: String): String { val b = baseUrl.trim().trimEnd('/'); return if (b.endsWith("/chat/completions")) b else "$b/chat/completions" }
+    /** 经 EndpointGuard 校验的目标 URL（拒任意 http 明文外发、拒 userinfo）；不合法抛 ConfigException。 */
+    fun url(baseUrl: String): String = EndpointGuard.resolveTarget(baseUrl, "chat/completions").url.toString()
     fun body(model: String, messages: JsonArray, kind: String = "custom", level: String? = null, maxTokens: Int? = null, limitKey: String = "max_tokens",
              stream: Boolean = false, json: Boolean = false, temperature: Double? = null): JsonObject {
         val m = LinkedHashMap<String, JsonElement>()
@@ -190,9 +284,9 @@ data class AiBookData(
     val assignments: Map<String, ModelChoice> = emptyMap(),
     val reasoning: Map<String, String> = emptyMap(),
     val ocr: OcrSettings = OcrSettings(),
-    /** AI 联网搜索总开关（默认开）与模式：deep 深度搜索 / normal 普通搜索。 */
-    val webSearch: Boolean = true,
-    val webMode: String = "deep",
+    /** AI 联网搜索总开关（默认关，中15：点词原句不默认外发搜索商）与模式：deep 深度搜索 / normal 普通搜索（默认普通）。 */
+    val webSearch: Boolean = false,
+    val webMode: String = "normal",
     val ocrProvider: String = "deepseek",
     val ocrModes: List<String> = listOf(OcrModes.TEXT),
     val ocrBatchPages: Int = 30,
@@ -261,14 +355,21 @@ class AiBook(var data: AiBookData = AiBookData()) {
         return ResolvedModel(p?.id, p?.kind ?: "custom", p?.baseUrl.orEmpty(), if (p == null) "" else model, level, follow)
     }
 
-    /** DeepSeek OCR 用哪份密钥：单独填了用自己的，否则用默认（通用文本）模型所在服务商的密钥。 */
-    fun ocrKeyRef(): String? = if (data.ocr.ownKey) "ocr_key" else (providerById(assignment(AiUse.TEXT).providerId) ?: providers.firstOrNull { it.isDeepSeek })?.keyRef
-    fun kimiKeyRef(): String? = if (data.ocr.kimiOwnKey) "kimi_key" else providers.firstOrNull { it.kind == "kimi" || it.baseUrl.contains("moonshot") }?.keyRef
+    /**
+     * DeepSeek OCR 用哪份密钥（S5）：单独填了用自己的；否则只允许同主机+同服务商精确匹配的
+     * DeepSeek 服务商密钥复用（OCR 主机与服务商主机 host:port 完全一致且 kind=deepseek），
+     * 绝不把通用文本密钥发给不同主机/服务商。
+     */
+    fun ocrKeyRef(): String? = if (data.ocr.ownKey) "ocr_key"
+        else providers.firstOrNull { it.kind == "deepseek" && EndpointGuard.sameOrigin(it.baseUrl, data.ocr.baseUrl) }?.keyRef
+    /** Kimi 文件解析同理：只复用 kind=kimi 且与 Kimi 地址同源的服务商密钥（moonshot 子串仿冒不算）。 */
+    fun kimiKeyRef(): String? = if (data.ocr.kimiOwnKey) "kimi_key"
+        else providers.firstOrNull { it.kind == "kimi" && EndpointGuard.sameOrigin(it.baseUrl, data.ocr.kimiBaseUrl) }?.keyRef
     val ocrProvider: OcrProvider get() = runCatching { OcrProvider.valueOf(data.ocrProvider) }.getOrDefault(OcrProvider.deepseek)
     val ocrModes: List<String> get() = listOf(OcrModes.TEXT, OcrModes.RICH).filter { it in data.ocrModes }.ifEmpty { listOf(OcrModes.TEXT) }
-    val webMode: String get() = if (data.webMode == "normal") "normal" else "deep"
+    val webMode: String get() = if (data.webMode == "deep") "deep" else "normal"
     fun setWebSearch(on: Boolean) { data = data.copy(webSearch = on) }
-    fun setWebMode(m: String) { data = data.copy(webMode = if (m == "normal") "normal" else "deep") }
+    fun setWebMode(m: String) { data = data.copy(webMode = if (m == "deep") "deep" else "normal") }
     fun setOcrProvider(p: OcrProvider) { data = data.copy(ocrProvider = p.name) }
     /** 至少保留一种模式；返回是否生效。 */
     fun setOcrMode(mode: String, on: Boolean): Boolean { val l = ocrModes.toMutableList(); if (on) { if (mode !in l) l += mode } else l.remove(mode)

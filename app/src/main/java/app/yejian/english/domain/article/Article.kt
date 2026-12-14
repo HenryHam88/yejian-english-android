@@ -58,47 +58,7 @@ object ArticleFactory {
 }
 
 object ArticleEditor {
-    private fun nextIds(v: ArticleVersion) = IdGen("s").also { g -> g.seed(v.segments.map { it.id }) }
-
-    /** 合句：b 合入 a（同段相邻），a 保留ID；b 的区间偏移到 a 中。 */
-    fun merge(article: Article, aId: String, bId: String): Article {
-        val v = article.current
-        val newParas = v.paragraphs.map { p ->
-            val ia = p.segments.indexOfFirst { it.id == aId }
-            val ib = p.segments.indexOfFirst { it.id == bId }
-            if (ia >= 0 && ib == ia + 1) {
-                val a = p.segments[ia]; val b = p.segments[ib]
-                val merged = Segment(a.id, a.text + " " + b.text)
-                p.copy(segments = p.segments.toMutableList().apply { removeAt(ib); set(ia, merged) })
-            } else p
-        }
-        require(newParas != v.paragraphs) { "只能合并同段相邻句" }
-        val a = v.segment(aId)!!
-        val lineage = listOf(Lineage(bId, aId, a.text.length + 1))
-        return article.copy(versions = article.versions + ArticleVersion(v.versionNo + 1, newParas, lineage))
-    }
-
-    /** 拆句：在 at 处拆分；前半保留原ID，后半获得新ID。 */
-    fun split(article: Article, segId: String, at: Int): Article {
-        val v = article.current
-        val seg = v.segment(segId) ?: error("no segment")
-        require(at in 1 until seg.text.length) { "拆分位置无效" }
-        val left = seg.text.substring(0, at).trimEnd()
-        val rawRight = seg.text.substring(at)
-        val lead = rawRight.length - rawRight.trimStart().length
-        val right = rawRight.trim()
-        require(left.isNotEmpty() && right.isNotEmpty())
-        val newId = nextIds(v).next()
-        val newParas = v.paragraphs.map { p ->
-            val i = p.segments.indexOfFirst { it.id == segId }
-            if (i < 0) p else p.copy(segments = p.segments.toMutableList().apply {
-                set(i, Segment(segId, left)); add(i + 1, Segment(newId, right))
-            })
-        }
-        val lineage = listOf(Lineage(segId, newId, -(at + lead), fromStart = at, fromEnd = Int.MAX_VALUE))
-        return article.copy(versions = article.versions + ArticleVersion(v.versionNo + 1, newParas, lineage))
-    }
-
+    // 合句/拆句已删除（中8：生产零调用的死代码）；保留改句与锚点重映射供编辑后防错绑。
     /** 改句：替换文本；区间若文本不变则按查找重定位，否则失效（返回 null 交给“待复核”）。 */
     fun editText(article: Article, segId: String, newText: String): Article {
         val v = article.current

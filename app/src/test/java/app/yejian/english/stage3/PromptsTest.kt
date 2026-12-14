@@ -52,3 +52,25 @@ class PromptsTest {
         assertEquals(CritiqueRecord("c1", 1, "旧批改", "我的笔记"), history.single())
     }
 }
+
+class PromptsTrialRunTest {
+    @Test fun trialRunReallyRendersAndValidates() {
+        val pc = PromptCenter()
+        val (v, _) = pc.saveDraft(PromptTask.CONTEXT_SENSE, "Explain {{target}} in {{sentence}} for {{level}} in {{language}}.")
+        // 缺样本变量 -> 不通过，不能启用（不再硬编码 true）
+        val bad = pc.trialRun(PromptTask.CONTEXT_SENSE, v!!.version, mapOf("target" to "go"))
+        assertFalse(bad.ok); assertTrue(bad.problems.isNotEmpty())
+        assertFalse(pc.activate(PromptTask.CONTEXT_SENSE, v.version))
+        val ok = pc.trialRun(PromptTask.CONTEXT_SENSE, v.version,
+            mapOf("target" to "go", "sentence" to "Go home.", "level" to "CET-6", "language" to "中文"))
+        assertTrue(ok.ok, ok.problems.toString())
+        assertTrue(ok.rendered!!.contains("go"))
+        // 数据变量 sentence 不进 system，只指代 user 数据块（防注入）
+        assertFalse(ok.rendered.contains("Go home."))
+        assertTrue(ok.rendered.contains("data"))
+        assertTrue(pc.activate(PromptTask.CONTEXT_SENSE, v.version))
+        // renderActiveSystem 真被请求路径使用时返回用户模板
+        assertTrue(pc.renderActiveSystem(PromptTask.CONTEXT_SENSE,
+            mapOf("target" to "run", "sentence" to "Run fast.", "level" to "CET-6", "language" to "中文"))!!.contains("run"))
+    }
+}

@@ -7,6 +7,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import app.yejian.english.AppState
 import app.yejian.english.ui.theme.LocalYejian
 import app.yejian.english.ui.theme.Spacing
 
@@ -28,3 +31,28 @@ import app.yejian.english.ui.theme.Spacing
     }
 }
 @Composable fun edgePadding(width: androidx.compose.ui.unit.Dp) = if (width < 360.dp) Spacing.edgeNarrow else Spacing.edge
+
+/** 当前翻译/练习后端是否仍是测试替身（并行批次接真 AI 后类名变化即自动消失）。 */
+fun isFakeBackend(backend: Any): Boolean = backend::class.simpleName?.contains("Fake") == true
+/** 开发模拟模式是否开启（任一替身模式非 NORMAL）。 */
+fun simulationOn(state: AppState): Boolean =
+    state.senseAi.mode != app.yejian.english.ai.fake.FakeMode.NORMAL || state.translationAi.mode != app.yejian.english.ai.fake.FakeMode.NORMAL
+
+/**
+ * S1/S2 UI 侧门禁：未配置 AI 时明确提示去配置（调用方据返回值禁用提交/出题）；
+ * 模拟替身模式 / 替身后端时界面明示横幅，且结果不计正式统计（调用方据 fake 标记跳过记事件）。
+ * 返回 true 表示可以提交（已配置或模拟模式）。
+ */
+@Composable fun AiGateBanner(state: AppState, feature: String, fakeBackend: Boolean = false): Boolean {
+    val av by state.aiVersion.collectAsState(); av.let { }
+    val configured = state.aiConfigured(); val sim = simulationOn(state)
+    when {
+        !configured -> {
+            Warn("还没配置 AI 模型：$feature 需要先配置，配置前不能提交。")
+            YButton("去设置 AI 模型", Modifier.fillMaxWidth().padding(vertical = 6.dp), kind = ButtonKind.SECONDARY) { state.goAiSettings.value = true }
+        }
+        sim -> Warn("模拟替身模式：$feature 的结果由本地替身生成，不是真实 AI，不计入正式统计。")
+        fakeBackend -> Warn("测试替身：$feature 目前由本地替身生成，不是真实 AI 批改/出题，结果不计入正式统计。")
+    }
+    return configured
+}

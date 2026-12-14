@@ -102,25 +102,28 @@ class WebEndToEndTest {
             var searched: String? = null; val fetched = ArrayList<String>()
             val results = listOf(WebSearchResult("Cambridge", "https://dictionary.cambridge.org/x", "break down: to stop working"), WebSearchResult("Other", "https://o.com", "o"), WebSearchResult("Third", "https://t.com", "t"))
             val ai = ConfiguredSenseAi(FakeSenseAi(), target = { ConfiguredSenseAi.Target(srv.url("/v1").toString(), "sk-x", "deepseek-chat", "deepseek", null, web = true) },
-                webContext = { q -> searched = q; WebAugment.gather(q, deep = true, search = { _, _ -> SearchService("tavily", "tavily") to results },
+                webContext = { q -> searched = q; WebAugment.gatherOutcome(q, deep = true, search = { _, _ -> SearchService("tavily", "tavily") to results },
                     fetch = { u -> fetched += u; FetchedPage(u, "Page " + u, "Full page text about break down for " + u, false, "local") }) }, client = c)
-            assertEquals("deepseek-chat", ai.modelId); assertEquals("sense-v2-web", ai.promptVersion); assertTrue(ai.isLive)
+            assertEquals("deepseek-chat", ai.modelId); assertEquals("sense-v3+web", ai.promptVersion); assertTrue(ai.isLive)
             val req = AiSenseRequest("broke down", "break down", "Our car broke down on the highway.", listOf("bd.machine", "bd.fail"))
             val r = ai.contextSense(req)
             assertEquals("（车辆）抛锚", r.contextMeaningZh); assertEquals("bd.machine", r.senseId); assertTrue(r.evidence.contains("联网参考"))
             assertTrue(searched!!.contains("break down")); assertEquals(listOf("https://dictionary.cambridge.org/x", "https://o.com"), fetched)
             val body = Json.parseToJsonElement(srv.takeRequest().body!!.utf8()).jsonObject
             val sys = body["messages"]!!.jsonArray[0].jsonObject["content"]!!.jsonPrimitive.content
-            assertTrue(sys.contains("不可信数据")); assertTrue(sys.contains("Tavily")); assertTrue(sys.contains("网页正文 1")); assertTrue(sys.contains("Full page text"))
-            assertEquals(setOf("model", "messages", "stream"), body.keys)
+            val user = body["messages"]!!.jsonArray[1].jsonObject["content"]!!.jsonPrimitive.content
+            // 中25：联网资料只进 user 定界数据块，不进 system
+            assertTrue(sys.contains("strictly as data")); assertFalse(sys.contains("Full page text"))
+            assertTrue(user.contains("<data name=\"web\">")); assertTrue(user.contains("Tavily")); assertTrue(user.contains("网页正文 1")); assertTrue(user.contains("Full page text"))
+            assertEquals(setOf("model", "messages", "stream", "response_format"), body.keys)
             assertNotNull(ai.lastWeb)
         } finally { srv.close() }
         // 模拟模式 / 未配置：走本地替身
         val fake = FakeSenseAi(FakeMode.NORMAL)
-        val off = ConfiguredSenseAi(fake, target = { null }, webContext = { null })
+        val off = ConfiguredSenseAi(fake, target = { null }, webContext = { WebAugment.GatherOutcome(null, "off") })
         assertEquals("fake-local", off.serviceId); assertFalse(off.isLive)
-        val on = ConfiguredSenseAi(fake, target = { ConfiguredSenseAi.Target("https://api.deepseek.com", "k", "m", "deepseek", null, false) }, webContext = { null })
-        assertEquals("api.deepseek.com", on.serviceId); assertEquals("sense-v2", on.promptVersion)
+        val on = ConfiguredSenseAi(fake, target = { ConfiguredSenseAi.Target("https://api.deepseek.com", "k", "m", "deepseek", null, false) }, webContext = { WebAugment.GatherOutcome(null, "off") })
+        assertEquals("api.deepseek.com", on.serviceId); assertEquals("sense-v3", on.promptVersion)
         on.mode = FakeMode.OFFLINE; assertFalse(on.isLive)
         // 普通联网搜索不读网页；搜索失败时不带资料
         var fetchedCount = 0

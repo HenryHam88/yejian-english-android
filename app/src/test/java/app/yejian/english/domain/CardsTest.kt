@@ -82,4 +82,42 @@ class CardsTest {
         assertEquals(1, book.plan(gen.generate("o", other.current).filter { it.point.headword == "union" }, CardMode.RECOGNIZE).newCount)
         book.undo("b1"); assertEquals(0, book.cards.size)
     }
+
+    @Test fun uuidIdsNeverCollideAfterDelete() {
+        val book = CardBook()
+        fun cand(w: String) = Candidate(TestPoint(w, "n", "$w.n.1"), "义", emptyList(), false)
+        val r1 = book.commit("b1", book.plan(listOf(cand("alpha"), cand("beta")), CardMode.RECOGNIZE), CardMode.RECOGNIZE)
+        assertEquals(2, r1.created.distinct().size)
+        assertTrue(r1.created.all { it.startsWith("c_") })
+        // 删掉一张后再制卡：旧实现用 cards.size 生成 ID 会覆盖另一张
+        assertTrue(book.deleteCard(r1.created[0]))
+        val r2 = book.commit("b2", book.plan(listOf(cand("gamma")), CardMode.RECOGNIZE), CardMode.RECOGNIZE)
+        assertEquals(2, book.cards.size)
+        assertTrue(book.cards.containsKey(r1.created[1]))
+        assertFalse(r2.created.single() in r1.created)
+    }
+    @Test fun pendingSensePersistedCountedAndResolved() {
+        val book = CardBook()
+        val bd = gen.generate("demo", demo.current).first { it.point.headword == "break down" }
+        val r = book.commit("b1", book.plan(listOf(bd), CardMode.RECOGNIZE), CardMode.RECOGNIZE, isDemo = true)
+        assertEquals(1, r.pendingCount); assertTrue(r.summary.contains("待确认 1"))
+        assertEquals(1, book.pendingList().size)
+        assertTrue(book.pendingList().single().isDemo)
+        // 落盘模型可序列化往返（重启后恢复）
+        val json = kotlinx.serialization.json.Json
+        val back = json.decodeFromString(PendingSense.serializer(), json.encodeToString(PendingSense.serializer(), book.pendingList().single()))
+        assertEquals(book.pendingList().single(), back)
+        val card = book.resolvePending(back.id, "break_down.fail", "破裂")!!
+        assertEquals("break_down.fail", card.point.senseId); assertTrue(card.isDemo)
+        assertTrue(book.pendingList().isEmpty()); assertEquals(1, book.cards.size)
+    }
+    @Test fun demoCardsCarryIsDemoFlag() {
+        val book = CardBook()
+        val pick = gen.generate("demo", demo.current, hintsFor(demo)).filter { it.point.headword == "union" }
+        book.commit("b1", book.plan(pick, CardMode.RECOGNIZE), CardMode.RECOGNIZE, isDemo = true)
+        assertTrue(book.cards.values.single().isDemo)
+        val book2 = CardBook()
+        book2.commit("b1", book2.plan(pick, CardMode.RECOGNIZE), CardMode.RECOGNIZE)
+        assertFalse(book2.cards.values.single().isDemo)
+    }
 }

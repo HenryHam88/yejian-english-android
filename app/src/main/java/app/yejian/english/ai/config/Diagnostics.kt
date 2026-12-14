@@ -39,12 +39,4 @@ object Diagnostics {
         secretPatterns.forEach { p -> r = p.replace(r, "«已隐藏»") }
         return r
     }
-    fun report(c: ServiceConfig, kind: FailureKind?, httpCode: Int?, secret: String?): String = redact(buildString {
-        appendLine("能力：${c.capability.zh}")
-        appendLine("目标：" + runCatching { UrlResolver.resolve(c).let { it.scheme + "://" + it.host + ":" + it.port + it.encodedPath } }.getOrDefault("无效地址"))
-        appendLine("模型：${c.model.ifEmpty { "—" }}  思考：${c.thinking}")
-        appendLine("结果：${kind?.zh ?: "成功"}" + (httpCode?.let { " (HTTP $it)" } ?: ""))
-        kind?.let { appendLine("建议：${it.advice}") }
-        appendLine("凭据：${Masking.mask(secret)}")
-    }, listOfNotNull(secret))
 }

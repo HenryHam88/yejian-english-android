@@ -1,6 +1,9 @@
 package app.yejian.english.ai.ocr
 
-import kotlinx.coroutines.Dispatchers
+import app.yejian.english.ai.HttpLimits
+import app.yejian.english.ai.executeCancellableText
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -26,8 +29,8 @@ object OcrResponseParser {
             throw OcrApiException(o?.get("message")?.jsonPrimitive?.contentOrNull ?: e.toString(), o?.get("code")?.jsonPrimitive?.contentOrNull ?: o?.get("type")?.jsonPrimitive?.contentOrNull) }
         val arr = root["pages"]?.jsonArray ?: JsonArray(emptyList())
         val issues = mutableListOf<String>()
-        val raw = arr.map { it.jsonObject }.map { o ->
-            val idx = o["index"]!!.jsonPrimitive.int
+        val raw = arr.mapNotNull { it as? JsonObject }.mapNotNull { o ->
+            val idx = (o["index"] as? JsonPrimitive)?.intOrNull ?: run { issues += "有一页缺少 index，已忽略"; return@mapNotNull null }
             val text = OcrText.clean((o["text"] ?: o["markdown"] ?: o["content"])?.jsonPrimitive?.contentOrNull.orEmpty())
             if (o["finish_reason"]?.jsonPrimitive?.contentOrNull == "length") issues += "第 " + (idx + 1) + " 页输出达到上限，可能被截断"
             idx to text
@@ -68,7 +71,7 @@ object OcrEndpoint {
     }
     val sharedClient: OkHttpClient by lazy {
         OkHttpClient.Builder().dispatcher(app.yejian.english.ai.AiDispatch.okDispatcher()).connectionPool(app.yejian.english.ai.AiDispatch.pool()).connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS).writeTimeout(120, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS).callTimeout(190, java.util.concurrent.TimeUnit.SECONDS).build()
+            .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS).callTimeout(190, java.util.concurrent.TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
     }
 }
 
@@ -85,12 +88,11 @@ class DeepSeekOcrService(private val baseUrl: String = OcrEndpoint.DEEPSEEK, pri
         .addFormDataPart("purpose", purpose.wire).build()
     fun buildRequest(upload: OcrUpload, purpose: OcrPurpose): Request = Request.Builder().url(endpoint)
         .header("Authorization", "Bearer " + apiKey()).post(buildMultipart(upload, purpose)).build()
-    override suspend fun recognize(upload: OcrUpload, purpose: OcrPurpose): OcrResult = withContext(app.yejian.english.ai.AiDispatch.io) {
-        client.newCall(buildRequest(upload, purpose)).execute().use { r ->
-            if (!r.isSuccessful) { val msg = runCatching { Json.parseToJsonElement(r.body.string()).jsonObject["error"]!!.jsonObject["message"]!!.jsonPrimitive.content }.getOrNull()
-                throw app.yejian.english.ai.AiHttpException(r.code, "OCR HTTP " + r.code + (msg?.let { "：" + it } ?: ""), app.yejian.english.ai.AiDispatch.retryAfterMs(r.header("Retry-After"))) }
-            OcrResponseParser.parse(r.body.string(), upload.userPages)
-        }
+    override suspend fun recognize(upload: OcrUpload, purpose: OcrPurpose): OcrResult {
+        val r = client.executeCancellableText(buildRequest(upload, purpose), HttpLimits.OCR_BYTES)
+        if (!r.isSuccessful) { val msg = runCatching { ((Json.parseToJsonElement(r.body) as? JsonObject)?.get("error") as? JsonObject)?.get("message")?.let { (it as? JsonPrimitive)?.contentOrNull } }.getOrNull()
+            throw app.yejian.english.ai.AiHttpException(r.code, "OCR HTTP " + r.code + (msg?.let { "：" + it } ?: ""), app.yejian.english.ai.AiDispatch.retryAfterMs(r.retryAfter)) }
+        return OcrResponseParser.parse(r.body, upload.userPages)
     }
 }
 
@@ -99,20 +101,60 @@ class DeepSeekOcrService(private val baseUrl: String = OcrEndpoint.DEEPSEEK, pri
 class KimiFileService(private val baseUrl: String, private val apiKey: () -> String, private val client: OkHttpClient = OcrEndpoint.sharedClient) : OcrService {
     override val serviceName = "Kimi 文件解析"
     override val endpoint: String get() = baseUrl.trim().trimEnd('/') + "/files"
-    override suspend fun recognize(upload: OcrUpload, purpose: OcrPurpose): OcrResult = withContext(Dispatchers.IO) {
+    /** 最近一次服务端文件删除失败的 id（已重试仍失败时上报，界面可提示手动清理）；成功清理后为 null。 */
+    @Volatile var lastDeleteFailureId: String? = null; private set
+
+    override suspend fun recognize(upload: OcrUpload, purpose: OcrPurpose): OcrResult {
         val b = baseUrl.trim().trimEnd('/')
         val up = MultipartBody.Builder().setType(MultipartBody.FORM).addFormDataPart("purpose", "file-extract")
             .addFormDataPart("file", upload.fileName, upload.bytes.toRequestBody(upload.mime.toMediaType())).build()
-        val id = client.newCall(Request.Builder().url("$b/files").header("Authorization", "Bearer " + apiKey()).post(up).build()).execute().use { r ->
-            val body = r.body.string(); if (!r.isSuccessful) error("Kimi 上传失败（" + r.code + "）")
-            Json.parseToJsonElement(body).jsonObject["id"]!!.jsonPrimitive.content }
-        val raw = client.newCall(Request.Builder().url("$b/files/$id/content").header("Authorization", "Bearer " + apiKey()).get().build()).execute().use { r ->
-            if (!r.isSuccessful) error("Kimi 取回内容失败（" + r.code + "）"); r.body.string() }
-        runCatching { client.newCall(Request.Builder().url("$b/files/$id").header("Authorization", "Bearer " + apiKey()).delete().build()).execute().close() }
-        val text = runCatching { Json.parseToJsonElement(raw).jsonObject["content"]?.jsonPrimitive?.content }.getOrNull() ?: raw
-        val first = upload.userPages.firstOrNull() ?: 1
-        OcrResult(listOf(OcrPageResult(0, first, text.trim())), upload.userPages.drop(1), if (upload.userPages.size > 1) listOf("Kimi 整批返回一段文字，已记在第 " + first + " 页") else emptyList())
+        val uploadResp = client.executeCancellableText(Request.Builder().url("$b/files").header("Authorization", "Bearer " + apiKey()).post(up).build(), HttpLimits.OCR_BYTES)
+        if (!uploadResp.isSuccessful) error("Kimi 上传失败（" + uploadResp.code + "）")
+        val id = ((runCatching { Json.parseToJsonElement(uploadResp.body) as? JsonObject }.getOrNull())?.get("id") as? JsonPrimitive)?.contentOrNull
+            ?: error("Kimi 上传返回里没有文件 id")
+        // id 进 URL 前编码，防路径注入（中26）
+        val encId = java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+        var deleteIssue: String? = null
+        try {
+            val contentResp = client.executeCancellableText(Request.Builder().url("$b/files/$encId/content").header("Authorization", "Bearer " + apiKey()).get().build(), HttpLimits.OCR_BYTES)
+            if (!contentResp.isSuccessful) error("Kimi 取回内容失败（" + contentResp.code + "）")
+            val raw = contentResp.body
+            val text = runCatching { (Json.parseToJsonElement(raw) as? JsonObject)?.get("content")?.let { (it as? JsonPrimitive)?.contentOrNull } }.getOrNull() ?: raw
+            val first = upload.userPages.firstOrNull() ?: 1
+            val issues = mutableListOf<String>()
+            if (upload.userPages.size > 1) issues += "Kimi 整批返回一段文字，已记在第 " + first + " 页"
+            deleteIssue = deleteWithRetry(b, encId, id)
+            deleteIssue?.let { issues += it }
+            return OcrResult(listOf(OcrPageResult(0, first, text.trim())), upload.userPages.drop(1), issues)
+        } catch (e: Throwable) {
+            // 取回失败/取消也要清理服务端孤儿文件（NonCancellable 保证取消时也删），删除失败记入 lastDeleteFailureId 上报
+            withContext(NonCancellable) { deleteWithRetry(b, encId, id) }
+            throw e
+        }
     }
+
+    /** 删除服务端文件：失败重试一次；仍失败返回上报文案并记 lastDeleteFailureId，不再静默（中26）。 */
+    private suspend fun deleteWithRetry(base: String, encId: String, rawId: String): String? {
+        repeat(2) {
+            val ok = try {
+                client.executeCancellableText(Request.Builder().url("$base/files/$encId").header("Authorization", "Bearer " + apiKey()).delete().build()).isSuccessful
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+            if (ok) { lastDeleteFailureId = null; return null }
+        }
+        lastDeleteFailureId = rawId
+        return "Kimi 服务端文件删除失败（id=$rawId），已重试仍失败，可能在服务端留有副本，可稍后在 Kimi 控制台手动删除"
+    }
+}
+
+/**
+ * 未配置 OCR 密钥时的服务（中9）：recognize 明确抛 AiNotConfiguredException，
+ * 不再静默换模拟替身把假文本入库。serviceName/endpoint 供 UI 显示未配置状态。
+ */
+class UnconfiguredOcrService(private val reason: String = "还没有配置 OCR 密钥") : OcrService {
+    override val serviceName = "未配置 OCR"
+    override val endpoint = ""
+    override suspend fun recognize(upload: OcrUpload, purpose: OcrPurpose): OcrResult =
+        throw app.yejian.english.domain.ai.AiNotConfiguredException(reason + "：请到「设置 → 文档解析 / OCR」填密钥，或改用本地提取")
 }
 
 /** 本地提取：只读 PDF 文字层，不能识别图片。 */
@@ -142,6 +184,6 @@ object OcrBatch {
             got[page] = r.pages.joinToString("\n\n") { it.text }.trim()
         }
         val ordered = pages.map { it.first }
-        return OcrResult(ordered.filter { got.containsKey(it) }.mapIndexed { i, p -> OcrPageResult(i, p, got[p]!!) }, ordered.filter { !got.containsKey(it) }, issues.toList())
+        return OcrResult(ordered.filter { got.containsKey(it) }.mapIndexed { i, p -> OcrPageResult(i, p, got[p].orEmpty()) }, ordered.filter { !got.containsKey(it) }, issues.toList())
     }
 }

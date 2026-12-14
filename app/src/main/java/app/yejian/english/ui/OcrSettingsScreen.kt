@@ -32,7 +32,8 @@ fun OcrSettingsScreen(state: AppState, onBack: () -> Unit) {
     var advanced by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
     BackHandler(onBack = onBack)
-    Column(Modifier.verticalScroll(rememberScrollState())) {
+    SecureWindowEffect()
+    Column(Modifier.imePadding().verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onBack, Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
             Text("文档解析 / OCR", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -52,7 +53,7 @@ fun OcrSettingsScreen(state: AppState, onBack: () -> Unit) {
                     Text(p.zh + "：" + p.formats, style = MaterialTheme.typography.bodySmall, color = if (provider == p) c.text else c.text2, fontWeight = if (provider == p) FontWeight.SemiBold else FontWeight.Normal)
                 }
             }
-            Caption("Word 会整份交给所选服务解析，不在本机解析。TXT 不受这里的设置影响，总是在本机直接读取。", Modifier.padding(top = 4.dp))
+            Caption("导入文章时：Word（.docx）在本机解析、不外发；扫描 PDF/图片才按这里的 OCR 设置识别。TXT 在本机直接读取，不受这里影响。", Modifier.padding(top = 4.dp))
         }
         Spacer(Modifier.height(12.dp))
         when (provider) {
@@ -83,7 +84,7 @@ fun OcrSettingsScreen(state: AppState, onBack: () -> Unit) {
                 Caption("测试会传一个很小的文本文件，试完就删掉。", Modifier.padding(top = 4.dp))
             }
             OcrProvider.local -> YCard {
-                Text("直接读取 PDF 自带的文字层，不花钱、不联网；扫描版 PDF 没有文字层，读不出内容，公式也可能变成普通字符。不支持 Word：上传的 Word 会提示切换到 DeepSeek OCR 或 Kimi。", style = MaterialTheme.typography.bodyMedium, color = c.text2)
+                Text("直接读取 PDF 自带的文字层，不花钱、不联网；扫描版 PDF 没有文字层，读不出内容，公式也可能变成普通字符。Word（.docx）导入时在本机解析，与这里的设置无关。", style = MaterialTheme.typography.bodyMedium, color = c.text2)
             }
         }
         toast?.let { Caption(it, Modifier.padding(top = 6.dp)) }
@@ -96,6 +97,7 @@ fun OcrSettingsScreen(state: AppState, onBack: () -> Unit) {
                 IconActionButton(Icons.Default.Add, "增加 10 页", enabled = batch < 200) { book.setOcrBatchPages(batch + 10); state.saveAiBook() }
             }
         }
+        Caption("扫描页识别时按每批 $batch 页分批发送。", Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(12.dp))
         YCard { ConcurrencyEditor(book.ocrConcurrency, "OCR 并发数（1–1000）") { book.setOcrConcurrency(it); state.saveAiBook() }
             Text("多页扫描件按页同时识别，同时在途的请求不超过这个数。", style = MaterialTheme.typography.bodySmall, color = LocalYejian.current.text2, modifier = Modifier.padding(top = 4.dp)) }

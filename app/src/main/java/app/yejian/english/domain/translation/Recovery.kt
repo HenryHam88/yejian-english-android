@@ -22,6 +22,7 @@ class SubmissionTracker {
     val awaitingManualRetry = LinkedHashSet<DraftKey>()
     var errorsCounted = 0; private set
     suspend fun submit(k: DraftKey, call: suspend () -> ValidatedCritique): ValidatedCritique? =
-        runCatching { call() }.fold(onSuccess = { awaitingManualRetry.remove(k); errorsCounted += it.issues.count { i -> i.verdict == Verdict.SUBSTANTIVE_ERROR }; it },
-            onFailure = { awaitingManualRetry += k; null })
+        try { val r = call(); awaitingManualRetry.remove(k); errorsCounted += r.issues.count { i -> i.verdict == Verdict.SUBSTANTIVE_ERROR }; r }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } // 取消不吞、不记待重试
+        catch (e: Exception) { awaitingManualRetry += k; null }
 }

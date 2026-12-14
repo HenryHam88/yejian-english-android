@@ -1,6 +1,5 @@
 package app.yejian.english.ui
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -45,7 +44,7 @@ fun YCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, padding:
     val shape = RoundedCornerShape(Radii.card)
     Column(modifier.fillMaxWidth().clip(shape).background(if (emphasized) c.surface else c.surface, shape)
         .border(BorderStroke(1.dp, if (emphasized) c.text.copy(alpha = 0.55f) else c.line), shape)
-        .let { if (onClick != null) it.clickable(onClick = onClick) else it }.animateContentSize().padding(padding), content = content)
+        .let { if (onClick != null) it.clickable(onClick = onClick) else it }.padding(padding), content = content)
 }
 
 /** 分组标题 + 卡片容器（HAM SettingsSection + SettingsCard）。 */
@@ -135,13 +134,14 @@ fun SkeletonLines(lines: Int = 3, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun StatTile(value: String, label: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+fun StatTile(value: String, label: String, modifier: Modifier = Modifier, sub: String? = null, onClick: (() -> Unit)? = null) {
     val c = LocalYejian.current
     val shape = RoundedCornerShape(Radii.card)
     Column(modifier.clip(shape).background(c.surface).border(1.dp, c.line, shape).let { if (onClick != null) it.clickable(onClick = onClick) else it }
         .heightIn(min = 72.dp).padding(horizontal = 14.dp, vertical = 12.dp).semantics(mergeDescendants = true) {}) {
-        Text(value, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp))
-        Text(label, style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 1)
+        Text(value, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold))
+        Text(label, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium), color = c.text, maxLines = 1)
+        if (sub != null) Text(sub, style = MaterialTheme.typography.labelSmall, color = c.text2, maxLines = 2)
     }
 }
 

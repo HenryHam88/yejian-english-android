@@ -32,7 +32,7 @@ import app.yejian.english.ui.theme.readingStyle
 @Composable
 fun SubPage(title: String, onBack: () -> Unit, help: String? = null, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())) {
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconActionButton(Icons.AutoMirrored.Filled.ArrowBack, "返回设置", modifier = Modifier.offset(x = (-12).dp), onClick = onBack)
         }
@@ -69,14 +69,14 @@ fun SettingsScreen(state: AppState) {
     val goAi by state.goAiSettings.collectAsState()
     LaunchedEffect(goAi) { if (goAi) { page = SettingsPage.AI; state.goAiSettings.value = false } }
     when (page) {
-        SettingsPage.AI -> { AiModelsScreen(state, back); return }
-        SettingsPage.OCR -> { OcrSettingsScreen(state, back); return }
-        SettingsPage.PROMPTS -> { PromptsScreen(state, back); BackHandler(onBack = back); return }
-        SettingsPage.STATS -> { StatsScreen(state, back); BackHandler(onBack = back); return }
-        SettingsPage.READING -> { ReadingSettingsPage(state, back); return }
-        SettingsPage.REVIEW -> { ReviewSettingsPage(state, back); return }
-        SettingsPage.DATA -> { SubPage("数据与备份", back, "数据只保存在本机。备份文件用你的口令加密（AES-GCM），不包含 API Key、令牌、服务连接配置、调试日志与缓存。") { BackupSection(state) }; return }
-        SettingsPage.DEV -> { DevSettingsPage(state, back); return }
+        SettingsPage.AI -> { key(page) { Box(Modifier.fillMaxSize().background(c.bg)) { AiModelsScreen(state, back) } }; return }
+        SettingsPage.OCR -> { key(page) { Box(Modifier.fillMaxSize().background(c.bg)) { OcrSettingsScreen(state, back) } }; return }
+        SettingsPage.PROMPTS -> { key(page) { Box(Modifier.fillMaxSize().background(c.bg)) { PromptsScreen(state, back) } }; BackHandler(onBack = back); return }
+        SettingsPage.STATS -> { key(page) { Box(Modifier.fillMaxSize().background(c.bg)) { StatsScreen(state, back) } }; BackHandler(onBack = back); return }
+        SettingsPage.READING -> { key(page) { Box(Modifier.fillMaxSize().background(c.bg)) { ReadingSettingsPage(state, back) } }; return }
+        SettingsPage.REVIEW -> { key(page) { Box(Modifier.fillMaxSize().background(c.bg)) { ReviewSettingsPage(state, back) } }; return }
+        SettingsPage.DATA -> { key(page) { Box(Modifier.fillMaxSize().background(c.bg)) { SubPage("数据与备份", back, "数据只保存在本机。备份文件用你的口令加密（AES-GCM），不包含 API Key、令牌、服务连接配置、调试日志与缓存。") { BackupSection(state) } } }; return }
+        SettingsPage.DEV -> { key(page) { Box(Modifier.fillMaxSize().background(c.bg)) { DevSettingsPage(state, back) } }; return }
         SettingsPage.MAIN -> {}
     }
     val prefs by state.prefs.collectAsState()
@@ -85,6 +85,10 @@ fun SettingsScreen(state: AppState) {
     val av by state.aiVersion.collectAsState()
     val last by state.lastExport.collectAsState()
     var tick by remember { mutableIntStateOf(0) }
+    var devUnlocked by rememberSaveable { mutableStateOf(false) }
+    var versionTaps by remember { mutableIntStateOf(0) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val versionName = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "未知" }
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Text("设置", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 20.dp).semantics { heading() })
         SettingsGroup("外观主题") {
@@ -103,18 +107,23 @@ fun SettingsScreen(state: AppState) {
             GroupDivider()
             NavRow("文档解析 / OCR", when (state.aiBook.ocrProvider) { app.yejian.english.ai.config.OcrProvider.deepseek -> "DeepSeek OCR"; app.yejian.english.ai.config.OcrProvider.kimi -> "Kimi"; app.yejian.english.ai.config.OcrProvider.local -> "本地提取" }, Icons.Default.Search) { page = SettingsPage.OCR }
             GroupDivider()
-            NavRow("提示词", null, Icons.Default.Create) { page = SettingsPage.PROMPTS }
+            NavRow("提示词", "自定义模板 · 试运行后启用", Icons.Default.Create) { page = SettingsPage.PROMPTS }
             GroupDivider()
             val autoOn by state.autoSense.collectAsState()
             SettingsRow("点词自动查本句语境义", if (autoOn) "配置了 AI 模型时，点词立即给出本句里的意思" else "关闭：点词只显示词典，需要时点「AI 翻译」", Icons.Default.Lock, trailing = { Switch(autoOn, { state.setAutoSense(it) }) })
         }
         SettingsGroup("数据") {
             NavRow("数据与备份", "上次备份：" + (last?.substringBefore(" ·") ?: "从未"), Icons.Default.Lock) { page = SettingsPage.DATA }
-            GroupDivider()
-            NavRow("开发与测试", if (!state.online || state.senseAi.mode != app.yejian.english.ai.fake.FakeMode.entries.first()) "已开启模拟" else "正常", Icons.Default.Settings) { page = SettingsPage.DEV }
+            // 开发页隐藏入口：模拟已开启时常驻显示；否则连点版本号 5 次解锁
+            if (devUnlocked || simulationOn(state) || !state.online) {
+                GroupDivider()
+                NavRow("开发与测试", if (!state.online || simulationOn(state)) "已开启模拟" else "正常", Icons.Default.Settings) { page = SettingsPage.DEV }
+            }
         }
         SettingsGroup("关于") {
-            SettingsRow("词典", "内置 ECDICT 词典（5.9 万词 + 4.8 万词组）及 11 套考纲词表", Icons.Default.Info); GroupDivider(); SettingsRow("页间 · 从一篇文章学英语", "v1.0.9", Icons.Default.Star)
+            SettingsRow("词典", "内置 ECDICT 词典（5.9 万词 + 4.8 万词组）及 11 套考纲词表", Icons.Default.Info); GroupDivider()
+            SettingsRow("页间 · 从一篇文章学英语", "v$versionName", Icons.Default.Star, onClick = {
+                if (++versionTaps >= 5) { devUnlocked = true; versionTaps = 0 } })
         }
         Spacer(Modifier.height(40.dp))
     }
@@ -163,10 +172,15 @@ private fun ReviewSettingsPage(state: AppState, onBack: () -> Unit) {
 private fun DevSettingsPage(state: AppState, onBack: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) }
     SubPage("开发与测试", onBack, "未配置真实 AI 服务时，应用使用本地测试替身。这里可以模拟断网、慢速或异常响应，用来检查各页面的降级表现。") {
-        SettingsGroup("网络") { SettingsRow("模拟断网", "开启后所有 AI 请求按离线处理" + if (tick < 0) "" else "", trailing = { Switch(!state.online, { state.online = !it; tick++ }) }) }
+        SettingsGroup("网络") { SettingsRow("模拟断网", "开启后界面按离线处理（不检测真实网络）" + if (tick < 0) "" else "", trailing = { Switch(!state.online, { state.online = !it; tick++ }) }) }
+        Warn("模拟模式下翻译/练习等结果由本地替身生成，界面会明示且不计正式统计。")
         SettingsGroup("测试替身响应") {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                app.yejian.english.ai.fake.FakeMode.entries.forEach { m -> YChip(m.name, state.senseAi.mode == m) { state.senseAi.mode = m; state.translationAi.mode = m; tick++ } }
+                app.yejian.english.ai.fake.FakeMode.entries.forEach { m ->
+                    val zh = when (m) { app.yejian.english.ai.fake.FakeMode.NORMAL -> "正常（不用替身）"
+                        app.yejian.english.ai.fake.FakeMode.SLOW -> "慢速响应"; app.yejian.english.ai.fake.FakeMode.OUT_OF_ORDER -> "乱序返回"
+                        app.yejian.english.ai.fake.FakeMode.LEAKY -> "泄题反馈"; app.yejian.english.ai.fake.FakeMode.OFFLINE -> "模拟离线" }
+                    YChip(zh, state.senseAi.mode == m) { state.senseAi.mode = m; state.translationAi.mode = m; tick++ } }
             }
         }
     }

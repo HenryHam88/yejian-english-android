@@ -3,6 +3,7 @@ package app.yejian.english.data
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.Log
 import app.yejian.english.ai.config.CredentialVault
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -10,15 +11,28 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Android Keystore 保管密钥：密文存于独立 SharedPreferences（不在 Room，不进入整库备份、日志或诊断）。 */
+/**
+ * Android Keystore 保管密钥：密文存于独立 SharedPreferences（不在 Room，不进入整库备份、日志或诊断）。
+ *
+ * 中23：put/rebind/remove 一律 commit() 同步落盘并校验返回值（删密钥不再因进程被杀复活）；
+ * 解密失败不再静默——记录 [lastError]、打日志（不含密钥内容）并回调 [errorListener] 供 UI 提示重新填写。
+ */
 class KeystoreVault(ctx: Context) : CredentialVault {
     private val prefs = ctx.getSharedPreferences("yejian_credentials", Context.MODE_PRIVATE)
     private val alias = "yejian-credential-key"
-    /** 性能：Android Keystore 每次 load/getEntry/解密都要跨进程（真机 30–200ms），点词时一次会读好几把密钥 → 主线程卡顿 1 秒以上。
-     *  这里缓存 SecretKey 与解密后的明文（只在内存，进程结束即失效）；put/remove 时同步更新。 */
     @Volatile private var cachedKey: SecretKey? = null
     private val plain = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val missing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    /** 最近一次解密/落盘错误（不含密钥内容）；UI 可读它提示「密钥无法解密，请重新填写」。 */
+    @Volatile var lastError: String? = null; private set
+    /** 错误回调（ref, 原因）；AppState 可挂上做提示。 */
+    @Volatile var errorListener: ((String, String) -> Unit)? = null
+
+    private fun report(ref: String, msg: String, e: Throwable? = null) {
+        lastError = msg
+        Log.e("KeystoreVault", "credential $ref: $msg", e)
+        runCatching { errorListener?.invoke(ref, msg) }
+    }
     private fun key(): SecretKey = cachedKey ?: synchronized(this) { cachedKey ?: loadKey().also { cachedKey = it } }
     /** 后台预热：提前解密所有已保存的密钥，点词 / 测试连接时不再碰 Keystore。 */
     fun warm() { prefs.all.keys.filter { it.startsWith("s:") }.forEach { get(it.removePrefix("s:")) } }
@@ -32,18 +46,47 @@ class KeystoreVault(ctx: Context) : CredentialVault {
     }
     private fun b64(b: ByteArray) = android.util.Base64.encodeToString(b, android.util.Base64.NO_WRAP)
     private fun unb64(s: String) = android.util.Base64.decode(s, android.util.Base64.NO_WRAP)
+
+    private fun commitOrThrow(ref: String, editor: android.content.SharedPreferences.Editor, what: String) {
+        if (!editor.commit()) {
+            report(ref, "$what 落盘失败")
+            throw IllegalStateException("密钥$what 落盘失败，请重试")
+        }
+    }
+
     override fun put(ref: String, secret: String, boundHost: String) {
         val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
-        prefs.edit().putString("s:$ref", b64(c.iv) + ":" + b64(c.doFinal(secret.toByteArray()))).putString("h:$ref", boundHost).apply()
-        plain[ref] = secret; missing.remove(ref)
+        commitOrThrow(ref, prefs.edit()
+            .putString("s:$ref", b64(c.iv) + ":" + b64(c.doFinal(secret.toByteArray())))
+            .putString("h:$ref", boundHost), "保存")
+        plain[ref] = secret; missing.remove(ref); lastError = null
     }
-    override fun get(ref: String): String? { plain[ref]?.let { return it }; if (ref in missing) return null
-        val r = prefs.getString("s:$ref", null)?.let { v -> runCatching {
-            val (iv, ct) = v.split(":"); val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, unb64(iv))) }
-            String(c.doFinal(unb64(ct))) }.getOrNull() }
-        if (r != null) plain[ref] = r else if (!prefs.contains("s:$ref")) missing.add(ref)
-        return r }
+    override fun get(ref: String): String? {
+        plain[ref]?.let { return it }
+        if (ref in missing) return null
+        val stored = prefs.getString("s:$ref", null)
+        if (stored == null) { missing.add(ref); return null }
+        val r = try {
+            val parts = stored.split(":")
+            require(parts.size == 2) { "密文格式损坏" }
+            val c = Cipher.getInstance("AES/GCM/NoPadding").apply {
+                init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, unb64(parts[0])))
+            }
+            String(c.doFinal(unb64(parts[1])))
+        } catch (e: Exception) {
+            // 解密失败上报不静默：不缓存为 missing（下次仍重试），UI 凭 lastError/errorListener 提示重填。
+            report(ref, "已保存的密钥无法解密（Keystore 密钥可能已失效），请重新填写", e)
+            return null
+        }
+        plain[ref] = r
+        return r
+    }
     override fun boundHost(ref: String) = prefs.getString("h:$ref", null)
-    override fun rebind(ref: String, host: String) { prefs.edit().putString("h:$ref", host).apply() }
-    override fun remove(ref: String) { prefs.edit().remove("s:$ref").remove("h:$ref").apply(); plain.remove(ref); missing.add(ref) }
+    override fun rebind(ref: String, host: String) {
+        commitOrThrow(ref, prefs.edit().putString("h:$ref", host), "绑定更新")
+    }
+    override fun remove(ref: String) {
+        commitOrThrow(ref, prefs.edit().remove("s:$ref").remove("h:$ref"), "删除")
+        plain.remove(ref); missing.add(ref)
+    }
 }

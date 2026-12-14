@@ -86,30 +86,13 @@ class ThinkingAndModelsTest {
         assertTrue(ThinkingChoices.describe("https://api.deepseek.com", ThinkingMode.ON, "medium").contains("实际按 high"))
         assertEquals("low", ThinkingChoices.of(ThinkingMode.ON, "low").key); assertEquals("off", ThinkingChoices.of(ThinkingMode.OFF, null).key)
     }
-    @Test fun thinkingTestUsesSelectedEffort() = runBlocking {
-        val srv = MockWebServer(); srv.start()
-        try {
-            repeat(2) { srv.enqueue(MockResponse.Builder().addHeader("Content-Type", "application/json").body("{\"choices\":[{\"message\":{\"content\":\"go\",\"reasoning_content\":\"x\"}}]}").build()) }
-            val vault = InMemoryVault(); vault.put("k", "sk-1", "localhost:" + srv.port)
-            val c = ServiceConfig("t", Capability.TEXT, "t", "http://localhost:" + srv.port + "/v1", "chat/completions", model = "m", credentialRef = "k", thinking = ThinkingMode.ON, effort = "low", allowInsecureLoopback = true)
-            val out = CapabilityTester(vault, OkHttpClient()).testThinking(c)
-            val b1 = srv.takeRequest().body!!.utf8()
-            assertTrue(b1.contains("\"reasoning_effort\":\"low\""), b1); assertFalse(b1.contains("\"high\""))
-            assertTrue(out.detail.contains("reasoning_effort=low"), out.detail)
-        } finally { srv.close() }
-    }
-    @Test fun multiModelSelectSwitchRemove() {
+    @Test fun multiModelConfigCompat() {
         val c0 = ServiceConfig("t", Capability.TEXT, "t", "https://api.deepseek.com", "chat/completions", model = "deepseek-flash")
-        val c1 = ModelList.applySelection(c0, listOf("deepseek-flash", "deepseek-v4-pro", "deepseek-flash"))
-        assertEquals(listOf("deepseek-flash", "deepseek-v4-pro"), c1.addedModels); assertEquals("deepseek-flash", c1.model)
-        val c2 = ModelList.switchTo(c1, "deepseek-v4-pro"); assertEquals("deepseek-v4-pro", c2.model)
-        val c3 = ModelList.remove(c2, "deepseek-v4-pro"); assertEquals("deepseek-flash", c3.model); assertEquals(listOf("deepseek-flash"), c3.addedModels)
-        val c4 = ModelList.applySelection(c3, listOf("a", "b")); assertEquals("a", c4.model) // 当前模型被取消勾选 → 改用第一个
-        val c5 = ModelList.add(c4, " my-model "); assertEquals("my-model", c5.model); assertTrue("my-model" in c5.addedModels)
+        val c5 = c0.copy(addedModels = listOf("deepseek-flash", "my-model"), model = "my-model")
         assertEquals(c0.fingerprint, c0.copy(addedModels = listOf("x")).fingerprint) // 列表变化不使测试失效
         // 旧版本保存的 JSON（无 addedModels）仍可读
         val old = Json.decodeFromString(ServiceConfig.serializer(), "{\"id\":\"a\",\"capability\":\"TEXT\",\"name\":\"n\",\"baseUrl\":\"https://api.deepseek.com\",\"model\":\"deepseek-chat\"}")
-        assertEquals(emptyList<String>(), old.addedModels); assertEquals(listOf("deepseek-chat"), ModelList.all(old))
+        assertEquals(emptyList<String>(), old.addedModels); assertEquals("deepseek-chat", old.model)
         val rt = Json.decodeFromString(ServiceConfig.serializer(), Json.encodeToString(ServiceConfig.serializer(), c5)); assertEquals(c5.addedModels, rt.addedModels)
     }
 }
@@ -117,7 +100,7 @@ class ThinkingAndModelsTest {
 class DeepSeekOcrOfficialTest {
     private val png = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte())
     @Test fun keyOnlyPresetResolvesOfficialEndpoint() {
-        val c = ServicePresets.apply(ServicePresets.all.first { it.id == "deepseek" }, ServiceConfig("o", Capability.OCR, "OCR", ""))
+        val c = ServiceConfig("o", Capability.OCR, "OCR", ProviderPreset.of("deepseek").baseUrl)
         assertEquals("", c.model)
         assertEquals(OcrEndpoint.DEEPSEEK, OcrEndpoint.normalize(UrlResolver.resolve(c).toString()))
         // 旧配置（只填了基础地址）也能自动补成官方地址
@@ -125,7 +108,7 @@ class DeepSeekOcrOfficialTest {
         assertEquals(OcrEndpoint.DEEPSEEK, OcrEndpoint.normalize("https://api.deepseek.com/v1/"))
         assertEquals(OcrEndpoint.DEEPSEEK, DeepSeekOcrService(apiKey = { "sk" }).endpoint)
         assertEquals("https://x.example/proxy/tools/ocr", OcrEndpoint.normalize("https://x.example/proxy"))
-        assertEquals("deepseek-flash", ServicePresets.all.first { it.id == "deepseek" }.models[Capability.TEXT])
+        assertEquals("https://api.deepseek.com", ProviderPreset.of("deepseek").baseUrl)
     }
     @Test fun officialProtocolKeepAliveAndTokenStripping() = runBlocking {
         val srv = MockWebServer(); srv.start()

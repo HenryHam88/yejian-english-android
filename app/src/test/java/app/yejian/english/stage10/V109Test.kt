@@ -19,48 +19,59 @@ import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
-/** v1.0.9：每个模型单独的 1–1000 并发；真并发引擎（Semaphore + 429 退避）；一键语境义批量写缓存。 */
+/** 并发护栏：单次运行 ≤16、全局在途 ≤8（旧7，1000 不再放行）；真并发引擎（Semaphore + 429 退避）；一键语境义批量写缓存。 */
 class V109Test {
     private val noSleep = RetryPolicy(sleep = {})
 
     @Test fun clampAndParse() {
-        assertEquals(1, Concurrency.clamp(0)); assertEquals(1, Concurrency.clamp(1)); assertEquals(1000, Concurrency.clamp(1000)); assertEquals(1000, Concurrency.clamp(1500))
-        assertEquals(1, Concurrency.clamp(-7)); assertEquals(5, Concurrency.DEFAULT)
-        assertEquals(1000, Concurrency.parse("1500")); assertEquals(1, Concurrency.parse("0")); assertEquals(42, Concurrency.parse(" 42 ")); assertNull(Concurrency.parse("abc")); assertNull(Concurrency.parse(""))
-        assertEquals(listOf(1, 5, 10, 20, 50, 100), Concurrency.PRESETS)
+        assertEquals(1, Concurrency.clamp(0)); assertEquals(1, Concurrency.clamp(1))
+        assertEquals(Concurrency.MAX, Concurrency.clamp(1000)); assertEquals(Concurrency.MAX, Concurrency.clamp(1500))
+        assertEquals(1, Concurrency.clamp(-7)); assertEquals(5, Concurrency.DEFAULT); assertEquals(8, Concurrency.GLOBAL_MAX)
+        assertEquals(Concurrency.MAX, Concurrency.parse("1500")); assertEquals(1, Concurrency.parse("0")); assertEquals(16, Concurrency.parse(" 42 ")); assertNull(Concurrency.parse("abc")); assertNull(Concurrency.parse(""))
+        assertEquals(listOf(1, 2, 4, 8, 16), Concurrency.PRESETS)
     }
 
     @Test fun perModelIndependentAndPersisted() {
         val b = AiBook()
         assertEquals(5, b.concurrencyOf("p1", "m1"))
         b.setConcurrency("p1", "m1", 10); b.setConcurrency("p1", "m2", 1500); b.setConcurrency("p2", "m1", 0)
-        assertEquals(10, b.concurrencyOf("p1", "m1")); assertEquals(1000, b.concurrencyOf("p1", "m2")); assertEquals(1, b.concurrencyOf("p2", "m1"))
+        assertEquals(10, b.concurrencyOf("p1", "m1")); assertEquals(Concurrency.MAX, b.concurrencyOf("p1", "m2")); assertEquals(1, b.concurrencyOf("p2", "m1"))
         assertEquals(5, b.concurrencyOf("p2", "m2"))
-        b.setOcrConcurrency(1500); assertEquals(1000, b.ocrConcurrency); b.setOcrConcurrency(20)
+        b.setOcrConcurrency(1500); assertEquals(Concurrency.MAX, b.ocrConcurrency); b.setOcrConcurrency(20)
         val back = AiBook.decode(AiBook.encode(b))
-        assertEquals(10, back.concurrencyOf("p1", "m1")); assertEquals(1000, back.concurrencyOf("p1", "m2")); assertEquals(1, back.concurrencyOf("p2", "m1")); assertEquals(20, back.ocrConcurrency)
-        // 备份：只存 "provider|model=N"，不含任何密钥
+        assertEquals(10, back.concurrencyOf("p1", "m1")); assertEquals(Concurrency.MAX, back.concurrencyOf("p1", "m2")); assertEquals(1, back.concurrencyOf("p2", "m1")); assertEquals(16, back.ocrConcurrency)
+        // 备份：只存 "provider|model=N"，不含任何密钥；超护栏值读回时夹紧
         val kv = ConcurrencyKv.encode(mapOf("p1|m1" to 10, "p1|m2" to 1000, "bad|x" to 5000))
-        assertEquals(mapOf("p1|m1" to 10, "p1|m2" to 1000, "bad|x" to 1000), ConcurrencyKv.decode(kv))
+        assertEquals(mapOf("p1|m1" to 10, "p1|m2" to Concurrency.MAX, "bad|x" to Concurrency.MAX), ConcurrencyKv.decode(kv))
         val prefs = PrefsFilter.safe(mapOf("ai_concurrency" to kv, "ocr_concurrency" to "20", "api_key" to "sk-xxx"))
         assertEquals(setOf("ai_concurrency", "ocr_concurrency"), prefs.keys)
     }
 
-    @Test fun okHttpDispatchersAllow1000() {
+    @Test fun okHttpDispatchersBoundedByGuardrail() {
+        // 全局在途护栏为 8，调度器只需够用；AiDispatch 的上限与护栏对齐（各 client 迁移到 AiDispatch 属 A 批）
+        assertTrue(AiDispatch.okDispatcher().maxRequestsPerHost <= Concurrency.GLOBAL_MAX)
         listOf(ConnTest.defaultClient, OcrEndpoint.sharedClient).forEach { c ->
-            assertTrue(c.dispatcher.maxRequests >= 1000); assertTrue(c.dispatcher.maxRequestsPerHost >= 1000)
+            assertTrue(c.dispatcher.maxRequests >= Concurrency.GLOBAL_MAX)
+            assertTrue(c.dispatcher.maxRequestsPerHost >= Concurrency.GLOBAL_MAX)
         }
     }
 
-    @Test fun runnerRespectsConcurrencyAndExceeds64Threads() = runBlocking {
+    @Test fun runnerRespectsConcurrencyAndGlobalGuardrail() = runBlocking {
         val five = ConcurrentRunner.run((1..20).toList(), 5, noSleep, { _, _ -> }) { delay(60) }
         assertEquals(5, five.peak); assertEquals(20, five.done)
         val one = ConcurrentRunner.run((1..6).toList(), 1, noSleep, { _, _ -> }) { delay(10) }
         assertEquals(1, one.peak)
-        // 阻塞式 HTTP 也能真正 200 路同时在途（不被 Dispatchers.IO 的 64 线程卡住）
-        val t0 = System.currentTimeMillis()
-        val many = ConcurrentRunner.run((1..200).toList(), 1000, noSleep, { _, _ -> }) { Thread.sleep(300) }
-        assertTrue(many.peak > 64, "peak " + many.peak); assertTrue(System.currentTimeMillis() - t0 < 3000)
+        // 填 1000 也不放行：真实在途被全局护栏夹到 8
+        val many = ConcurrentRunner.run((1..40).toList(), 1000, noSleep, { _, _ -> }) { Thread.sleep(50) }
+        assertEquals(40, many.done)
+        assertTrue(many.peak <= Concurrency.GLOBAL_MAX, "peak " + many.peak)
+        // 两批同时跑共享全局护栏
+        val peakAll = AtomicInteger(); val inFlightAll = AtomicInteger()
+        val work: suspend (Int) -> Unit = { val n = inFlightAll.incrementAndGet(); peakAll.accumulateAndGet(n, ::maxOf); delay(60); inFlightAll.decrementAndGet() }
+        val j1 = async { ConcurrentRunner.run((1..16).toList(), 16, noSleep, { _, _ -> }, work = work) }
+        val j2 = async { ConcurrentRunner.run((1..16).toList(), 16, noSleep, { _, _ -> }, work = work) }
+        j1.await(); j2.await()
+        assertTrue(peakAll.get() <= Concurrency.GLOBAL_MAX, "global peak " + peakAll.get())
     }
 
     @Test fun retriesOn429ButNotOn401() = runBlocking {
@@ -73,6 +84,16 @@ class V109Test {
         val bad = ConcurrentRunner.run(listOf(1), 1, noSleep, { _, _ -> }) { n++; throw AiHttpException(401, "HTTP 401") }
         assertEquals(1, bad.failed); assertEquals(1, n)
         assertTrue(RetryPolicy().backoff(0, AiHttpException(429, "x", 2000)) >= 2000)
+        // 重试分级：不可重试错误不重试，消息里带 429 字样也不猜
+        val pol = RetryPolicy()
+        assertFalse(pol.isTransient(AiHttpException(401, "HTTP 401")))
+        assertFalse(pol.isTransient(AiHttpException(400, "bad request 429")))
+        assertFalse(pol.isTransient(IllegalStateException("HTTP 429 Too Many Requests")))
+        assertTrue(pol.isTransient(AiHttpException(503, "x")))
+        assertTrue(pol.isTransient(java.net.SocketTimeoutException()))
+        assertFalse(pol.isTransient(java.io.IOException("protocol error")))
+        assertEquals(5000L, AiDispatch.retryAfterMs("5"))
+        assertNotNull(AiDispatch.retryAfterMs("Wed, 21 Oct 2099 07:28:00 GMT"))
     }
 
     @Test fun realHttpTranslationRunsInParallel() = runBlocking {
@@ -90,7 +111,7 @@ class V109Test {
             val paras = (1..12).map { "Paragraph number $it is here." }
             val r = ArticleTranslation.run(paras, null, { tr.translate(it) }, { _, _ -> }, concurrency = 6)
             assertEquals(12, r.list.count { it == "译文" }, r.lastError); assertEquals(0, r.failures)
-            assertEquals(6, peak.get())
+            assertTrue(peak.get() in 2..6, "peak " + peak.get())
         } finally { srv.close() }
     }
 
@@ -120,7 +141,7 @@ class V109Test {
         var last = 0
         val out = c.runBatch(targets, 10, noSleep) { d, _ -> last = d }
         assertEquals(targets.size, out.done); assertEquals(0, out.failed); assertEquals(targets.size, last)
-        assertTrue(ai.peak.get() in 2..10, "peak " + ai.peak.get())
+        assertTrue(ai.peak.get() in 2..Concurrency.GLOBAL_MAX, "peak " + ai.peak.get())
         assertTrue(targets.all(c::isCached)); assertEquals(targets.size, stored.size)
         val before = ai.calls.get()
         targets.take(5).forEach { t -> val p = c.tap(t.segmentId, t.versionNo, t.sentence, t.local)

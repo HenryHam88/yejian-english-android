@@ -30,7 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-enum class ImportMode(val zh: String) { PASTE("粘贴文本"), URL("网页链接"), PDF("PDF"), WORD("Word"), IMAGE("图片 OCR") }
+enum class ImportMode(val zh: String) { PASTE("粘贴文本"), TXT("TXT"), URL("网页链接"), PDF("PDF"), WORD("Word"), IMAGE("图片 OCR") }
 
 /** 独立的导入页（全屏，不显示底部导航）：目标空间 → 来源 → 预览校对 → 入库并直达文章工作区。 */
 @Composable
@@ -40,15 +40,25 @@ fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, i
     // 从空间内进入 → 预选该空间；从书架/今天进入 → 默认书架
     var target by rememberSaveable { mutableStateOf(state.spaceBook.resolve(initialTarget)) }
     var mode by rememberSaveable { mutableStateOf(initialMode) }
-    var raw by rememberSaveable { mutableStateOf("") }
+    var raw by remember { mutableStateOf("") } // 整文不进 rememberSaveable，避免 TransactionTooLarge
     var title by rememberSaveable { mutableStateOf("") }
     var undoClean by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var createErr by remember { mutableStateOf<String?>(null) }
-    val draft = remember(raw, title, undoClean) { PasteImporter.prepare(raw, title)?.let { if (undoClean) it.undoCleaning() else it } }
-    val fill: (String, List<String>) -> Unit = { t, paras -> if (title.isBlank()) title = t; raw = paras.joinToString("\n\n") }
+    // 粘贴硬换行合并：单换行且前后非空行时并入同一段（句末标点后保留分段由空行决定）
+    val mergedRaw = remember(raw) { raw.replace("\r\n", "\n").lines().fold(mutableListOf<String>()) { acc, line ->
+        val t = line.trim()
+        when { t.isEmpty() -> acc += ""
+            acc.isEmpty() || acc.last().isEmpty() -> acc += t
+            acc.last().endsWith("-") -> acc[acc.lastIndex] = acc.last().dropLast(1) + t
+            else -> acc[acc.lastIndex] = acc.last() + " " + t }
+        acc }.joinToString("\n") }
+    val draft = remember(mergedRaw, title, undoClean) { PasteImporter.prepare(mergedRaw, title)?.let { if (undoClean) it.undoCleaning() else it } }
+    val fill: (String, List<String>) -> Unit = { t, paras -> title = t; raw = paras.joinToString("\n\n") } // 二次导入更新标题
+    // 离开导入页：清暂存原件与 OCR 临时文件，避免串到下一次导入
+    DisposableEffect(Unit) { onDispose { state.clearStagedAttachment(); state.docReader.clearTempCache() } }
     Column(Modifier.fillMaxSize().background(c.bg).systemBarsPadding().imePadding().padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconActionButton(Icons.Default.Close, "取消导入", onClick = onCancel)
@@ -71,8 +81,9 @@ fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, i
         when (mode) {
             ImportMode.PASTE -> ModeHint("粘贴英文，自动分段分句", "粘贴后会自动分段、分句，并清理异常空格；清理可以一键撤销。")
             ImportMode.URL -> { ModeHint("抓取网页正文", "先在本机抓取网页并提取正文，失败或需要脚本渲染时改用 DeepSeek 网页抓取；只保留英文成句的段落，抓取后可在下方校对再入库。不会抓取本机或局域网地址。"); key(mode) { UrlImportSection(state, initialUrl) { t, ps -> title = t; raw = ps.joinToString("\n\n") } } }
+            ImportMode.TXT -> { ModeHint("本机读取 TXT", "TXT 文件完全在本机读取（自动识别 UTF-8/GB18030 等编码），不外发；读入后可在下方校对再入库。"); key(mode) { TxtImportSection(state, fill) } }
             ImportMode.PDF -> { ModeHint("本机提取文字层", "有文字层的页面在本机提取；扫描页或混合页只有在你勾选并确认后，才会单独发送给 OCR 服务识别。"); key(mode) { DocumentImportSection(state, ImportMode.PDF, fill) } }
-            ImportMode.WORD -> { ModeHint("本机解析 .docx", "Word（.docx）完全在本机解析，不会外发；旧版 .doc 请先另存为 .docx。"); key(mode) { DocumentImportSection(state, ImportMode.WORD, fill) } }
+            ImportMode.WORD -> { ModeHint("本机解析 .docx", "Word（.docx）完全在本机解析，不会外发；旧版 .doc 本机无法解析，请先另存为 .docx（不会自动外发）。"); key(mode) { DocumentImportSection(state, ImportMode.WORD, fill) } }
             ImportMode.IMAGE -> { ModeHint("确认后识别图片文字", "选择图片后会先询问你，确认后才把这一张图发送给 OCR 服务；识别结果进入下方正文框，可对照校对后再入库。"); key(mode) { ImageOcrSection(state, fill) } }
         }
         SectionTitle(if (mode == ImportMode.PASTE) "正文" else "预览与校对")
@@ -95,9 +106,9 @@ fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, i
         Spacer(Modifier.height(40.dp))
         dup?.let { id -> AlertDialog({ dup = null }, containerColor = c.surface, title = { Text("这篇文章已导入过") }, text = { Text("继续阅读已有文章、更新为其新版本，或另存为新文章？") },
             confirmButton = { Column {
-                TextButton({ dup = null; onDone(id) }) { Text("继续已有", color = c.text) }
-                TextButton({ dup = null; val a = state.article(id)!!; val nv = ArticleFactory.create(a.id, a.title, draft!!.paragraphs, a.isDemo, a.createdAt).current.copy(versionNo = a.current.versionNo + 1)
-                    state.updateArticle(a.copy(versions = a.versions + nv)); onDone(id) }) { Text("更新为新版本", color = c.text) }
+                TextButton({ dup = null; state.storeStagedAttachment(id); onDone(id) }) { Text("继续已有", color = c.text) }
+                TextButton({ dup = null; val a = state.article(id)!!; val nv = ArticleFactory.create(a.id, draft!!.title, draft.paragraphs, a.isDemo, a.createdAt).current.copy(versionNo = a.current.versionNo + 1)
+                    state.updateArticle(a.copy(title = draft.title, versions = a.versions + nv)); state.storeStagedAttachment(id); onDone(id) }) { Text("更新为新版本（含标题）", color = c.text) }
                 TextButton({ dup = null; onDone(state.importArticle(draft!!, spaceId = target).id) }) { Text("另存为新文章", color = c.text) } } },
             dismissButton = { TextButton({ dup = null }) { Text("取消", color = c.text2) } }) }
     }
@@ -131,15 +142,19 @@ fun ImageOcrSection(state: AppState, onText: (String, List<String>) -> Unit) {
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = c.text2)
     if (name.isNotBlank()) Caption("已选：" + name, Modifier.padding(top = 6.dp))
     msg?.let { Warn(it) }
-    if (confirm) AlertDialog({ confirm = false }, containerColor = c.surface, title = { Text("发送前确认") },
-        text = { Text("将把这张图片发送给 OCR 服务「" + state.ocr.serviceName + "」识别文字（" + state.ocr.endpoint + "）。仅发送这一张图，不附带提示词。") },
+    if (confirm) AlertDialog({ confirm = false }, containerColor = c.surface, title = { Text(if (isFakeBackend(state.ocr)) "模拟识别确认" else "发送前确认") },
+        text = { Text(if (isFakeBackend(state.ocr)) "尚未配置 OCR 密钥：不会发送这张图片、不会收费，只在本机生成模拟文本预览流程。模拟文本会标注【模拟OCR】，请勿当作正式文章入库。"
+            else "将把这张图片发送给 OCR 服务「" + state.ocr.serviceName + "」识别文字（" + state.ocr.endpoint + "）。仅发送这一张图，不附带提示词。") },
         confirmButton = { TextButton({ confirm = false; val b = bytes ?: return@TextButton
             scope.launch { busy = true
                 val r = runCatching { state.ocr.recognize(OcrUpload(name.ifBlank { "image.png" }, mime, b, listOf(1)), OcrPurpose.TEXT) }
                 busy = false
                 r.onSuccess { res -> val t = res.pages.joinToString("\n\n") { it.text }.trim()
-                    if (t.isBlank()) msg = "没有识别出文字，可以换一张更清晰的图片重试" else { onText(name.substringBeforeLast('.').ifBlank { "图片文章" }, t.split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() }); msg = "已识别，请在下方对照校对后再入库" } }
-                    .onFailure { msg = "识别失败：" + (it.message ?: "未知错误") + "（可重新选择图片重试）" } } }) { Text("确认发送", color = c.text) } },
+                    if (t.isBlank()) msg = "没有识别出文字，可以换一张更清晰的图片重试" else {
+                        val base = name.substringBeforeLast('.').ifBlank { "图片文章" }
+                        onText(if (isFakeBackend(state.ocr)) "【模拟OCR】$base" else base, t.split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() })
+                        msg = if (isFakeBackend(state.ocr)) "模拟文本已填入（已标注），配置 OCR 密钥后可真实识别" else "已识别，请在下方对照校对后再入库" } }
+                    .onFailure { msg = "识别失败：" + (it.message ?: "未知错误") + "（可重新选择图片重试）" } } }) { Text(if (isFakeBackend(state.ocr)) "生成模拟文本" else "确认发送", color = c.text) } },
         dismissButton = { TextButton({ confirm = false }) { Text("取消", color = c.text2) } })
 }
 
@@ -183,4 +198,30 @@ fun UrlImportSection(state: AppState, initialUrl: String = "", onText: (String, 
     msg?.let { (good, m) -> Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.Top) {
         Icon(if (good) Icons.Default.CheckCircle else Icons.Default.Warning, null, Modifier.size(16.dp), tint = connColor(good)); Spacer(Modifier.width(6.dp))
         Text(m, style = MaterialTheme.typography.bodySmall, color = connColor(good)) } }
+}
+
+
+/** TXT 导入：本机读取 + 编码识别，填入标题/正文供校对。 */
+@Composable
+fun TxtImportSection(state: AppState, onText: (String, List<String>) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch { busy = true
+            runCatching { withContext(Dispatchers.IO) {
+                val b = state.docReader.readBytes(uri); val n = state.docReader.displayName(uri)
+                val (t, enc) = app.yejian.english.domain.vocab.TextDecoding.decode(b)
+                Triple(n, t, enc) } }
+                .onSuccess { (n, t, enc) ->
+                    if (t.isBlank()) msg = "这个 TXT 是空的，没有可导入的正文"
+                    else { onText(n.substringBeforeLast('.'), listOf(t)); msg = "已读取（编码 $enc），请在下方校对后导入" } }
+                .onFailure { msg = "读取失败：" + (it.message ?: "未知错误") }
+            busy = false }
+    }
+    Spacer(Modifier.height(8.dp))
+    QuietButton("选择 TXT 文件", Modifier.fillMaxWidth()) { picker.launch(arrayOf("text/plain", "text/*")) }
+    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+    msg?.let { Caption(it, Modifier.padding(top = 6.dp)) }
 }

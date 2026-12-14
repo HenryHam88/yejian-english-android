@@ -53,10 +53,11 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
     var picking by remember { mutableStateOf<AiUse?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
     val fetching = remember { mutableStateListOf<String>() }
+    val fetchGen = remember { mutableStateMapOf<String, Int>() } // 拉模型竞态：只应用最新一次结果
     val providers = remember(v) { book.providers }
     BackHandler(onBack = onBack)
-
-    Column(Modifier.verticalScroll(rememberScrollState())) {
+    SecureWindowEffect() // 密钥页防截图/最近任务预览
+    Column(Modifier.imePadding().verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onBack, Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
             Text("AI 模型", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -67,10 +68,14 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
         providers.forEach { p ->
             ProviderCard(state, p, fetching.contains(p.id),
                 onRename = { renaming = p }, onDelete = { deleting = p },
-                onFetch = { fetching += p.id; state.viewModelScope.launch {
-                    val res = ModelCatalog.fetchModels(p.baseUrl, state.providerKey(p.id), p.kind)
-                    if (res.success) { book.applyFetched(p.id, res.models); state.saveAiBook() }
-                    state.providerFetch[p.id] = res.result; toast = null
+                onFetch = { val gen = (fetchGen[p.id] ?: 0) + 1; fetchGen[p.id] = gen
+                    val urlAtStart = p.baseUrl; val keyAtStart = state.providerKey(p.id)
+                    fetching += p.id; state.viewModelScope.launch {
+                    val res = ModelCatalog.fetchModels(urlAtStart, keyAtStart, p.kind)
+                    if (fetchGen[p.id] == gen && book.providerById(p.id)?.baseUrl == urlAtStart && state.providerKey(p.id) == keyAtStart) {
+                        if (res.success) { book.applyFetched(p.id, res.models); state.saveAiBook() }
+                        state.providerFetch[p.id] = res.result; toast = null
+                    } // 配置已变/有更新的拉取：丢弃旧结果，不覆盖
                     fetching -= p.id } },
                 onManual = { editing = p.id to null }, onManage = { managing = p.id })
             Spacer(Modifier.height(12.dp))
@@ -107,7 +112,7 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
         dismissButton = { TextButton({ deleting = null }, Modifier.heightIn(min = 48.dp)) { Text("取消", color = c.text2) } }) }
     managing?.let { pid -> ModelListSheet(state, pid, v, { managing = null }, onEdit = { m -> editing = pid to m }, onAdd = { editing = pid to null }) }
     editing?.let { (pid, m) -> ModelEditDialog(state, pid, m, { editing = null }) }
-    picking?.let { u -> ModelPickerSheet(state, u, { picking = null }) { choice -> picking = null; book.setAssignment(u, choice); state.saveAiBook() } }
+    picking?.let { u -> ModelPickerSheet(state, u, { picking = null }) { choice -> picking = null; book.setAssignment(u, choice); state.useTests.remove(u.name); state.saveAiBook() } }
 }
 
 @Composable
@@ -124,9 +129,11 @@ private fun ProviderCard(state: AppState, p: AiProvider, fetching: Boolean, onRe
         }
         state.providerTests[p.id]?.let { Box(Modifier.padding(bottom = 8.dp)) { ConnPill(it) } }
         if (p.kind == "custom" || p.baseUrl != preset.baseUrl || preset.baseUrl.isEmpty()) {
-            SettingsTextField("接口地址", p.baseUrl, p.id, if (preset.baseUrl.isEmpty()) "https://…/v1" else preset.baseUrl) { state.setProviderBaseUrl(p.id, it) }
+            SettingsTextField("接口地址", p.baseUrl, p.id, if (preset.baseUrl.isEmpty()) "https://…/v1" else preset.baseUrl) {
+                state.setProviderBaseUrl(p.id, it); state.providerFetch.remove(p.id) }
         } else Text(p.baseUrl, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(bottom = 8.dp))
-        KeyField(if (preset.keyOptional) "API 密钥（可留空）" else "API 密钥", state.providerKey(p.id), if (preset.keyOptional) "本地服务通常不用填" else "sk-...", "key-" + p.id) { state.setProviderKey(p.id, it) }
+        KeyField(if (preset.keyOptional) "API 密钥（可留空）" else "API 密钥", state.providerKey(p.id), if (preset.keyOptional) "本地服务通常不用填" else "sk-...", "key-" + p.id) {
+            state.setProviderKey(p.id, it); state.providerTests.remove(p.id); state.providerFetch.remove(p.id) }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             YButton(if (fetching) "正在拉取…" else "拉取模型", Modifier.weight(1f), kind = ButtonKind.SECONDARY, enabled = !fetching, icon = Icons.Default.Refresh, onClick = onFetch)
@@ -152,6 +159,7 @@ fun KeyField(label: String, saved: String, hint: String, key: Any, onSave: (Stri
     var text by remember(key) { mutableStateOf(saved) }
     var obscure by remember(key) { mutableStateOf(true) }
     OutlinedTextField(text, { text = it; onSave(it) }, label = { Text(label) }, placeholder = { Text(hint) }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
         visualTransformation = if (obscure) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
         trailingIcon = { IconButton({ obscure = !obscure }) { Icon(if (obscure) YIcons.Visibility else YIcons.VisibilityOff, if (obscure) "显示密钥" else "隐藏密钥", Modifier.size(20.dp), tint = c.text2) } })
@@ -416,10 +424,23 @@ private fun WebGroup(state: AppState, v: Int, onChange: () -> Unit) {
 private fun UseTest(state: AppState, u: AiUse, model: String) {
     if (model.isEmpty()) return
     val shown = state.useTests[u.name]?.takeIf { it.model == null || it.model == model }
+    var confirmImage by remember(u) { mutableStateOf(false) }
+    var imageConfirmed by remember(u) { mutableStateOf(false) }
     Spacer(Modifier.height(10.dp))
-    ConnTestRow(if (u == AiUse.IMAGE) "测试生图" else "测试连接", shown, { r -> if (r == null) state.useTests.remove(u.name) else state.useTests[u.name] = r }, compact = true) {
-        state.testUse(u, if (u == AiUse.VISION) TestAssets.redTrianglePngBase64 else null)
+    // 中14：生图测试真实计费，先确认再发（imageConfirmed=true）；未确认时 ConnTest 不发请求
+    if (u == AiUse.IMAGE && !imageConfirmed) {
+        YButton("测试生图（真实计费）", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) { confirmImage = true }
+        shown?.let { Box(Modifier.padding(top = 6.dp)) { ConnPill(it) } }
+    } else {
+        ConnTestRow(if (u == AiUse.IMAGE) "测试生图" else "测试连接", shown, { r -> if (r == null) state.useTests.remove(u.name) else state.useTests[u.name] = r }, compact = true) {
+            state.testUse(u, if (u == AiUse.VISION) TestAssets.redTrianglePngBase64 else null, imageConfirmed = imageConfirmed)
+        }
     }
+    if (confirmImage) AlertDialog({ confirmImage = false }, containerColor = LocalYejian.current.surface,
+        title = { Text("确认测试生图") },
+        text = { Text("将向所选生图模型发送一次真实生图请求，会产生费用。确认后点「测试生图」开始。") },
+        confirmButton = { TextButton({ confirmImage = false; imageConfirmed = true }) { Text("确认，开始测试", color = LocalYejian.current.text) } },
+        dismissButton = { TextButton({ confirmImage = false }) { Text("取消", color = LocalYejian.current.text2) } })
 }
 
 
@@ -495,7 +516,7 @@ private fun SearchServiceCard(state: AppState, svc: app.yejian.english.ai.web.Se
                 } else {
                     SettingsTextField("接口地址", svc.baseUrl, "base-" + svc.id, "例如 https://api.perplexity.ai") { t -> onUpdate { it.copy(baseUrl = t.trim()) } }
                     Caption("到 /v1 为止即可（会自动拼上 /chat/completions；也可直接粘贴完整地址）。", Modifier.padding(bottom = 6.dp))
-                    KeyField("API 密钥", state.searchKey(svc.id), "粘贴密钥", "skey-" + svc.id) { state.setSearchKey(svc.id, it) }
+                    KeyField("API 密钥", state.searchKey(svc.id), "粘贴密钥", "skey-" + svc.id) { state.setSearchKey(svc.id, it); state.searchTests.remove(svc.id) }
                     PullRow("拉取模型", "点「拉取」读取 /models 模型列表后选择，也可以直接填写模型名。") { state.pullSearchModels(svc.id) }
                     if (svc.availModels.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
                         svc.availModels.forEach { m -> YChip(m, svc.modelId == m) { onUpdate { it.copy(modelId = m) } } } }
@@ -516,7 +537,7 @@ private fun SearchServiceCard(state: AppState, svc: app.yejian.english.ai.web.Se
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("none" to "不需要密钥", "bearer" to "请求头 Authorization: Bearer", "header" to "自定义请求头", "query" to "查询参数").forEach { (k, l) -> YChip(l, cfg.keyIn == k) { setCfg { it.copy(keyIn = k) } } }
                 }
-                if (cfg.keyIn != "none") KeyField("API 密钥", state.searchKey(svc.id), "粘贴密钥", "skey-" + svc.id) { state.setSearchKey(svc.id, it) }
+                if (cfg.keyIn != "none") KeyField("API 密钥", state.searchKey(svc.id), "粘贴密钥", "skey-" + svc.id) { state.setSearchKey(svc.id, it); state.searchTests.remove(svc.id) }
                 if (cfg.keyIn == "header" || cfg.keyIn == "query") SettingsTextField(if (cfg.keyIn == "header") "请求头名称" else "参数名", cfg.keyName, "kn-" + svc.id, if (cfg.keyIn == "header") "X-API-KEY" else "api_key") { t -> setCfg { it.copy(keyName = t) } }
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 48.dp).border(1.dp, c.line, RoundedCornerShape(12.dp)).clickable { mapping = !mapping }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Settings, null, Modifier.size(18.dp), tint = c.text2); Spacer(Modifier.width(8.dp))
@@ -542,7 +563,7 @@ private fun SearchServiceCard(state: AppState, svc: app.yejian.english.ai.web.Se
             }
             else -> {
                 val keyLabel = when { svc.k == K.deepseek -> "API 密钥（留空用服务商密钥）"; !svc.k.needsKey -> "API 密钥（可选）"; else -> "API 密钥" }
-                KeyField(keyLabel, state.searchKey(svc.id), "在 " + svc.k.site + " 获取", "skey-" + svc.id) { state.setSearchKey(svc.id, it) }
+                KeyField(keyLabel, state.searchKey(svc.id), "在 " + svc.k.site + " 获取", "skey-" + svc.id) { state.setSearchKey(svc.id, it); state.searchTests.remove(svc.id) }
                 if (svc.k.hasCx) SettingsTextField("搜索引擎 ID（cx）", svc.cx, "cx-" + svc.id, "例如 0123456789abcdef0") { t -> onUpdate { it.copy(cx = t.trim()) } }
                 if (svc.k.hasBase) SettingsTextField(if (svc.k == K.searxng) "站点地址" else "接口地址（可留空，默认官方）", svc.baseUrl, "base-" + svc.id,
                     if (svc.k == K.searxng) "例如 https://searx.example.com" else app.yejian.english.ai.web.WebTools.DEFAULT_DEEPSEEK_TOOLS_BASE) { t -> onUpdate { it.copy(baseUrl = t.trim()) } }
@@ -609,5 +630,17 @@ fun ConcurrencyEditor(value: Int, title: String = "并发数（1–1000）", onC
             app.yejian.english.ai.Concurrency.PRESETS.forEach { n -> YChip(n.toString(), value == n) { text = n.toString(); onChange(n) } }
         }
         Text(app.yejian.english.ai.Concurrency.HINT, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+
+/** 密钥相关页面期间给窗口加 FLAG_SECURE，离开清除。 */
+@Composable
+fun SecureWindowEffect() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    DisposableEffect(ctx) {
+        val window = (ctx as? android.app.Activity)?.window
+        window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
     }
 }

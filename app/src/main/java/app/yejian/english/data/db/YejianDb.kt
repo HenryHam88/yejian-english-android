@@ -35,6 +35,15 @@ data class ArticleEntity(@PrimaryKey val id: String, val title: String, val isDe
     @Query("SELECT * FROM events") suspend fun events(): List<EventEntity>
     @Query("SELECT * FROM kv") suspend fun kv(): List<KvEntity>
     @Upsert suspend fun putKv(e: KvEntity)
+    // —— kv 孤儿清理与分页加载（中24）：substr 精确前缀匹配，避免 LIKE 大小写/通配符问题 ——
+    @Query("DELETE FROM kv WHERE k = :k") suspend fun deleteKv(k: String): Int
+    @Query("DELETE FROM kv WHERE substr(k, 1, length(:prefix)) = :prefix") suspend fun deleteKvByPrefix(prefix: String): Int
+    @Query("SELECT * FROM kv WHERE substr(k, 1, length(:prefix)) = :prefix ORDER BY k LIMIT :limit OFFSET :offset")
+    suspend fun kvByPrefix(prefix: String, limit: Int, offset: Int): List<KvEntity>
+    @Query("SELECT * FROM kv ORDER BY k LIMIT :limit OFFSET :offset") suspend fun kvPage(limit: Int, offset: Int): List<KvEntity>
+    @Query("SELECT COUNT(*) FROM kv") suspend fun kvCount(): Int
+    @Query("SELECT * FROM kv WHERE substr(k, 1, length(:prefix)) != :prefix") suspend fun kvExcludingPrefix(prefix: String): List<KvEntity>
+    @Query("DELETE FROM drafts WHERE `key` = :key") suspend fun deleteDraft(key: String): Int
 
     // —— 整库备份/恢复（在后台线程同步调用，事务内原子替换）——
     @Query("SELECT * FROM articles") fun articlesSync(): List<ArticleEntity>
@@ -54,7 +63,8 @@ data class ArticleEntity(@PrimaryKey val id: String, val title: String, val isDe
     @Insert fun insertCards(a: List<CardEntity>)
     @Insert fun insertDrafts(a: List<DraftEntity>)
     @Insert fun insertEvents(a: List<EventEntity>)
-    @Insert fun insertKv(a: List<KvEntity>)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun insertKv(a: List<KvEntity>)
+    @Query("DELETE FROM kv WHERE k = :k") fun deleteKvSync(k: String): Int
 }
 
 @Database(entities = [ArticleEntity::class, SpaceEntity::class, WordMasteryEntity::class, CardEntity::class, DraftEntity::class, EventEntity::class, KvEntity::class], version = 3, exportSchema = false)

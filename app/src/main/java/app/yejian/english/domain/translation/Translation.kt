@@ -63,7 +63,7 @@ object CritiqueValidator {
         val overall = when {
             issues.any { it.verdict == Verdict.SUBSTANTIVE_ERROR } -> Verdict.SUBSTANTIVE_ERROR
             issues.isNotEmpty() -> Verdict.POLISH_OPTIONAL
-            else -> if (overallRaw == Verdict.SUBSTANTIVE_ERROR) Verdict.CORRECT.also { rejected++ } else Verdict.CORRECT
+            else -> if (overallRaw == Verdict.SUBSTANTIVE_ERROR) Verdict.SUBSTANTIVE_ERROR else Verdict.CORRECT // 模型判实质错误但条目全被拦截：不能假判通过
         }
         return ValidatedCritique(overall, issues, rejected)
     }
@@ -85,7 +85,7 @@ class TranslationSession(val source: String) {
         second = critique; revealedReference = reference
         val remainingKeys = critique.issues.map { it.sourceSpan }.toSet()
         val fixed = f.issues.filter { it.sourceSpan !in remainingKeys }
-        return RoundComparison(firstDraft!!, revised, fixed, critique.issues, reference, countedErrors(critique))
+        return RoundComparison(firstDraft ?: error("需要先提交初译"), revised, fixed, critique.issues, reference, countedErrors(critique))
     }
     /** 质疑批改：该条不计错。 */
     fun dispute(issueId: String) { disputed += issueId }

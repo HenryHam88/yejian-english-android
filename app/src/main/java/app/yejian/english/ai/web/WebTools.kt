@@ -4,6 +4,10 @@ import app.yejian.english.ai.config.ChannelTestError
 import app.yejian.english.ai.config.ChannelTestErrorType
 import app.yejian.english.ai.config.ConnResult
 import app.yejian.english.ai.config.ConnTest
+import app.yejian.english.ai.config.EndpointGuard
+import app.yejian.english.ai.HttpLimits
+import app.yejian.english.ai.executeCancellableText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -78,13 +82,21 @@ object WebTools {
 
     fun normalizeDeepSeekBase(raw: String?): String {
         val src = raw?.trim().orEmpty().ifEmpty { DEFAULT_DEEPSEEK_TOOLS_BASE }
-        val u = src.toHttpUrlOrNull() ?: throw WebToolError("接口地址不是有效的网址（需要以 http:// 或 https:// 开头）", "bad_request")
+        // S5：经 EndpointGuard 校验（https，或本机回环 http 例外；拒 userinfo/query），密钥不发明文外网。
+        val u = try { EndpointGuard.resolveTarget(src).url }
+            catch (e: app.yejian.english.ai.config.ConfigException) { throw WebToolError(e.message ?: "接口地址无效", "bad_request") }
         var path = u.encodedPath.trimEnd('/')
         if (!Regex("/v\\d+$", RegexOption.IGNORE_CASE).containsMatchIn(path)) path += "/v1"
-        val origin = u.scheme + "://" + u.host + (if (u.port != okhttp3.HttpUrl.defaultPort(u.scheme)) ":" + u.port else "")
+        val host = if (u.host.contains(':')) "[" + u.host + "]" else u.host
+        val origin = u.scheme + "://" + host + (if (u.port != okhttp3.HttpUrl.defaultPort(u.scheme)) ":" + u.port else "")
         return origin + path
     }
-    fun isOfficialDeepSeekBase(baseUrl: String?): Boolean = baseUrl.isNullOrBlank() || runCatching { normalizeDeepSeekBase(baseUrl).toHttpUrlOrNull()!!.host.lowercase().endsWith("deepseek.com") }.getOrDefault(false)
+    /**
+     * 是否官方 DeepSeek 地址（S5 精确匹配）：未填=默认官方地址；填了则必须 https + api.deepseek.com + 443。
+     * evildeepseek.com、api.deepseek.com.evil.com、http、非标端口都不是官方，不得复用官方密钥。
+     */
+    fun isOfficialDeepSeekBase(baseUrl: String?): Boolean =
+        baseUrl.isNullOrBlank() || EndpointGuard.isOfficialEndpoint("deepseek", baseUrl)
     /** 自定义地址不得复用官方 DeepSeek 服务商的密钥，避免把官方密钥发到别处。 */
     fun resolveDeepSeekKey(ownKey: String, baseUrl: String?, officialProviderKey: String): String = ownKey.trim().ifEmpty { if (isOfficialDeepSeekBase(baseUrl)) officialProviderKey.trim() else "" }
     fun deepseekToolsUrl(baseUrl: String?, kind: String) = normalizeDeepSeekBase(baseUrl) + "/tools/" + kind
@@ -93,7 +105,8 @@ object WebTools {
     fun clip(s: String?, n: Int): String = if (s.isNullOrEmpty()) "" else if (s.length > n) s.take(n) + "…" else s
 
     fun statusError(service: String, status: Int, body: String): WebToolError {
-        val brief = body.replace(Regex("\\s+"), " ").take(200)
+        // 中28：服务端 body 先脱敏再进错误文案/UI，存储的 body 同样脱敏截断，不原样保留。
+        val brief = ChannelTestError.redact(body).replace(Regex("\\s+"), " ").take(200)
         val type = ChannelTestError.classifyHttpStatus(status, body)
         val msg = when (type) {
             ChannelTestErrorType.auth, ChannelTestErrorType.permission -> service + " 的 API 密钥无效或没有权限（HTTP " + status + "）。请检查密钥"
@@ -102,22 +115,33 @@ object WebTools {
             ChannelTestErrorType.bad_request -> service + " 拒绝了请求（HTTP " + status + "）：" + brief
             else -> service + " 返回错误（HTTP " + status + "）：" + brief
         }
-        return WebToolError(msg, type.name, status, body)
+        return WebToolError(msg, type.name, status, ChannelTestError.redact(body).take(2000))
     }
     fun describeNetworkError(e: Throwable, target: String): WebToolError = when {
         e is WebToolError -> e
         ChannelTestError.classifyThrowable(e) == ChannelTestErrorType.timeout -> WebToolError("连接 " + target + " 超时，请检查网络后重试", "timeout")
         e is java.net.UnknownHostException || e is java.net.ConnectException -> WebToolError("网络不可用，无法连接 " + target + "。请检查网络连接", "network")
-        else -> WebToolError("请求 " + target + " 失败：" + (e.message ?: e.toString()), "network")
+        else -> WebToolError("请求 " + target + " 失败：" + ChannelTestError.redact(e.message ?: e.toString()), "network")
     }
 
-    suspend fun requestJson(service: String, url: String, method: String = "POST", headers: Map<String, String> = emptyMap(), body: JsonElement? = null, c: OkHttpClient = client): JsonElement = withContext(Dispatchers.IO) {
-        val rb = try { Request.Builder().url(url) } catch (e: IllegalArgumentException) { throw WebToolError("接口地址不是有效的网址", "bad_request") }
+    /** 带密钥的接口请求目标校验（S5）：https，或本机回环 http 例外；拒 userinfo。query 允许（搜索接口参数）。 */
+    fun assertKeyTargetUrl(url: String): okhttp3.HttpUrl {
+        val u = url.trim().toHttpUrlOrNull() ?: throw WebToolError("接口地址不是有效的网址", "bad_request")
+        if (u.username.isNotEmpty() || u.password.isNotEmpty()) throw WebToolError("接口地址不能包含用户名或口令", "bad_request")
+        if (u.scheme == "http" && !EndpointGuard.isLoopbackHost(u.host))
+            throw WebToolError("接口地址必须用 https（明文 http 仅允许本机 127.0.0.1/localhost）", "bad_request")
+        if (u.scheme != "https" && u.scheme != "http") throw WebToolError("接口地址格式不对，应该以 https:// 开头", "bad_request")
+        return u
+    }
+
+    suspend fun requestJson(service: String, url: String, method: String = "POST", headers: Map<String, String> = emptyMap(), body: JsonElement? = null, c: OkHttpClient = client): JsonElement {
+        val rb = Request.Builder().url(assertKeyTargetUrl(url))
         rb.header("Accept", "application/json"); headers.forEach { (k, v) -> rb.header(k, v) }
         if (method == "GET") rb.get() else rb.post((body ?: JsonObject(emptyMap())).toString().toRequestBody(JSONT))
-        val (code, text) = try { c.newCall(rb.build()).execute().use { r -> r.code to r.body.string() } } catch (e: Exception) { throw describeNetworkError(e, service) }
+        val (code, text) = try { val r = c.executeCancellableText(rb.build()); r.code to r.body }
+            catch (e: CancellationException) { throw e } catch (e: Exception) { throw describeNetworkError(e, service) }
         if (code !in 200..299) throw statusError(service, code, text)
-        try { Json.parseToJsonElement(text) } catch (e: Exception) { throw WebToolError(service + " 返回了无法解析的响应（不是 JSON）：" + text.replace(Regex("\\s+"), " ").take(80), "bad_mapping") }
+        return try { Json.parseToJsonElement(text) } catch (e: Exception) { throw WebToolError(service + " 返回了无法解析的响应（不是 JSON）：" + ChannelTestError.redact(text).replace(Regex("\\s+"), " ").take(80), "bad_mapping") }
     }
 
     private fun JsonElement?.str(): String = when (this) { is JsonPrimitive -> if (this is JsonNull) "" else content; is JsonArray -> joinToString(" ") { it.str() }; else -> "" }
@@ -153,6 +177,7 @@ object WebTools {
         if (key.isNotEmpty()) when (cfg.keyIn) {
             "bearer" -> headers["Authorization"] = "Bearer " + key
             "header" -> headers[cfg.keyName.trim().ifEmpty { "X-API-KEY" }] = key
+            // 注：custom 的 query 放密钥是用户为该接口显式选的兼容方式（部分接口只认 query）；默认 bearer/header 不进 URL
             "query" -> b.setQueryParameter(cfg.keyName.trim().ifEmpty { "api_key" }, key)
         }
         if (cfg.method.uppercase() == "GET") {
@@ -220,7 +245,7 @@ object WebTools {
                 WebSearchResult(r["title"].str(), r["url"].str(), clip(snip.replace(Regex("\\s+"), " ").trim(), SNIPPET), clip(summary, CONTENT).ifEmpty { null }, r["site_name"].str().ifEmpty { null }, r["date"].str().ifEmpty { null }) }
             SearchKind.bocha -> { val d = requestJson(L, "https://api.bocha.cn/v1/web-search", headers = bearer, body = buildJsonObject { put("query", q); put("count", n); put("summary", true); put("freshness", "noLimit") }, c = c)
                 val code = (d.at("code") as? JsonPrimitive)?.intOrNull
-                if (code != null && code != 200) throw WebToolError("博查搜索返回错误（" + code + "）：" + (d.at("msg") ?: d.at("message")).str(), if (code == 401 || code == 403) "auth" else "unknown", code)
+                if (code != null && code != 200) throw WebToolError("博查搜索返回错误（" + code + "）：" + ChannelTestError.redact((d.at("msg") ?: d.at("message")).str()).take(200), if (code == 401 || code == 403) "auth" else "unknown", code)
                 d.arr("data.webPages.value").map { r -> WebSearchResult(r["name"].str(), r["url"].str(), r["snippet"].str(), clip(r["summary"].str(), CONTENT).ifEmpty { null }, r["siteName"].str().ifEmpty { null }, (r["datePublished"] ?: r["dateLastCrawled"]).str().ifEmpty { null }) } }
             SearchKind.tavily -> requestJson(L, "https://api.tavily.com/search", headers = bearer, body = buildJsonObject { put("query", q); put("max_results", n); put("search_depth", "basic") }, c = c).arr("results").map { r ->
                 WebSearchResult(r["title"].str(), r["url"].str(), clip(r["content"].str(), SNIPPET), clip(r["content"].str(), CONTENT).ifEmpty { null }, date = r["published_date"].str().ifEmpty { null }) }
@@ -233,7 +258,8 @@ object WebTools {
             SearchKind.jina -> requestJson(L, "https://s.jina.ai/?q=" + enc(q), "GET", bearer + ("X-Respond-With" to "no-content"), c = c).arr("data").take(n).map { r ->
                 WebSearchResult(r["title"].str(), r["url"].str(), clip((r["description"] ?: r["content"]).str(), SNIPPET), clip((r["content"] ?: r["description"]).str(), CONTENT).ifEmpty { null }, date = r["date"].str().ifEmpty { null }) }
             SearchKind.google -> { if (svc.cx.isBlank()) throw WebToolError(L + " 还没有填写搜索引擎 ID（cx）", "not_configured")
-                requestJson(L, "https://www.googleapis.com/customsearch/v1?key=" + enc(key.trim()) + "&cx=" + enc(svc.cx.trim()) + "&q=" + enc(q) + "&num=" + minOf(n, 10), "GET", c = c).arr("items").map { r ->
+                // 密钥走 X-Goog-Api-Key 头，不进 URL query（避免进日志/历史）
+                requestJson(L, "https://www.googleapis.com/customsearch/v1?cx=" + enc(svc.cx.trim()) + "&q=" + enc(q) + "&num=" + minOf(n, 10), "GET", mapOf("X-Goog-Api-Key" to key.trim()), c = c).arr("items").map { r ->
                     WebSearchResult(r["title"].str(), r["link"].str(), clip(r["snippet"].str(), SNIPPET), site = r["displayLink"].str().ifEmpty { null }) } }
             SearchKind.custom, SearchKind.model -> emptyList()
             SearchKind.searxng -> { if (svc.baseUrl.isBlank()) throw WebToolError(L + " 还没有填写站点地址", "not_configured")
@@ -254,6 +280,7 @@ object WebTools {
         chain.forEachIndexed { i, (svc, key) ->
             try { val r = usable(search(svc, key, query, count, c)); if (r.isNotEmpty()) return svc to r
                 if (emptyFrom == null) emptyFrom = svc; errs += svc.label to "没有返回结果"; if (i < chain.size - 1) onFallback?.invoke(svc, "没有返回结果") }
+            catch (e: CancellationException) { throw e }
             catch (e: WebToolError) { errs += svc.label to e.message.orEmpty(); if (i < chain.size - 1) onFallback?.invoke(svc, e.message.orEmpty()) }
         }
         emptyFrom?.let { return it to emptyList() }
@@ -264,15 +291,164 @@ object WebTools {
     fun formatSearchResults(results: List<WebSearchResult>): String = buildJsonArray { results.forEach { r -> addJsonObject { put("title", r.title); put("url", r.url); put("snippet", r.snippet); r.content?.let { put("content", it) }; r.site?.let { put("site", it) }; r.date?.let { put("date", it) } } } }.toString()
 
     // ===== 网页抓取 =====
-    /** 只允许公网 http(s)；拒绝本机 / 局域网地址。 */
+    /**
+     * 只允许公网 http(s)；拒绝本机 / 局域网 / 保留地址（中30）。
+     * 字面层：localhost 及尾点形式（localhost.）、.localhost/.local/.internal/.home.arpa 后缀、
+     * IPv4 私网/保留/组播段、IPv6 回环/链路本地/唯一本地/组播/文档段、IPv4-mapped/compatible IPv6 内嵌私网。
+     * 2130706433、0x7f000001、0177.0.0.1 等 inet_aton 异形 IPv4 由 parseIpv4Loose 展开后检查。
+     * DNS 层见 [assertPublicResolved] 与抓取时注入的校验型 Dns（防 DNS rebinding 把公网名解析到内网）。
+     * 残余风险：DeepSeek 服务端抓取（fetchPageDeepSeek）只做字面检查，解析发生在对方服务器；
+     * 本机抓取的校验型 Dns 在连接时校验每个解析结果，TOCTOU 窗口已关闭到单次解析内。
+     */
     fun assertPublicHttpUrl(raw: String): okhttp3.HttpUrl {
         val u = raw.trim().toHttpUrlOrNull() ?: throw WebToolError("不是有效的网址：" + raw, "bad_request")
         if (u.username.isNotEmpty() || u.password.isNotEmpty()) throw WebToolError("网址不能包含用户名或密码", "blocked")
-        val h = u.host.lowercase().trim('[', ']')
-        val privateV4 = Regex("^(127\\.|10\\.|0\\.|169\\.254\\.|192\\.168\\.|172\\.(1[6-9]|2\\d|3[01])\\.|100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])\\.)")
-        if (h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h == "::1" || h == "::" || privateV4.containsMatchIn(h) || Regex("^f[cd][0-9a-f]{2}:").containsMatchIn(h) || h.startsWith("fe80:"))
+        val h = u.host.lowercase().trim('[', ']').trimEnd('.')
+        if (h.isEmpty() || h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local") ||
+            h.endsWith(".internal") || h.endsWith(".home.arpa") || h.endsWith(".lan") || h.endsWith(".intranet") ||
+            isNonPublicIpLiteral(h))
             throw WebToolError("出于安全考虑，不能抓取本机或局域网地址", "blocked")
         return u
+    }
+
+    /** IP 字面量是否非公网（私网/保留/回环/链路本地/组播/文档/基准测试段，含 mapped IPv6 内嵌地址）。非 IP 字面量返回 false。 */
+    fun isNonPublicIpLiteral(host: String): Boolean {
+        val h = host.lowercase().trim('[', ']').trimEnd('.')
+        parseIpv4Loose(h)?.let { return isNonPublicIpv4(it) }
+        if (h.contains(':')) return isNonPublicIpv6(h)
+        return false
+    }
+
+    private fun parseIpv4(h: String): IntArray? {
+        val parts = h.split('.')
+        if (parts.size != 4) return null
+        val out = IntArray(4)
+        for (i in 0..3) {
+            val n = parts[i].toIntOrNull() ?: return null
+            if (n !in 0..255 || parts[i].length > 3) return null
+            out[i] = n
+        }
+        return out
+    }
+
+    /**
+     * inet_aton 异形 IPv4：2130706433、0x7f000001、0177.0.0.1、127.1 等 OkHttp 不规范化，
+     * 浏览器/系统解析器却可能认。全部段为数字（十/八/十六进制）时按 inet_aton 规则展开。
+     */
+    private fun parseIpv4Loose(h: String): IntArray? {
+        parseIpv4(h)?.let { return it }
+        val parts = h.split('.')
+        if (parts.size !in 1..4) return null
+        val nums = LongArray(parts.size)
+        for (i in parts.indices) {
+            val p = parts[i]
+            nums[i] = when {
+                p.startsWith("0x", true) -> p.drop(2).toLongOrNull(16) ?: return null
+                p.length > 1 && p.startsWith("0") && p.all { it in '0'..'7' } -> p.toLongOrNull(8) ?: return null
+                p.isNotEmpty() && p.all { it.isDigit() } -> p.toLongOrNull() ?: return null
+                else -> return null
+            }
+            if (nums[i] < 0) return null
+        }
+        val lastMax = when (parts.size) { 1 -> 0xFFFFFFFFL; 2 -> 0xFFFFFFL; 3 -> 0xFFFFL; else -> 0xFFL }
+        if (nums.last() > lastMax) return null
+        if (nums.dropLast(1).any { it > 255 }) return null
+        val out = IntArray(4)
+        for (i in 0 until parts.size - 1) out[i] = nums[i].toInt()
+        var rest = nums.last()
+        for (i in 3 downTo parts.size - 1) { out[i] = (rest and 0xFF).toInt(); rest = rest shr 8 }
+        return out
+    }
+
+    private fun isNonPublicIpv4(o: IntArray): Boolean {
+        val a = o[0]; val b = o[1]
+        return when {
+            a == 0 || a == 10 || a == 127 -> true                       // 本网/私网/回环
+            a == 100 && b in 64..127 -> true                            // CGNAT 100.64/10
+            a == 169 && b == 254 -> true                                // 链路本地
+            a == 172 && b in 16..31 -> true                             // 私网
+            a == 192 && b == 0 -> true                                  // 192.0.0/24 等特殊段
+            a == 192 && b == 88 && o[2] == 99 -> true                   // 6to4 中继（已弃用）
+            a == 192 && b == 168 -> true                                // 私网
+            a == 198 && (b == 18 || b == 19) -> true                    // 基准测试 198.18/15
+            a == 198 && b == 51 && o[2] == 100 -> true                  // TEST-NET-2
+            a == 203 && b == 0 && o[2] == 113 -> true                   // TEST-NET-3
+            a == 192 && b == 0 && o[2] == 2 -> true                     // TEST-NET-1（已被 192.0 覆盖，留作说明）
+            a >= 224 -> true                                            // 组播/保留/广播
+            else -> false
+        }
+    }
+
+    private fun isNonPublicIpv6(h: String): Boolean {
+        // 展开为 8 组 16 位；支持 :: 压缩与尾部内嵌 IPv4（::ffff:127.0.0.1）。
+        var s = h
+        val lastColon = s.lastIndexOf(':')
+        if (lastColon >= 0 && s.substring(lastColon + 1).contains('.')) {
+            val v4 = parseIpv4(s.substring(lastColon + 1)) ?: return true
+            s = s.substring(0, lastColon + 1) + ((v4[0] shl 8) or v4[1]).toString(16) + ":" + ((v4[2] shl 8) or v4[3]).toString(16)
+        }
+        val groups: List<Int> = if (s.contains("::")) {
+            val (left, right) = s.split("::", limit = 2)
+            val l = if (left.isEmpty()) emptyList() else left.split(':').map { it.toIntOrNull(16) ?: return true }
+            val r = if (right.isEmpty()) emptyList() else right.split(':').map { it.toIntOrNull(16) ?: return true }
+            if (l.size + r.size > 8) return true
+            l + List(8 - l.size - r.size) { 0 } + r
+        } else {
+            val parts = s.split(':').map { it.toIntOrNull(16) ?: return true }
+            if (parts.size != 8) return true
+            parts
+        }
+        if (groups.any { it !in 0..0xFFFF }) return true
+        val g0 = groups[0]
+        // IPv4-mapped (::ffff:a.b.c.d) 与 compatible (::a.b.c.d)：按内嵌 IPv4 判断
+        if (groups.subList(0, 5).all { it == 0 } && (groups[5] == 0xFFFF || groups[5] == 0)) {
+            if (groups.all { it == 0 }) return true // ::
+            if (groups[7] == 1 && groups.subList(0, 7).all { it == 0 }) return true // ::1
+            return isNonPublicIpv4(intArrayOf(groups[6] shr 8, groups[6] and 0xFF, groups[7] shr 8, groups[7] and 0xFF))
+        }
+        return when {
+            g0 in 0xFE80..0xFEBF -> true          // 链路本地 fe80::/10
+            g0 in 0xFC00..0xFDFF -> true          // 唯一本地 fc00::/7
+            g0 in 0xFF00..0xFFFF -> true          // 组播 ff00::/8
+            g0 == 0x2001 && groups[1] == 0x0DB8 -> true // 文档 2001:db8::/32
+            g0 == 0x0100 -> true                  // 丢弃 100::/64 一带（0100::/8 近似）
+            g0 == 0x0064 && groups[1] == 0xFF9B -> // NAT64 64:ff9b::/96 内嵌 IPv4
+                isNonPublicIpv4(intArrayOf(groups[6] shr 8, groups[6] and 0xFF, groups[7] shr 8, groups[7] and 0xFF))
+            else -> false
+        }
+    }
+
+    /** InetAddress 是否非公网（DNS 解析后校验用）。 */
+    fun isNonPublicAddress(addr: java.net.InetAddress): Boolean {
+        if (addr.isLoopbackAddress || addr.isLinkLocalAddress || addr.isSiteLocalAddress ||
+            addr.isMulticastAddress || addr.isAnyLocalAddress) return true
+        val bytes = addr.address
+        return when (bytes.size) {
+            4 -> isNonPublicIpv4(IntArray(4) { bytes[it].toInt() and 0xFF })
+            16 -> isNonPublicIpLiteral(addr.hostAddress ?: return true)
+            else -> true
+        }
+    }
+
+    /**
+     * DNS 解析后校验（中30）：主机名解析出的**任一**地址非公网即拒绝。
+     * IP 字面量已由字面检查覆盖，直接返回。解析失败抛 network 错误。
+     */
+    suspend fun assertPublicResolved(url: okhttp3.HttpUrl): okhttp3.HttpUrl = withContext(Dispatchers.IO) {
+        val h = url.host.lowercase().trim('[', ']').trimEnd('.')
+        if (parseIpv4Loose(h) != null || h.contains(':')) return@withContext url
+        val addrs = try { java.net.InetAddress.getAllByName(h) }
+            catch (e: Exception) { throw WebToolError("无法解析网址域名：" + h, "network") }
+        if (addrs.isEmpty() || addrs.any { isNonPublicAddress(it) })
+            throw WebToolError("出于安全考虑，不能抓取本机或局域网地址", "blocked")
+        url
+    }
+
+    /** 校验型 DNS：连接时对每次解析结果再校验，关闭预检与连接之间的 rebinding 窗口。 */
+    private val publicOnlyDns = okhttp3.Dns { hostname ->
+        val addrs = okhttp3.Dns.SYSTEM.lookup(hostname)
+        if (addrs.any { isNonPublicAddress(it) }) throw java.net.UnknownHostException("blocked non-public address for $hostname")
+        addrs
     }
     private val ENT = mapOf("amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to " ", "ldquo" to "“", "rdquo" to "”", "lsquo" to "‘", "rsquo" to "’", "hellip" to "…", "mdash" to "—", "ndash" to "–", "middot" to "·", "copy" to "©", "reg" to "®", "yen" to "¥", "times" to "×")
     fun decodeEntities(s: String): String = Regex("&(#x[0-9a-fA-F]+|#\\d+|[a-zA-Z]+);").replace(s) { m -> val code = m.groupValues[1]
@@ -303,17 +479,32 @@ object WebTools {
     fun truncateText(text: String, max: Int = FETCH_MAX_CHARS): Pair<String, Boolean> = if (text.length <= max) text to false else (text.take(max) + "\n\n…（内容过长，已截断，原文共约 " + text.length + " 字）") to true
     fun looksEmpty(p: FetchedPage) = p.content.replace(Regex("\\s+"), "").length < 200
 
-    suspend fun fetchPageLocal(rawUrl: String, c: OkHttpClient = client): FetchedPage = withContext(Dispatchers.IO) {
+    suspend fun fetchPageLocal(rawUrl: String, c: OkHttpClient = client): FetchedPage {
+        val parentJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+        return withContext(Dispatchers.IO) {
         var url = assertPublicHttpUrl(rawUrl)
+        // 连接时再校验解析结果（防 DNS rebinding）；保留调用方 client 的超时/拦截器等配置。
+        val guarded = c.newBuilder().dns(publicOnlyDns).followRedirects(false).followSslRedirects(false).build()
         var hop = 0
         while (true) {
+            assertPublicResolved(url) // 每跳（含重定向目标）解析后校验
             val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Mobile Safari/537.36 Yejian")
                 .header("Accept", "text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5").header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8").build()
-            val resp = try { c.newCall(req).execute() } catch (e: Exception) { throw describeNetworkError(e, url.host) }
+            val resp = try {
+                val call = guarded.newCall(req)
+                // 注册在父 Job 上：子 Job 阻塞在 execute 里，invokeOnCompletion 永远等不到
+                val handle = parentJob?.invokeOnCompletion { if (parentJob.isCancelled) call.cancel() }
+                try { call.execute() } catch (e: Exception) {
+                    if (parentJob?.isCancelled == true) throw CancellationException("抓取已取消")
+                    throw e
+                } finally { handle?.dispose() }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { throw describeNetworkError(e, url.host) }
             resp.use { r ->
                 val loc = r.header("Location")
                 if (r.code in 300..399 && loc != null) { if (hop >= 5) throw WebToolError("网页跳转次数过多", "unknown"); hop++
-                    url = assertPublicHttpUrl(url.resolve(loc)?.toString() ?: throw WebToolError("网页跳转地址无效", "bad_request")); return@use null }
+                    val next = assertPublicHttpUrl(url.resolve(loc)?.toString() ?: throw WebToolError("网页跳转地址无效", "bad_request"))
+                    if (url.scheme == "https" && next.scheme == "http") throw WebToolError("网页试图从 https 跳转到 http 明文，已拒绝", "blocked")
+                    url = next; return@use null }
                 if (!r.isSuccessful) throw WebToolError("网页返回 HTTP " + r.code, if (r.code == 401 || r.code == 403) "blocked" else ChannelTestError.classifyHttpStatus(r.code).name, r.code)
                 val ct = (r.header("Content-Type") ?: "").lowercase()
                 if (ct.isNotEmpty() && !Regex("text/|html|xml|json|javascript").containsMatchIn(ct)) throw WebToolError("该链接不是网页（" + ct.substringBefore(';') + "），无法读取正文", "bad_request")
@@ -328,6 +519,7 @@ object WebTools {
             }?.let { return@withContext it }
         }
         @Suppress("UNREACHABLE_CODE") throw IllegalStateException()
+        }
     }
 
     suspend fun fetchPageDeepSeek(rawUrl: String, key: String, baseUrl: String? = null, c: OkHttpClient = client): FetchedPage {
@@ -392,7 +584,7 @@ object WebTools {
         val arr = (d as? JsonArray) ?: ((d as? JsonObject)?.get("data") ?: (d as? JsonObject)?.get("models")) as? JsonArray ?: JsonArray(emptyList())
         val ids = arr.map { if (it is JsonPrimitive) it.content else ((it as? JsonObject)?.get("id") ?: (it as? JsonObject)?.get("name")).str() }.filter { it.isNotEmpty() }
         if (ids.isEmpty()) throw WebToolError("接口没有返回模型列表（/models 为空或格式不是 OpenAI 兼容的）", "empty")
-        return ids.distinct().sorted()
+        return ids.distinct().sorted().take(HttpLimits.MODEL_LIST_MAX)
     }
 
     /** 网页抓取测试：抓 https://example.com，报告来源（本机 / DeepSeek）、字数与用时。 */

@@ -32,22 +32,18 @@ class TextAndArticleTest {
         assertEquals("The talks broke down over pay, but neither side ruled out another meeting.", a.current.segments[1].text)
         assertTrue(a.isDemo)
     }
-    @Test fun mergeAndSplitKeepAnchors() {
+    @Test fun editKeepsAnchorWhenTextUnchanged() {
         var a = ArticleFactory.create("a", "t", listOf("Talks broke down. Neither side moved."), false, 0)
-        val s1 = a.current.segments[0]; val s2 = a.current.segments[1]
+        val s2 = a.current.segments[1]
         val anchor = SpanAnchor(s2.id, 0, 7, 1) // "Neither"
-        a = ArticleEditor.merge(a, s1.id, s2.id)
-        assertEquals(1, a.current.segments.size)
+        a = ArticleEditor.editText(a, a.current.segments[0].id, "Talks failed badly.")
         val m = ArticleEditor.remap(a, anchor, "Neither")!!
-        assertEquals(s1.id, m.segmentId); assertEquals("Neither", a.current.segment(m.segmentId)!!.text.substring(m.start, m.end))
-        // split back
-        val at = a.current.segments[0].text.indexOf("Neither")
-        a = ArticleEditor.split(a, s1.id, at)
-        val m2 = ArticleEditor.remap(a, anchor, "Neither")!!
-        assertNotEquals(s1.id, m2.segmentId)
-        assertEquals("Neither", a.current.segment(m2.segmentId)!!.text.substring(m2.start, m2.end))
-        val first = ArticleEditor.remap(a, SpanAnchor(s1.id, 6, 11, 1), "broke")!!
-        assertEquals(s1.id, first.segmentId)
+        assertEquals(s2.id, m.segmentId)
+        assertEquals("Neither", a.current.segment(m.segmentId)!!.text.substring(m.start, m.end))
+    }
+    @Test fun pasteHardWrapJoinsLines() {
+        val d = PasteImporter.prepare("The talks broke\ndown over pay and neither\nside moved at all.\n\nSecond paragraph here.")!!
+        assertEquals(listOf("The talks broke down over pay and neither side moved at all.", "Second paragraph here."), d.paragraphs)
     }
     @Test fun editedTextDoesNotMisbind() {
         var a = ArticleFactory.create("a", "t", listOf("The talks broke down."), false, 0)

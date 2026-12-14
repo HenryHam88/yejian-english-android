@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
@@ -107,19 +108,22 @@ class V108Screens {
         val p0 = System.nanoTime(); s.prefetchSenses(a); assertTrue((System.nanoTime() - p0) / 1e6 < 50.0)
     }
 
-    private fun shoot(name: String, dark: Boolean, s: AppState, content: @androidx.compose.runtime.Composable () -> Unit) {
+    private fun shoot(name: String, dark: Boolean, s: AppState, checks: Array<String> = emptyArray(), content: @androidx.compose.runtime.Composable () -> Unit) {
         rule.setContent { YejianTheme(dark) { androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = LocalYejian.current.bg, contentColor = LocalYejian.current.text) { content() } } }
         rule.waitForIdle()
+        for (t in checks) assertTrue("missing node text: $t",
+            rule.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty())
         val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
+        assertTrue("screenshot bitmap empty", bmp.width > 0 && bmp.height > 0)
         val dir = File("../screenshots").apply { mkdirs() }
         File(dir, name + (if (dark) "-dark" else "-light") + ".png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun articles(dark: Boolean) { val s = state(); season(s); shoot("articles", dark, s) { Box(Modifier.padding(horizontal = 20.dp)) { ShelfHome(s, {}, {}, {}) } } }
+    private fun articles(dark: Boolean) { val s = state(); season(s); shoot("articles", dark, s, arrayOf("文章", "学习空间")) { Box(Modifier.padding(horizontal = 20.dp)) { ShelfHome(s, {}, {}, {}) } } }
     @Test fun articlesLight() = articles(false)
     @Test fun articlesDark() = articles(true)
 
-    private fun vocab(dark: Boolean) { val s = state(); shoot("vocab", dark, s) { Box(Modifier.padding(horizontal = 20.dp)) { BanksScreen(s) } } }
+    private fun vocab(dark: Boolean) { val s = state(); shoot("vocab", dark, s, arrayOf("词库", "全局复习", "生词本")) { Box(Modifier.padding(horizontal = 20.dp)) { BanksScreen(s) } } }
     @Test fun vocabLight() = vocab(false)
     @Test fun vocabDark() = vocab(true)
 
@@ -133,14 +137,14 @@ class V108Screens {
         val local = s.wordLookup.lookupAt(seg.text, Tokenizer.tokens(seg.text).indexOfFirst { it.text == "undoubtedly" })!!
         val panel = LookupPanel(1, s.lookup.keyOf(seg.id, a.current.versionNo, seg.text, local), local, seg.text,
             AiSenseState.Ready(AiSenseResult("undoubtedly", "毫无疑问地——这里强调“秋天就是我最喜欢的季节”，语气很肯定。", "", null), false))
-        shoot("reader-popup", dark, s) { Column { Box(Modifier.height(980.dp)) { ReaderTab(s, a, rememberLazyListState(), 20.dp, false) }
+        shoot("reader-popup", dark, s, arrayOf("一键语境义", "undoubtedly")) { Column { Box(Modifier.height(980.dp)) { ReaderTab(s, a, rememberLazyListState(), 20.dp, false) }
             androidx.compose.material3.HorizontalDivider(); androidx.compose.material3.Surface(color = LocalYejian.current.surface) { LookupPanelContent(s, a, panel) {} } } }
     }
     @Test fun readerLight() = reader(false)
     private fun readerSense(dark: Boolean) {
         val s = state(); configureAi(s); val a = season(s)
         s.senseBatch.value = mapOf(s.translationKey(a) to AppState.SenseBatchState(14, 49, 10, true, 0, 49))
-        shoot("reader-sense", dark, s) { Box(Modifier.height(900.dp)) { ReaderTab(s, a, rememberLazyListState(), 20.dp, false) } }
+        shoot("reader-sense", dark, s, arrayOf("正在解析语境义")) { Box(Modifier.height(900.dp)) { ReaderTab(s, a, rememberLazyListState(), 20.dp, false) } }
     }
     @Test fun readerSenseLight() = readerSense(false)
     @Test fun readerSenseDark() = readerSense(true)
@@ -149,7 +153,7 @@ class V108Screens {
     private fun cards(dark: Boolean) {
         val s = state(); val a = season(s)
         s.markWord("undoubtedly", WordStatus.MARKED_UNKNOWN)
-        shoot("flashcards-candidates", dark, s) { CardsTab(s, a, 20.dp) }
+        shoot("flashcards-candidates", dark, s, arrayOf("候选词")) { CardsTab(s, a, 20.dp) }
     }
     @Test fun cardsLight() = cards(false)
     @Test fun cardsDark() = cards(true)
@@ -160,7 +164,7 @@ class V108Screens {
         val r = s.commitCards("b1", s.book.plan(listOf(c), app.yejian.english.domain.cards.CardMode.RECOGNIZE), app.yejian.english.domain.cards.CardMode.RECOGNIZE, false)
         val card = s.book.cards[r.created.single()]!!
         val faces = app.yejian.english.domain.cards.CardFaceBuilder.build(card, a.current.segment(card.occurrences[0].anchor.segmentId)!!.text, s.dict, s.dict.full, s.banks.examTags("undoubtedly"))
-        shoot("flashcard", dark, s) { Column(Modifier.padding(20.dp)) { FlashcardView(s, faces, false) {}; FlashcardView(s, faces, true) {} } }
+        shoot("flashcard", dark, s, arrayOf("undoubtedly")) { Column(Modifier.padding(20.dp)) { FlashcardView(s, faces, false) {}; FlashcardView(s, faces, true) {} } }
     }
     @Test fun flashcardLight() = flashcard(false)
     @Test fun flashcardDark() = flashcard(true)

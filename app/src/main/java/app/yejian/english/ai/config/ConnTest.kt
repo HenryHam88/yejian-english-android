@@ -5,8 +5,8 @@ import app.yejian.english.ai.ocr.OcrApiException
 import app.yejian.english.ai.ocr.OcrEndpoint
 import app.yejian.english.ai.ocr.OcrPurpose
 import app.yejian.english.ai.ocr.OcrUpload
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import app.yejian.english.ai.executeCancellableText
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -48,11 +48,28 @@ object ChannelTestError {
     private val AUTH_TEXT = Regex("invalid[_\\s-]?(?:api[_\\s-]?)?key|api[_\\s-]?key[_\\s-]?(?:not[_\\s-]?valid|invalid)|incorrect api key|unauthorized|authentication|invalid token|密钥无效|凭证无效|未认证", RegexOption.IGNORE_CASE)
     private val QUOTA_TEXT = Regex("insufficient[_\\s-]?quota|exceeded your current quota|out of credit|billing|payment[_\\s-]?required|余额不足|额度不足|欠费|充值", RegexOption.IGNORE_CASE)
     private val TIMEOUT_TEXT = Regex("timeout|timed out|etimedout|超时", RegexOption.IGNORE_CASE)
+    /** 中28 脱敏覆盖：password=、URL userinfo、各类密钥格式（sk-/AKIA/AIza/GitHub/Slack/JWT/Basic/私钥块）。服务端 body 不得原样进 UI。 */
     private val SENSITIVE = listOf(
+        Regex("(?i)(https?://)[^/\\s:@]+(?::[^/\\s@]*)?@") to "$1[REDACTED]@",
         Regex("\\bBearer\\s+[A-Za-z0-9._~+/=-]+", RegexOption.IGNORE_CASE) to "Bearer [REDACTED]",
+        Regex("\\bBasic\\s+[A-Za-z0-9+/=]{8,}", RegexOption.IGNORE_CASE) to "Basic [REDACTED]",
         Regex("\\bsk-[A-Za-z0-9_-]{8,}\\b", RegexOption.IGNORE_CASE) to "[REDACTED]",
-        Regex("([\"']?(?:api[_-]?key|x-api-key|access[_-]?token|token|authorization|key)[\"']?\\s*[:=]\\s*[\"']?)[^\"',&\\s}]+", RegexOption.IGNORE_CASE) to "$1[REDACTED]",
+        Regex("\\bAKIA[0-9A-Z]{16}\\b") to "[REDACTED]",
+        Regex("\\bAIza[0-9A-Za-z_-]{20,}") to "[REDACTED]",
+        Regex("\\bgh[pousr]_[A-Za-z0-9]{20,}") to "[REDACTED]",
+        Regex("\\bgithub_pat_[A-Za-z0-9_]{20,}") to "[REDACTED]",
+        Regex("\\bxox[baprs]-[A-Za-z0-9-]{10,}") to "[REDACTED]",
+        Regex("\\beyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{5,}") to "[REDACTED]",
+        Regex("-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)") to "[REDACTED]",
+        Regex("([\"']?(?:api[_-]?key|x-api-key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|authorization|password|passwd|pwd|secret|client[_-]?secret|private[_-]?key|access[_-]?key|session|cookie|key)[\"']?\\s*[:=]\\s*[\"']?)[^\"',&\\s}]+", RegexOption.IGNORE_CASE) to "$1[REDACTED]",
     )
+
+    /** 全量脱敏（不截断）；所有进 UI/诊断/日志的服务端文本先过这里。 */
+    fun redact(text: String): String {
+        var r = text
+        SENSITIVE.forEach { (p, rep) -> r = p.replace(r, rep) }
+        return r
+    }
 
     fun classifyHttpStatus(status: Int, bodyText: String = ""): ChannelTestErrorType = when {
         status >= 500 -> ChannelTestErrorType.server
@@ -82,8 +99,7 @@ object ChannelTestError {
 
     /** 脱敏、压缩空白并截断。 */
     fun summarizeDetail(text: String, max: Int = MAX_DETAIL_LENGTH): String? {
-        var r = text
-        SENSITIVE.forEach { (p, rep) -> r = p.replace(r, rep) }
+        var r = redact(text)
         r = r.replace(Regex("\\s+"), " ").trim()
         if (r.isEmpty()) return null
         return if (r.length > max) r.take(max) + "…" else r
@@ -106,24 +122,23 @@ object ChannelTestError {
 object ConnTest {
     private val JSON = "application/json".toMediaType()
     private val parser = Json { ignoreUnknownKeys = true }
-    val defaultClient: OkHttpClient by lazy { OkHttpClient.Builder().dispatcher(app.yejian.english.ai.AiDispatch.okDispatcher()).connectionPool(app.yejian.english.ai.AiDispatch.pool()).connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS).build() }
+    val defaultClient: OkHttpClient by lazy { OkHttpClient.Builder().dispatcher(app.yejian.english.ai.AiDispatch.okDispatcher()).connectionPool(app.yejian.english.ai.AiDispatch.pool()).connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build() }
 
-    fun checkUrl(baseUrl: String): String? {
-        if (baseUrl.isBlank()) return "还没有填写接口地址"
-        val u = baseUrl.trim().toHttpUrlOrNull() ?: return "接口地址格式不对，应该以 https:// 开头"
-        if (u.host.isEmpty()) return "接口地址格式不对，应该以 https:// 开头"
-        return null
-    }
+    /**
+     * S5：统一走 EndpointGuard.resolveTarget 校验——拒任意明文 http
+     * （仅 127.0.0.1/localhost/::1 本机例外，Ollama 等本地服务，UI 须标注本地明文），拒 userinfo/query。
+     */
+    fun checkUrl(baseUrl: String): String? = EndpointGuard.check(baseUrl)
 
     fun detail(body: String): String {
         var s = body.trim()
         runCatching { val j = parser.parseToJsonElement(s)
             val e = (j as? JsonObject)?.get("error")
-            s = when { e is JsonObject && e["message"] != null -> e["message"]!!.jsonPrimitive.content
-                e is JsonPrimitive -> e.content
-                j is JsonObject && j["message"] != null -> j["message"]!!.jsonPrimitive.content
+            s = when { e is JsonObject && e["message"] is JsonPrimitive -> (e["message"] as JsonPrimitive).contentOrNull ?: s
+                e is JsonPrimitive -> e.contentOrNull ?: s
+                j is JsonObject && j["message"] is JsonPrimitive -> (j["message"] as JsonPrimitive).contentOrNull ?: s
                 else -> s } }
-        s = s.replace(Regex("\\s+"), " ")
+        s = ChannelTestError.redact(s).replace(Regex("\\s+"), " ")
         return if (s.length > 100) s.take(100) + "…" else s
     }
 
@@ -155,7 +170,7 @@ object ConnTest {
             t.contains("SSL", true) || t.contains("CERTIFICATE", true) || t.contains("Handshake", true) -> "安全连接失败，检查地址是 https 还是 http"
             e is java.net.UnknownHostException || e is java.net.ConnectException || t.contains("Unable to resolve host") -> "连不上服务器，检查接口地址和网络"
             e is IllegalArgumentException -> "接口地址格式不对"
-            else -> "测试失败：" + (e.message ?: t)
+            else -> "测试失败：" + ChannelTestError.redact(e.message ?: t)
         }
         return ConnResult(false, msg, errorType = ChannelTestError.classifyThrowable(e), detail = ChannelTestError.summarizeDetail(e.message ?: t))
     }
@@ -179,21 +194,26 @@ object ConnTest {
     suspend fun modelsProbe(baseUrl: String, apiKey: String, keyOptional: Boolean = false, client: OkHttpClient = defaultClient): ConnResult = timed(null) {
         checkUrl(baseUrl)?.let { return@timed ConnResult(false, it) }
         if (apiKey.isBlank() && !keyOptional) return@timed ConnResult(false, "还没有填写 API 密钥")
-        val url = ModelCatalog.modelsUrlOf(baseUrl)
+        val url = EndpointGuard.resolveTarget(
+            baseUrl.trim().trimEnd('/').removeSuffix("/chat/completions").removeSuffix("/images/generations"), "models").url.toString()
         try {
-            withContext(Dispatchers.IO) {
-                val rb = Request.Builder().url(url).get()
-                if (apiKey.isNotBlank()) rb.header("Authorization", "Bearer " + apiKey.trim())
-                client.newCall(rb.build()).execute().use { r -> val body = r.body.string()
-                    if (r.isSuccessful) ConnResult(true, "连接正常，可以拉取模型列表", r.code, url) else explain(r.code, body, model = false).copy(target = url) }
+            val rb = Request.Builder().url(url).get()
+            if (apiKey.isNotBlank()) rb.header("Authorization", "Bearer " + apiKey.trim())
+            val r = client.executeCancellableText(rb.build())
+            when {
+                !r.isSuccessful -> explain(r.code, r.body, model = false).copy(target = url)
+                // 2xx 也要验 body 真是模型列表，任意 2xx（登录页/空响应）不算连接正常（中14）
+                ModelCatalog.parse(r.body).isEmpty() -> ConnResult(false, "接口返回了 ${r.code}，但内容不是模型列表，检查地址是否写到 /v1 这一级", r.code, url)
+                else -> ConnResult(true, "连接正常，可以拉取模型列表", r.code, url)
             }
-        } catch (e: Exception) { network(e).copy(target = url) }
+        } catch (e: CancellationException) { throw e } catch (e: CancellationException) { throw e } catch (e: Exception) { network(e).copy(target = url) }
     }
 
-    private suspend fun post(client: OkHttpClient, url: String, key: String, body: JsonObject): Pair<Int, String> = withContext(Dispatchers.IO) {
+    private suspend fun post(client: OkHttpClient, url: String, key: String, body: JsonObject): Pair<Int, String> {
         val rb = Request.Builder().url(url).post(body.toString().toRequestBody(JSON)).header("Content-Type", "application/json")
         if (key.isNotBlank()) rb.header("Authorization", "Bearer " + key.trim())
-        client.newCall(rb.build()).execute().use { r -> r.code to r.body.string() }
+        val r = client.executeCancellableText(rb.build())
+        return r.code to r.body
     }
 
     /** 对话模型（通用 / 联网 / 视觉都用它）：发一句「你好」，只要很短的回答。[imagePngBase64] 不为空时附一张小图。 */
@@ -203,7 +223,7 @@ object ConnTest {
         checkUrl(baseUrl)?.let { return ConnResult(false, it) }
         if (model.isBlank()) return ConnResult(false, "还没有填写模型名称")
         if (apiKey.isBlank() && !keyOptional) return ConnResult(false, "还没有填写 API 密钥")
-        val url = ChatRequest.url(baseUrl)
+        val url = EndpointGuard.resolveTarget(baseUrl, "chat/completions").url.toString()
         val started = System.currentTimeMillis()
         return try {
             val messages = if (imagePngBase64 == null) ChatRequest.userText("你好，回复一个字就行。") else ChatRequest.userWithImage("图里是什么颜色？回复一个词。", imagePngBase64)
@@ -214,26 +234,37 @@ object ConnTest {
             val j = runCatching { parser.parseToJsonElement(body) as? JsonObject }.getOrNull()
             if (j?.get("error") != null) return ConnResult(false, if (modelMissing.containsMatchIn(body)) "找不到这个模型，检查模型名有没有写对" else "服务商返回了错误：" + detail(body), 200, url)
             if (j == null || j["choices"] !is JsonArray) return ConnResult(false, "这个地址返回的不是模型接口的内容，检查地址是否写到 /v1 这一级", 200, url)
+            // 2xx 验 body：回复文本必须非空（中14）
+            val content = app.yejian.english.ai.ChatClient.extractContent(body)?.trim().orEmpty()
+            if (content.isEmpty()) return ConnResult(false, "接口返回了 200，但模型没有给出回复内容", 200, url)
+            // 视觉验内容：测试图是红色三角形，纯文本模型瞎答/拒答不能算能看图（中14）
+            if (imagePngBase64 != null && !Regex("红|red", RegexOption.IGNORE_CASE).containsMatchIn(content))
+                return ConnResult(false, "模型没有正确说出图片颜色（回复：" + content.take(30) + "），可能不支持看图", 200, url)
             val secs = Math.round((System.currentTimeMillis() - started) / 100.0) / 10.0
             ConnResult(true, (if (imagePngBase64 != null) "可以用，能接收图片，" else "可以用，") + "用时 " + secs + " 秒", 200, url)
-        } catch (e: Exception) { network(e).copy(target = url) }
+        } catch (e: CancellationException) { throw e } catch (e: CancellationException) { throw e } catch (e: Exception) { network(e).copy(target = url) }
     }
 
-    /** 生图：POST {base}/images/generations，只发 model / prompt / n。拿到图片地址或数据才算可用。 */
-    suspend fun image(baseUrl: String, apiKey: String, model: String, client: OkHttpClient = defaultClient): ConnResult = timed(model) { imageRaw(baseUrl, apiKey, model, client) }
-    private suspend fun imageRaw(baseUrl: String, apiKey: String, model: String, client: OkHttpClient): ConnResult {
+    /**
+     * 生图：POST {base}/images/generations。真实计费：必须由 UI 先弹确认并传 [confirmed]=true，
+     * 未确认直接返回失败、不发请求（中14）。size 限定小图控制费用。
+     */
+    suspend fun image(baseUrl: String, apiKey: String, model: String, client: OkHttpClient = defaultClient, confirmed: Boolean = false): ConnResult = timed(model) { imageRaw(baseUrl, apiKey, model, client, confirmed) }
+    private suspend fun imageRaw(baseUrl: String, apiKey: String, model: String, client: OkHttpClient, confirmed: Boolean): ConnResult {
+        if (!confirmed) return ConnResult(false, "生图测试会真实计费，需要先确认")
         checkUrl(baseUrl)?.let { return ConnResult(false, it) }
         if (model.isBlank()) return ConnResult(false, "还没有填写模型名称")
         if (apiKey.isBlank()) return ConnResult(false, "还没有填写 API 密钥")
-        val b = baseUrl.trim().trimEnd('/').removeSuffix("/chat/completions")
-        val url = if (b.endsWith("/images/generations")) b else "$b/images/generations"
+        val url = EndpointGuard.resolveTarget(
+            baseUrl.trim().trimEnd('/').removeSuffix("/chat/completions"), "images/generations").url.toString()
         return try {
-            val (code, body) = post(client, url, apiKey, buildJsonObject { put("model", model.trim()); put("prompt", "a small plain blue circle on white"); put("n", 1) })
+            val (code, body) = post(client, url, apiKey, buildJsonObject { put("model", model.trim()); put("prompt", "a small plain blue circle on white"); put("n", 1); put("size", "256x256") })
             if (code != 200) return explain(code, body).copy(target = url)
-            val first = runCatching { (parser.parseToJsonElement(body) as JsonObject)["data"]!!.jsonArray[0].jsonObject }.getOrNull()
-            if (first?.get("url") != null || first?.get("b64_json") != null) ConnResult(true, "可以用，已生成图片", 200, url)
+            val first = runCatching { ((parser.parseToJsonElement(body) as? JsonObject)?.get("data") as? JsonArray)?.firstOrNull() as? JsonObject }.getOrNull()
+            val hasImage = listOf("url", "b64_json").any { k -> (first?.get(k) as? JsonPrimitive)?.contentOrNull?.isNotBlank() == true }
+            if (hasImage) ConnResult(true, "可以用，已生成图片", 200, url)
             else ConnResult(false, "返回里没有图片：" + detail(body), 200, url)
-        } catch (e: Exception) { network(e).copy(target = url) }
+        } catch (e: CancellationException) { throw e } catch (e: CancellationException) { throw e } catch (e: Exception) { network(e).copy(target = url) }
     }
 
     /** 一页很小的 PDF，用来试 OCR（内容是一行字）。 */
@@ -256,14 +287,14 @@ object ConnTest {
     private suspend fun kimiRaw(baseUrl: String, apiKey: String, client: OkHttpClient): ConnResult {
         checkUrl(baseUrl)?.let { return ConnResult(false, it) }
         if (apiKey.isBlank()) return ConnResult(false, "还没有填写 Kimi 密钥")
-        val url = baseUrl.trim().trimEnd('/') + "/files"
+        val url = EndpointGuard.resolveTarget(baseUrl, "files").url.toString()
         return try {
             val r = app.yejian.english.ai.ocr.KimiFileService(baseUrl, { apiKey.trim() }, client).recognize(OcrUpload("test.txt", "text/plain", "测试 1+1=2".toByteArray(), listOf(1)), OcrPurpose.TEXT)
             if (r.pages.isNotEmpty()) ConnResult(true, "可以用，文件解析服务正常", 200, url) else ConnResult(false, "没有取回内容", 200, url)
-        } catch (e: IllegalStateException) {
+        } catch (e: CancellationException) { throw e } catch (e: IllegalStateException) {
             val code = Regex("（(\\d+)）").find(e.message.orEmpty())?.groupValues?.get(1)?.toInt()
             if (code == 404) ConnResult(false, "接口地址不对（404）。Kimi 官方地址是 https://api.moonshot.cn/v1", 404, url) else if (code != null) explain(code, "", model = false).copy(target = url) else network(e).copy(target = url)
-        } catch (e: Exception) { network(e).copy(target = url) }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { network(e).copy(target = url) }
     }
 
     /** DeepSeek OCR：POST {base}/v1/tools/ocr，multipart 只有 file + purpose。 */
@@ -271,15 +302,17 @@ object ConnTest {
     private suspend fun ocrRaw(baseUrl: String, apiKey: String, purpose: String, client: OkHttpClient): ConnResult {
         checkUrl(baseUrl)?.let { return ConnResult(false, it) }
         if (apiKey.isBlank()) return ConnResult(false, "还没有填写密钥（OCR 密钥留空时用 DeepSeek 服务商的密钥，那边也没填）")
+        EndpointGuard.resolveTarget(baseUrl) // S5 校验（拒明文 http 外发/userinfo），拼路径仍用 OcrEndpoint 规范化
         val url = OcrEndpoint.normalize(baseUrl)
         return try {
-            DeepSeekOcrService(url, { apiKey.trim() }, client).recognize(OcrUpload("test.pdf", "application/pdf", tinyPdf(), listOf(1)), if (purpose == OcrModes.RICH) OcrPurpose.RICH_LAYOUT else OcrPurpose.TEXT)
-            ConnResult(true, "可以用，OCR 服务正常", 200, url)
-        } catch (e: OcrApiException) { ConnResult(false, e.message.orEmpty(), 200, url)
+            val r = DeepSeekOcrService(url, { apiKey.trim() }, client).recognize(OcrUpload("test.pdf", "application/pdf", tinyPdf(), listOf(1)), if (purpose == OcrModes.RICH) OcrPurpose.RICH_LAYOUT else OcrPurpose.TEXT)
+            if (r.pages.any { it.text.isNotBlank() }) ConnResult(true, "可以用，OCR 服务正常", 200, url)
+            else ConnResult(false, "OCR 返回了空页，没有识别出测试文字", 200, url)
+        } catch (e: CancellationException) { throw e } catch (e: OcrApiException) { ConnResult(false, ChannelTestError.redact(e.message.orEmpty()), 200, url)
         } catch (e: IllegalStateException) {
             val code = Regex("HTTP (\\d+)").find(e.message.orEmpty())?.groupValues?.get(1)?.toInt()
             if (code == 404) ConnResult(false, "接口地址不对，或者这个地址不支持 OCR（404）。DeepSeek 官方地址是 https://api.deepseek.com", 404, url)
             else if (code != null) explain(code, e.message.orEmpty().substringAfter("：", ""), model = false).copy(target = url) else network(e).copy(target = url)
-        } catch (e: Exception) { network(e).copy(target = url) }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) { network(e).copy(target = url) }
     }
 }

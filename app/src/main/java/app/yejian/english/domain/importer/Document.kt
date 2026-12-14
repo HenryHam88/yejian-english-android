@@ -1,7 +1,6 @@
 package app.yejian.english.domain.importer
 
 import java.security.MessageDigest
-import java.util.zip.ZipInputStream
 
 /** 页类型：文字层 / 扫描 / 混合。userPage 从 1 开始（与 OCR 0 基索引分离）。 */
 enum class PageKind { TEXT, SCANNED, MIXED, EMPTY }
@@ -10,6 +9,8 @@ data class TextBlock(val text: String, val column: Int = 0, val y: Float = 0f)
 
 data class SourcePage(val userPage: Int, val text: String, val imageAvailable: Boolean = true, val blocks: List<TextBlock> = emptyList()) {
     val kind: PageKind get() = PageQuality.classify(this)
+    /** 双栏阅读顺序处理（UI13）：有版面块时按 (栏, y) 重排，否则用原文。导入/合并一律走这里。 */
+    val orderedText: String get() = if (blocks.isEmpty()) text else ColumnOrder.reorder(blocks)
 }
 
 object PageQuality {
@@ -69,8 +70,8 @@ object OcrPlanner {
     fun merge(pages: List<SourcePage>, ocr: Map<Int, String>): List<Pair<Int, String>> = pages.sortedBy { it.userPage }.map { p ->
         val o = ocr[p.userPage]
         p.userPage to when {
-            o == null -> p.text
-            p.kind == PageKind.TEXT -> p.text
+            o == null -> p.orderedText
+            p.kind == PageKind.TEXT -> p.orderedText
             else -> o.trim()
         }
     }
@@ -87,14 +88,19 @@ sealed interface DocParseResult {
 }
 
 object DocxParser {
+    const val MAX_BYTES = 20 * 1024 * 1024
+    const val MAX_XML_BYTES = 50 * 1024 * 1024
+    const val MAX_BLOCKS = 20_000
+
     fun parse(bytes: ByteArray, fileName: String): DocParseResult {
+        if (bytes.size > MAX_BYTES) return DocParseResult.Failed("文件过大（上限 ${MAX_BYTES / 1024 / 1024}MB），已拒绝导入")
         val lower = fileName.lowercase()
         if (lower.endsWith(".doc") || (bytes.size > 8 && bytes[0] == 0xD0.toByte() && bytes[1] == 0xCF.toByte()))
             return DocParseResult.NeedsCloud("旧版 .doc 格式无法在本机解析", "可在电脑上另存为 .docx 后导入；或经你确认后将整份 .doc 文件发送至所配置的文档解析服务")
+        // 中22：限量解压（条目数/单条/总量三重上限），防 zip 炸弹
         val xml = runCatching {
-            ZipInputStream(bytes.inputStream()).use { z ->
-                generateSequence { z.nextEntry }.firstOrNull { it.name == "word/document.xml" }?.let { z.readBytes().toString(Charsets.UTF_8) }
-            }
+            app.yejian.english.data.ImportLimits.readZipEntriesLimited(bytes, wanted = { it == "word/document.xml" },
+                maxEntryBytes = MAX_XML_BYTES.toLong())["word/document.xml"]?.toString(Charsets.UTF_8)
         }.getOrNull() ?: return DocParseResult.Failed("不是有效的 .docx 文件")
         val blocks = Regex("<w:p[ >].*?</w:p>|<w:p/>", RegexOption.DOT_MATCHES_ALL).findAll(xml).mapNotNull { m ->
             val p = m.value
@@ -108,7 +114,7 @@ object DocxParser {
                 p.contains("<w:numPr>") || style.contains("List", true) -> DocBlock(BlockType.LIST_ITEM, text, Regex("<w:ilvl w:val=\"(\\d+)\"").find(p)?.groupValues?.get(1)?.toInt() ?: 0)
                 else -> DocBlock(BlockType.PARAGRAPH, text)
             }
-        }.toList()
+        }.take(MAX_BLOCKS).toList()
         if (blocks.isEmpty()) return DocParseResult.Failed("文档中没有可识别的文字（可能是图片型文档）：不会生成空文章")
         return DocParseResult.Ok(blocks)
     }
@@ -173,27 +179,6 @@ class ProofreadSession(pages: List<ProofPage>) {
 }
 
 object Hashing { fun sha256(s: String): String = sha256(s.toByteArray()); fun sha256(b: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) } }
-
-/** 长文分批：完成/失败/未处理区间，可取消/恢复，可先读已确认部分。 */
-class BatchProgress(val total: Int, val batchSize: Int) {
-    enum class St { PENDING, DONE, FAILED }
-    private val st = Array(total) { St.PENDING }
-    var cancelled = false; private set
-    fun batches(): List<IntRange> = (0 until total step batchSize).map { it until minOf(total, it + batchSize) }
-    suspend fun run(worker: suspend (IntRange) -> Boolean) {
-        cancelled = false
-        for (b in batches()) {
-            if (cancelled) return
-            if (b.all { st[it] == St.DONE }) continue
-            val ok = runCatching { worker(b) }.getOrDefault(false)
-            b.forEach { st[it] = if (ok) St.DONE else St.FAILED }
-        }
-    }
-    fun cancel() { cancelled = true }
-    fun ranges(s: St): List<IntRange> { val out = mutableListOf<IntRange>(); var i = 0
-        while (i < total) { if (st[i] == s) { val j = i; while (i < total && st[i] == s) i++; out += j until i } else i++ }; return out }
-    fun confirmedReadable(): List<Int> = (0 until total).filter { st[it] == St.DONE }
-}
 
 /** 重复导入检测。 */
 enum class DuplicateChoice { CONTINUE_EXISTING, UPDATE_NEW_VERSION, SAVE_AS_NEW }

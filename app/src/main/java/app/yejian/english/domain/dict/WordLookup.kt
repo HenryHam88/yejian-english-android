@@ -16,7 +16,14 @@ data class LocalLookup(
     val isPhrase: Boolean,
     val alternatives: List<LocalLookup> = emptyList(),
     val sourceLabel: String,
-)
+    /** 该词全部词性的词条（中34：查词须全显示多词性，不只第一词性）。为空时回落 entry。 */
+    val entries: List<DictEntry> = emptyList(),
+) {
+    /** 全部词性词条：优先 entries，其次 entry 单条。UI 应遍历此列表渲染并允许选义项。 */
+    val allEntries: List<DictEntry> get() = entries.ifEmpty { listOfNotNull(entry) }
+    /** (词性, 义项) 全量平铺，供查词面板逐条显示/选择。 */
+    val allSenses: List<Pair<String, Sense>> get() = allEntries.flatMap { e -> e.senses.map { e.pos to it } }
+}
 
 class WordLookup(private val dict: LocalDictionary) {
     /** 点 tokenIndex 处单词：优先返回覆盖该词的短语（允许中间隔一个词，如 broke the talks down 暂不支持则相邻匹配）。 */
@@ -31,8 +38,9 @@ class WordLookup(private val dict: LocalDictionary) {
     }
 
     fun singleLookup(sentence: String, t: Token): LocalLookup {
-        val entry = Lemmatizer.candidates(t.text).firstNotNullOfOrNull { l -> dict.lookup(l).firstOrNull() }
-        return LocalLookup(t.text, t.start, t.end, entry, false, sourceLabel = dict.sourceLabel)
+        // 取第一个有词条的词元的全部词性词条（address 的 v/n 都要给），entry 仍为首条兼容旧 UI
+        val entries = Lemmatizer.candidates(t.text).firstNotNullOfOrNull { l -> dict.lookup(l).takeIf { it.isNotEmpty() } }.orEmpty()
+        return LocalLookup(t.text, t.start, t.end, entries.firstOrNull(), false, sourceLabel = dict.sourceLabel, entries = entries)
     }
 
     /** 调整边界：按用户选择的 token 区间查找（可选短语或单词）。 */
@@ -45,7 +53,7 @@ class WordLookup(private val dict: LocalDictionary) {
         val entry = lemmaSeqs[0].flatMap { dict.phrasesContaining(it) }.distinctBy { it.headword }.filter { it.isPhrase && it.tokens.size == span.size }.firstOrNull { e ->
             e.tokens.indices.all { i -> e.tokens[i] in lemmaSeqs[i] }
         }
-        return LocalLookup(sentence.substring(span.first().start, span.last().end), span.first().start, span.last().end, entry, true, sourceLabel = dict.sourceLabel)
+        return LocalLookup(sentence.substring(span.first().start, span.last().end), span.first().start, span.last().end, entry, true, sourceLabel = dict.sourceLabel, entries = listOfNotNull(entry))
     }
 
     private fun findPhrases(sentence: String, toks: List<Token>, idx: Int): List<LocalLookup> {
@@ -66,7 +74,7 @@ class WordLookup(private val dict: LocalDictionary) {
                 val e = if (ok) dict.phraseEntry(h) else null
                 if (e != null) {
                     val s = toks[begin].start; val en = toks[begin + n - 1].end
-                    found += LocalLookup(sentence.substring(s, en), s, en, e, true, sourceLabel = dict.sourceLabel)
+                    found += LocalLookup(sentence.substring(s, en), s, en, e, true, sourceLabel = dict.sourceLabel, entries = listOf(e))
                 }
             }
         }

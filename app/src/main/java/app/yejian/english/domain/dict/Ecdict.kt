@@ -72,15 +72,33 @@ class EcdictDictionary(private val records: Map<String, String>, private val for
             readTsv(dictTsv).forEach { line -> if (line.isNotEmpty() && !line.startsWith("#")) { val t = line.indexOf('\t'); if (t > 0) rec.putIfAbsent(line.substring(0, t), line.substring(t + 1)) } }
             val fm = HashMap<String, String>(50_000)
             readTsv(formsTsv).forEach { line -> val t = line.indexOf('\t'); if (t > 0) fm[line.substring(0, t)] = line.substring(t + 1) }
+            // 空词典视为加载失败并抛出，禁止静默装上一个查什么都没有的词典（中34）
+            require(rec.isNotEmpty()) { "内置词典数据为空，加载失败" }
             return EcdictDictionary(rec, fm)
         }
     }
 }
 
+/** 内置词典加载状态：失败必须显式可见，禁止 UI 永显「正在加载」（中34）。 */
+sealed interface DictLoadState {
+    data object Loading : DictLoadState
+    data class Ready(val size: Int) : DictLoadState
+    data class Failed(val message: String) : DictLoadState
+}
+
 /** 分层词典：页间自编精修词条优先（含示例短文的细分义项），其余回落到 ECDICT。 */
 class LayeredDictionary(private val builtin: LocalDictionary) : LocalDictionary {
     @Volatile var full: EcdictDictionary? = null
-    override val sourceLabel: String get() = full?.let { it.sourceLabel + " · " + it.size + " 词" } ?: "ECDICT 开源词典（正在加载…）"
+        set(value) { field = value; if (value != null) loadState = DictLoadState.Ready(value.size) }
+    @Volatile var loadState: DictLoadState = DictLoadState.Loading
+        private set
+    /** 加载失败时调用（AppState.loadBundledDict 的 onFailure 应接这里，A 批），sourceLabel 随之变为失败提示。 */
+    fun markFailed(message: String) { if (full == null) loadState = DictLoadState.Failed(message) }
+    override val sourceLabel: String get() = when (val st = loadState) {
+        is DictLoadState.Ready -> full?.let { it.sourceLabel + " · " + it.size + " 词" } ?: "ECDICT 开源词典"
+        is DictLoadState.Failed -> "内置词典加载失败（仅精修词条可用）：" + st.message
+        DictLoadState.Loading -> "ECDICT 开源词典（正在加载…）"
+    }
     override val isDemoData: Boolean get() = false
     val ready: Boolean get() = full != null
     override fun lookup(lemma: String) = builtin.lookup(lemma).ifEmpty { full?.lookup(lemma).orEmpty() }
@@ -140,6 +158,10 @@ object DictAssets {
     }
     class Loaded(val dict: EcdictDictionary, val banks: List<Pair<BankPackage, List<BankEntry>>>, val errors: List<String>)
     /** 读取词典 + 全部考试词表；单个词表失败不影响其它（错误写进 errors，不再静默）。 */
+    /** Result 版：失败不抛，调用方据此 markFailed 并提示，禁止永 loading（中34）。 */
+    fun loadAllResult(opener: (String) -> InputStream, builtin: LocalDictionary): Result<Loaded> =
+        runCatching { loadAll(opener, builtin) }
+
     fun loadAll(opener: (String) -> InputStream, builtin: LocalDictionary): Loaded {
         val full = open(opener, DICT).use { d -> open(opener, FORMS).use { f -> EcdictDictionary.load(d, f) } }
         full.warm()

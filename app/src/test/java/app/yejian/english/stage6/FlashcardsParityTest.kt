@@ -82,10 +82,12 @@ class FlashcardsParityTest {
             srv.enqueue(MockResponse.Builder().body("\n\n{\"pages\":[{\"index\":0,\"text\":\"Test 1+1=2\"}]}").build())
             assertTrue(ConnTest.deepseekOcr(srv.url("/").toString(), "sk", client = OkHttpClient()).ok)
             val o = srv.takeRequest(); assertEquals("/tools/ocr", o.url.encodedPath.removePrefix("/v1").let { if (o.url.encodedPath.startsWith("/v1")) it else o.url.encodedPath })
+            // 中14：生图真实计费，未确认不发请求
+            assertFalse(ConnTest.image(srv.url("/v1").toString(), "sk", "img-1", OkHttpClient()).ok)
             srv.enqueue(MockResponse.Builder().body("{\"data\":[{\"url\":\"https://img.example/a.png\"}]}").build())
-            assertTrue(ConnTest.image(srv.url("/v1").toString(), "sk", "img-1", OkHttpClient()).ok)
+            assertTrue(ConnTest.image(srv.url("/v1").toString(), "sk", "img-1", OkHttpClient(), confirmed = true).ok)
             val i = srv.takeRequest(); assertEquals("/v1/images/generations", i.url.encodedPath)
-            assertEquals(setOf("model", "prompt", "n"), keys(Json.parseToJsonElement(i.body!!.utf8()).jsonObject))
+            assertEquals(setOf("model", "prompt", "n", "size"), keys(Json.parseToJsonElement(i.body!!.utf8()).jsonObject))
             assertEquals("https://api.deepseek.com/v1/tools/ocr", app.yejian.english.ai.ocr.OcrEndpoint.normalize(OcrSettings().baseUrl))
         } finally { srv.close() }
     }
@@ -117,6 +119,20 @@ class FlashcardsParityTest {
         val back = AiBook.decode(AiBook.encode(b)); assertEquals(b.data, back.data)
         // 删除服务商：通用文本没有可用的 → 空
         b.removeProvider(ds.id); assertTrue(b.providers.isEmpty()); assertTrue(b.resolved(AiUse.TEXT).model.isEmpty())
+    }
+    @Test fun ocrKeyReuseRequiresSameHostSameKind() {
+        // S5：通用文本在第三方中转时，OCR 不得复用中转密钥发给 DeepSeek 官方
+        val b = AiBook()
+        val relay = b.addPreset(ProviderPreset.of("custom"), baseUrl = "https://www.hejuapi.com/v1", now = 1)
+        b.addModel(relay.id, "deepseek-fetch"); b.setAssignment(AiUse.TEXT, ModelChoice(relay.id, "deepseek-fetch"))
+        assertNull(b.ocrKeyRef())
+        assertTrue(b.toServiceConfigs().none { it.capability == Capability.OCR })
+        // 另有官方 DeepSeek 服务商时复用它的（同主机同类型），与通用文本选谁无关
+        val ds = b.addPreset(ProviderPreset.of("deepseek"), now = 2)
+        assertEquals(ds.keyRef, b.ocrKeyRef())
+        // 明文 http 地址拼请求直接拒绝（本机回环除外）
+        assertThrows(ConfigException::class.java) { ChatRequest.url("http://www.hejuapi.com/v1") }
+        assertEquals("http://127.0.0.1:11434/v1/chat/completions", ChatRequest.url("http://127.0.0.1:11434/v1"))
     }
     @Test fun legacyConfigsMigrateWithoutThinkingFields() {
         val old = listOf(
