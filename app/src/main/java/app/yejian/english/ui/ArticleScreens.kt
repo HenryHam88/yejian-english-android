@@ -128,8 +128,11 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
     val trAll by state.translations.collectAsState(); val shownTr by state.showTranslation.collectAsState()
     val tk = state.translationKey(article); val tr = trAll[tk]; val showTr = tk in shownTr && tr != null
     Row(Modifier.fillMaxSize()) {
-        LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = edge, vertical = 16.dp)) {
-            item(key = "translate-bar", contentType = "translate-bar") { TranslateBar(state, article) }
+        // 「显示译文 / 一键语境义」固定在文章滚动区之外：随文章滚走时滑动中点不中，
+        // 移出后任意滚动位置都能直接点，也不与正文点词手势竞争。
+        Column(Modifier.weight(1f).fillMaxHeight()) {
+            Box(Modifier.padding(horizontal = edge).padding(top = 12.dp)) { TranslateBar(state, article) }
+            LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = edge, vertical = 16.dp)) {
             itemsIndexed(v.paragraphs, key = { _, p -> p.id }, contentType = { _, _ -> "paragraph" }) { pi, p ->
                 val pl = paraLayouts.getValue(p.id)
                 val mySel = sel?.takeIf { s -> pl.hasSegment(s.first) }
@@ -149,6 +152,7 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
                 if (zh != null) Text(zh, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = androidx.compose.ui.unit.TextUnit(1.6f, androidx.compose.ui.unit.TextUnitType.Em)), color = c.text2,
                     modifier = Modifier.padding(top = 8.dp).fillMaxWidth().background(c.surface, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 10.dp))
                 }
+            }
             }
         }
         val pp = panel
