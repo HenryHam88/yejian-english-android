@@ -21,11 +21,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK licenses
-        run: yes | sdkmanager --licenses >/dev/null || true
+      - name: Android SDK (preinstalled) + accept licenses
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          SDKM=$(ls -d "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -1)
+          echo "sdkmanager=$SDKM"
+          yes | "$SDKM" --licenses >/dev/null || true
+          "$SDKM" --list_installed 2>/dev/null | head -40 || true
+          ls "$ANDROID_SDK_ROOT/platforms" || true
 
       - name: Make gradlew executable
         run: chmod +x ./gradlew
