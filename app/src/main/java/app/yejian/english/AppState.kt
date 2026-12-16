@@ -212,7 +212,9 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         runCatching { app.yejian.english.ai.HttpTtsSynthesizer(m).synthesize("Hello! This is a short test of the voice.") }
             .fold({ bytes -> val f = ttsCache.put("Hello! This is a short test of the voice.", m, bytes); playTestAudio(f)
                 app.yejian.english.ai.config.ConnResult(true, "可以用，已合成并播放 " + (bytes.size / 1024) + " KB 语音", 200, app.yejian.english.ai.TtsRequest.url(m), latencyMs = System.currentTimeMillis() - t0) },
-                { e -> app.yejian.english.ai.config.ConnResult(false, e.message ?: "语音合成失败", (e as? app.yejian.english.ai.AiHttpException)?.code, app.yejian.english.ai.TtsRequest.url(m)) })
+                { e -> val timedOut = generateSequence<Throwable>(e) { it.cause }.any { it is java.io.InterruptedIOException }
+                app.yejian.english.ai.config.ConnResult(false, if (timedOut) "等了 90 秒没有回应（超时），检查接口地址和网络" else e.message ?: "语音合成失败", (e as? app.yejian.english.ai.AiHttpException)?.code, app.yejian.english.ai.TtsRequest.url(m),
+                    errorType = if (timedOut) app.yejian.english.ai.config.ChannelTestErrorType.timeout else null) })
     }
     private fun playTestAudio(f: java.io.File) { playFile(f) {} }
 

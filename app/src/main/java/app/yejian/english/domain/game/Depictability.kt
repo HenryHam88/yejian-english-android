@@ -6,7 +6,8 @@ import kotlinx.serialization.json.*
 /** 一个词能不能画成图（以及为什么）。byModel = 是通用文本模型判断的（否则是本地词性规则）。 */
 @Serializable
 data class DepictVerdict(val key: String, val word: String, val depictable: Boolean, val reason: String, val byModel: Boolean = false,
-                         /** 模型给的简短中文释义（只在这个词原来没有释义时要求模型给）。 */ val zh: String = "")
+                         /** 模型给的简短中文释义（只在这个词原来没有释义时要求模型给）。 */ val zh: String = "",
+                         /** 画面说明（英文）：主体、让人一眼猜到这个义项的关键线索、要避开的其他义项。空 = 没有，画图用旧提示词。 */ val scene: String = "")
 
 /**
  * 出图前先检测：词性规则 + 通用文本模型（分批、JSON 输出）。
@@ -79,7 +80,7 @@ object Depictability {
         when (val h = heuristic(w)) {
             is Heur.No -> return DepictVerdict(w.key, w.word, false, h.reason, false, shownZh(w, model))
             is Heur.Likely -> {
-                if (model != null) return DepictVerdict(w.key, w.word, model.depictable, model.reason.ifBlank { if (model.depictable) "有具体形象" else "没有具体形象" }.take(30), true, shownZh(w, model))
+                if (model != null) return DepictVerdict(w.key, w.word, model.depictable, model.reason.ifBlank { if (model.depictable) "有具体形象" else "没有具体形象" }.take(30), true, shownZh(w, model), model.scene)
                 return DepictVerdict(w.key, w.word, h.depictable, h.reason, false, shownZh(w, null))
             }
         }
@@ -88,7 +89,7 @@ object Depictability {
     /** 只需要问模型的词（规则已经能确定的不问，省 Token）。 */
     fun needsModel(w: GameWord): Boolean = heuristic(w) !is Heur.No
 
-    data class ModelItem(val word: String, val depictable: Boolean, val reason: String, val zh: String = "")
+    data class ModelItem(val word: String, val depictable: Boolean, val reason: String, val zh: String = "", val scene: String = "")
 
     const val BATCH = 4
 
@@ -98,12 +99,22 @@ NOT depictable (false): abstract ideas (freedom, importance, theory), mental sta
 Reply with ONLY one JSON object, no markdown, no other text:
 {"items":[{"i":1,"word":"apple","depictable":true,"reason":"具体水果"}]}
 One item per input word, same order, same "i". reason: very short Chinese (at most 12 characters).
-If a word is marked "(no Chinese meaning)", also add "zh": a short Simplified Chinese meaning of that word in its most common sense (at most 8 characters), and judge depictable for that sense."""
+If a word is marked "(no Chinese meaning)", also add "zh": a short Simplified Chinese meaning of that word in its most common sense (at most 8 characters), and judge depictable for that sense.
+Also add "scene" for every word: a short English visual brief (one or two sentences, at most 45 words) for an image generator. It names (1) the main subject, (2) the ONE key visual cue that makes a learner instantly guess this word in exactly the given sense, and (3) other senses of the word or look-alike ideas the picture must avoid (e.g. lead = 带领, not the metal; bat = animal, not the bat used in baseball).
+If a sentence is given after "sentence:", choose the sense used in that sentence.
+Rules by part of speech for the scene:
+- nouns: draw the object itself; do not add people unless the word is a person or a role.
+- verbs: one figure clearly in the middle of doing the action; the action is the focus.
+- adjectives: a side-by-side contrast (e.g. old vs new, big vs small).
+- abstract words (also when depictable is false): describe a widely understood symbol or visual metaphor.
+- phrases: show the combined meaning of the phrase, not the separate words.
+Never describe any text, letters or numbers in the scene."""
 
     fun userText(words: List<GameWord>): String = buildString {
         append("WORDS:\n")
         words.forEachIndexed { i, w -> append(i + 1).append(". ").append(w.word.trim()); if (w.pos.isNotBlank()) append(" (").append(w.pos.trim()).append(')')
             if (GameMeanings.missing(w.zh)) append(" — (no Chinese meaning)") else append(" — ").append(GameText.sense(w.zh))
+            if (w.example.isNotBlank()) append(" | sentence: ").append(w.example.trim().replace('\n', ' ').take(300))
             append('\n') }
     }
     fun messages(words: List<GameWord>): JsonArray = buildJsonArray {
@@ -116,6 +127,9 @@ If a word is marked "(no Chinese meaning)", also add "zh": a short Simplified Ch
      * 完全看不懂时退回逐条正则提取；仍然没有就返回空表（调用方用本地规则兜底，不会当成能画）。
      * 返回：输入里第几个词（0 起）→ 结果。
      */
+    /** 画面说明：去掉多余空白，限长；没有就空串（画图退回旧提示词）。 */
+    fun sceneOf(s: String?): String = s.orEmpty().replace(Regex("\\s+"), " ").trim().take(400)
+
     fun parse(content: String, words: List<GameWord>): Map<Int, ModelItem> {
         val raw = content.trim().replace(Regex("^\u0060\u0060\u0060[a-zA-Z]*\\s*"), "").replace(Regex("\\s*\u0060\u0060\u0060\\s*$"), "").trim()
         val byWord = HashMap<String, Int>(); words.forEachIndexed { i, w -> byWord.putIfAbsent(GameText.norm(w.word), i) }
@@ -129,7 +143,7 @@ If a word is marked "(no Chinese meaning)", also add "zh": a short Simplified Ch
             val d = boolOf(o["depictable"] ?: o["ok"] ?: o["concrete"] ?: o["drawable"] ?: o["can_draw"] ?: o["result"]) ?: return
             val idx = str("i", "index", "id")?.trim()?.toIntOrNull()?.minus(1)?.takeIf { it in words.indices }
                 ?: str("word", "w")?.let { byWord[GameText.norm(it)] } ?: pos.takeIf { it in words.indices } ?: return
-            out[idx] = ModelItem(words[idx].word, d, str("reason", "why", "note").orEmpty().trim(), str("zh", "meaning", "chinese", "meaning_zh").orEmpty().trim().take(16))
+            out[idx] = ModelItem(words[idx].word, d, str("reason", "why", "note").orEmpty().trim(), str("zh", "meaning", "chinese", "meaning_zh").orEmpty().trim().take(16), sceneOf(str("scene", "brief", "visual", "image_prompt", "description")))
         }
         fun walk(e: JsonElement) {
             val arr: JsonArray? = when (e) { is JsonArray -> e; is JsonObject -> (e["items"] ?: e["results"] ?: e["words"] ?: e["data"]) as? JsonArray; else -> null }
@@ -170,7 +184,39 @@ object ImagePrompt {
         "ABSOLUTELY NO text of any kind: no letters, no words, no numbers, no digits, no captions, no labels, no signs, no speech bubbles, no watermark, no logo, no signature anywhere in the image."
 
     /** 按所选义项画：把中文释义和词性一起给模型，用来区分 bat（蝙蝠 / 球棒）这类多义词。 */
-    fun build(w: GameWord): String {
+    /** 按词性的画法规则（和检测时写画面说明的规则一致）。 */
+    fun posRule(w: GameWord): String {
+        val ps = Depictability.posSet(w.pos)
+        val phrase = w.word.trim().contains(' ')
+        return when {
+            phrase -> "This is a phrase: show the combined meaning of the whole phrase, not the separate words."
+            Depictability.Pos.ADJ in ps && Depictability.Pos.N !in ps -> "This is an adjective: show a side-by-side contrast that makes the quality obvious (for example old versus new)."
+            Depictability.Pos.V in ps && Depictability.Pos.N !in ps -> "This is a verb: show one figure clearly in the middle of doing this action; the action is the focus."
+            Depictability.Pos.N in ps -> "This is a noun: draw the object itself; do not add people unless the word is a person or a role."
+            else -> ""
+        }
+    }
+
+    private const val ABSTRACT_RULE = "If the idea is abstract, show a widely understood symbol or visual metaphor for it."
+
+    /**
+     * [scene] 是检测时模型给的画面说明：有就以它为核心描述；没有就用旧提示词（原样不变）。
+     */
+    fun build(w: GameWord, scene: String = ""): String {
+        val brief = scene.trim()
+        if (brief.isNotEmpty()) {
+            val sense = GameText.sense(w.zh)
+            val pos = w.pos.trim()
+            val rule = posRule(w)
+            return "An illustration: " + brief + (if (brief.endsWith(".")) " " else ". ") +
+                "It shows the English word \"" + w.word.trim() + "\" in exactly the sense \"" + sense + "\" (Chinese)" + (if (pos.isNotEmpty()) ", part of speech $pos" else "") + ", and not any other sense of the word. " +
+                (if (rule.isNotEmpty()) rule + " " else "") + ABSTRACT_RULE + " " +
+                "Do not write the word or any other text in the picture. " + STYLE
+        }
+        return legacy(w)
+    }
+
+    private fun legacy(w: GameWord): String {
         val sense = GameText.sense(w.zh)
         val pos = w.pos.trim()
         return "An illustration that shows the meaning \"" + sense + "\" (Chinese)" + (if (pos.isNotEmpty()) ", part of speech $pos" else "") +

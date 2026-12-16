@@ -21,7 +21,9 @@ data class TestOutcome(val status: TestStatus, val detail: String, val failure: 
 class Cancellation { @Volatile var cancelled = false; var call: Call? = null; fun cancel() { cancelled = true; call?.cancel() } }
 
 /** 各能力独立测试器：严格校验返回内容（只拿到模型列表/任务 ID/自称已搜均不通过）。 */
-class CapabilityTester(private val vault: CredentialVault, private val client: OkHttpClient = OkHttpClient()) {
+class CapabilityTester(private val vault: CredentialVault, private val client: OkHttpClient = OkHttpClient(),
+                       /** 生图测试专用：与真实生图同一个客户端（读 120 秒 / 整体 180 秒）。 */
+                       private val imageClient: OkHttpClient = app.yejian.english.ai.HttpImageGenerator.imageClient) {
     private val json = Json { ignoreUnknownKeys = true }
     private val JSON = "application/json".toMediaType()
 
@@ -38,8 +40,9 @@ class CapabilityTester(private val vault: CredentialVault, private val client: O
         return TestPlan(c, url.toString(), sample, if (c.capability == Capability.IMAGE) "可能按张计费" else "少量 token 费用")
     }
 
-    private suspend fun send(c: ServiceConfig, req: Request, cancel: Cancellation?): Triple<Int, String, String?> = withContext(Dispatchers.IO) {
-        val call = client.newCall(req); cancel?.call = call
+    private suspend fun send(c: ServiceConfig, req: Request, cancel: Cancellation?): Triple<Int, String, String?> = sendWith(client, req, cancel)
+    private suspend fun sendWith(cl: OkHttpClient, req: Request, cancel: Cancellation?): Triple<Int, String, String?> = withContext(Dispatchers.IO) {
+        val call = cl.newCall(req); cancel?.call = call
         if (cancel?.cancelled == true) throw java.io.IOException("Canceled")
         call.execute().use { r -> Triple(r.code, r.body.string(), r.header("Content-Type")) }
     }
@@ -142,9 +145,9 @@ class CapabilityTester(private val vault: CredentialVault, private val client: O
     }
 
     /** 生图：提交 → 轮询至最终可解码图片；只有任务 ID 不通过；取消不发请求。 */
-    suspend fun testImage(c: ServiceConfig, cancel: Cancellation? = null, pollDelayMs: Long = 50, maxPolls: Int = 20): TestOutcome = guarded(c, cancel) { s ->
+    suspend fun testImage(c: ServiceConfig, cancel: Cancellation? = null, pollDelayMs: Long = 50, maxPolls: Int = 3600): TestOutcome = guarded(c, cancel) { s ->
         var sent = 0
-        val (code, b, ct) = send(c, req(c, s, buildJsonObject { put("model", c.model); put("prompt", "a small plain blue circle on white"); put("size", "256x256") }), cancel); sent++
+        val (code, b, ct) = sendWith(imageClient, req(c, s, buildJsonObject { put("model", c.model); put("prompt", "a small plain blue circle on white"); put("size", "256x256") }), cancel); sent++
         httpFail(code, ct, b)?.let { return@guarded it.copy(requestsSent = sent) }
         var obj = json.parseToJsonElement(b).jsonObject
         repeat(maxPolls) {
@@ -155,8 +158,9 @@ class CapabilityTester(private val vault: CredentialVault, private val client: O
             if (status == "failed") return@guarded TestOutcome(TestStatus.FAILED, "生成任务失败", FailureKind.SERVER, requestsSent = sent)
             if (cancel?.cancelled == true) return@guarded TestOutcome(TestStatus.CANCELLED, "已取消", requestsSent = sent)
             delay(pollDelayMs)
+            if (cancel?.cancelled == true) return@guarded TestOutcome(TestStatus.CANCELLED, "已取消", requestsSent = sent)
             val pollUrl = UrlResolver.resolve(c).newBuilder().addPathSegment(taskId).build()
-            val (pc, pb, pct) = send(c, Request.Builder().url(pollUrl).header("Authorization", "Bearer $s").get().build(), cancel); sent++
+            val (pc, pb, pct) = sendWith(imageClient, Request.Builder().url(pollUrl).header("Authorization", "Bearer $s").get().build(), cancel); sent++
             httpFail(pc, pct, pb)?.let { return@guarded it.copy(requestsSent = sent) }
             obj = json.parseToJsonElement(pb).jsonObject
         }

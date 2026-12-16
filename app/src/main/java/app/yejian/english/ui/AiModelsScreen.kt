@@ -230,6 +230,7 @@ fun ConnTestRow(label: String, result: ConnResult?, onResult: (ConnResult?) -> U
             Spacer(Modifier.width(8.dp))
             Text(if (running) "正在测试…" else label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = c.text)
         }
+        if (running && label == "测试生图") Text("生图较慢，最多等 3 分钟", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 6.dp).align(Alignment.CenterHorizontally))
         result?.let { ConnResultBanner(it, label) }
     }
 }

@@ -70,7 +70,7 @@ class HttpTtsSynthesizer(private val m: TtsModel, private val client: OkHttpClie
                 checkComplete(bytes)
                 bytes
             }
-        } catch (e: IOException) { throw AiHttpException(0, "网络连不上，稍后再试") }
+        } catch (e: IOException) { throw AiHttpException(0, "网络连不上，稍后再试").also { it.initCause(e) } }
     }
 
     companion object {

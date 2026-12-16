@@ -148,6 +148,10 @@ object ConnTest {
         return ConnResult(false, msg, code, errorType = type, detail = ChannelTestError.summarizeDetail(ChannelTestError.extractErrorMessage(body)))
     }
 
+    /** 生图 / 语音测试超时：写明实际等待上限（秒）。 */
+    fun timeoutLimit(r: ConnResult, seconds: Int): ConnResult =
+        if (r.errorType == ChannelTestErrorType.timeout) r.copy(message = "等了 " + seconds + " 秒没有回应（超时），检查接口地址和网络") else r
+
     fun network(e: Throwable): ConnResult {
         val t = e.toString()
         val msg = when {
@@ -220,7 +224,7 @@ object ConnTest {
     }
 
     /** 生图：POST {base}/images/generations，只发 model / prompt / n。拿到图片地址或数据才算可用。 */
-    suspend fun image(baseUrl: String, apiKey: String, model: String, client: OkHttpClient = defaultClient): ConnResult = timed(model) { imageRaw(baseUrl, apiKey, model, client) }
+    suspend fun image(baseUrl: String, apiKey: String, model: String, client: OkHttpClient = app.yejian.english.ai.HttpImageGenerator.imageClient): ConnResult = timed(model) { imageRaw(baseUrl, apiKey, model, client) }
     private suspend fun imageRaw(baseUrl: String, apiKey: String, model: String, client: OkHttpClient): ConnResult {
         checkUrl(baseUrl)?.let { return ConnResult(false, it) }
         if (model.isBlank()) return ConnResult(false, "还没有填写模型名称")
@@ -233,7 +237,7 @@ object ConnTest {
             val first = runCatching { (parser.parseToJsonElement(body) as JsonObject)["data"]!!.jsonArray[0].jsonObject }.getOrNull()
             if (first?.get("url") != null || first?.get("b64_json") != null) ConnResult(true, "可以用，已生成图片", 200, url)
             else ConnResult(false, "返回里没有图片：" + detail(body), 200, url)
-        } catch (e: Exception) { network(e).copy(target = url) }
+        } catch (e: Exception) { timeoutLimit(network(e), 180).copy(target = url) }
     }
 
     /** 一页很小的 PDF，用来试 OCR（内容是一行字）。 */

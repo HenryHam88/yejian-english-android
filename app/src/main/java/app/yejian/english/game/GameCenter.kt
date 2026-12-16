@@ -54,6 +54,32 @@ class GameCenter(
     fun savedZh(word: String): String? = zhSaved[app.yejian.english.domain.game.GameText.norm(word)]
     fun rememberZh(m: Map<String, String>) { if (m.isEmpty()) return; m.forEach { (k, v) -> if (v.isNotBlank()) zhSaved[app.yejian.english.domain.game.GameText.norm(k)] = v.trim() }
         write(ZH_KEY, kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), kotlinx.serialization.serializer<String>()), HashMap(zhSaved))) }
+    init {
+        // 画图提示词：带上检测时存下的画面说明（没有就用旧提示词）。
+        val p: (app.yejian.english.domain.game.GameWord) -> String = { w -> app.yejian.english.domain.game.ImagePrompt.build(w, depictCache[w.key]?.scene.orEmpty()) }
+        images.prompt = p; prep.prompt = p
+    }
+
+    /** 重画前补画面说明：没有 scene 的词用通用文本模型再检测一次（每批 4 个），结果连同 scene 存进检测缓存。 */
+    suspend fun ensureBriefs(words: List<app.yejian.english.domain.game.GameWord>) {
+        val need = words.distinctBy { it.key }.filter { depictCache[it.key]?.scene.isNullOrBlank() }
+        if (need.isEmpty()) return
+        val filled = kotlinx.coroutines.withContext(io) { runCatching { meaningFiller(need) }.getOrDefault(need) }
+        val rep = depict.check(filled, depictCache(), refreshBriefs = true)
+        rememberDepict(rep.verdicts)
+        rememberZh(rep.verdicts.filter { it.zh.isNotBlank() }.associate { it.word to it.zh })
+    }
+
+    /** 配图页重画用的词：补上例句（图里存的；没有就从「我的词单」里找同一个词 + 义项的例句）。 */
+    fun redrawWord(c: app.yejian.english.ai.CachedImage): app.yejian.english.domain.game.GameWord {
+        val base = images.cache.wordOf(c.key) ?: app.yejian.english.domain.game.GameWord(c.word, c.zh, c.pos)
+        if (base.example.isNotBlank()) return base
+        val ex = lists.value.asSequence().flatMap { it.words.asSequence() }.firstOrNull { it.key == c.key && it.example.isNotBlank() }?.example.orEmpty()
+        if (ex.isNotBlank()) images.cache.rememberExample(c.key, ex)
+        return base.copy(example = ex)
+    }
+    fun redrawWords(): List<app.yejian.english.domain.game.GameWord> = images.cache.all().map { redrawWord(it) }
+
     val prefs = MutableStateFlow(GamePrefs())
     val lists = MutableStateFlow<List<SavedList>>(emptyList())
     val progress = MutableStateFlow<Map<String, ListProgress>>(emptyMap())

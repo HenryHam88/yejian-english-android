@@ -105,13 +105,15 @@ class DepictabilityChecker(private val model: suspend () -> CheckModel?,
     fun countToCheck(words: List<GameWord>): Int = words.distinctBy { it.key }.size
 
     suspend fun check(words: List<GameWord>, cache: Map<String, DepictVerdict> = emptyMap(),
+                      /** 「用新提示词重画」补画面说明：缓存里的结果也重新问一遍（这次会带 scene）。 */
+                      refreshBriefs: Boolean = false,
                       onBatch: suspend (List<DepictVerdict>) -> Unit = {}): Report {
         val uniq = words.distinctBy { it.key }
         val out = java.util.concurrent.ConcurrentHashMap<String, DepictVerdict>()
         val ask = ArrayList<GameWord>()
         val local = ArrayList<DepictVerdict>()
         uniq.forEach { w -> val c = cache[w.key]
-            when { c != null && c.byModel -> { val cv = if (GameMeanings.missing(c.zh) && !GameMeanings.missing(w.zh)) c.copy(zh = GameText.sense(w.zh)) else c; out[w.key] = cv; local += cv }
+            when { c != null && c.byModel && !refreshBriefs -> { val cv = if (GameMeanings.missing(c.zh) && !GameMeanings.missing(w.zh)) c.copy(zh = GameText.sense(w.zh)) else c; out[w.key] = cv; local += cv }
                 !Depictability.needsModel(w) && !GameMeanings.missing(w.zh) -> Depictability.combine(w, null).also { out[w.key] = it; local += it }
                 else -> ask += w } }
         if (local.isNotEmpty()) onBatch(local)
@@ -150,7 +152,9 @@ class DepictabilityChecker(private val model: suspend () -> CheckModel?,
 
 /** 一张已缓存的配图（显示在「单词配图」页）。 */
 @Serializable
-data class CachedImage(val key: String, val word: String, val zh: String, val pos: String = "", val at: Long = 0, val bytes: Long = 0)
+data class CachedImage(val key: String, val word: String, val zh: String, val pos: String = "", val at: Long = 0, val bytes: Long = 0,
+                       /** 画这张图时这个词带的例句 / 文章原句（重画时继续用它判断义项）。 */
+                       val example: String = "")
 
 /**
  * 配图永久缓存：按「单词 + 义项」存成文件（已缩小），换局、换文章都直接用，不再花 Token。
@@ -171,7 +175,7 @@ class ImageCache(val dir: File, private val transcode: (ByteArray) -> ByteArray 
     fun put(w: GameWord, raw: ByteArray, now: Long = System.currentTimeMillis()): CachedImage {
         dir.mkdirs(); val data = transcode(raw)
         val tmp = File(dir, name(w.key) + ".tmp"); tmp.writeBytes(data); val f = file(w.key); if (f.exists()) f.delete(); tmp.renameTo(f)
-        val c = CachedImage(w.key, w.word, w.zh, w.pos, now, data.size.toLong())
+        val c = CachedImage(w.key, w.word, w.zh, w.pos, now, data.size.toLong(), w.example)
         meta(w.key).writeText(GameJson.json.encodeToString(CachedImage.serializer(), c)); index[w.key] = c; return c
     }
     fun bytes(key: String): ByteArray? = file(key).takeIf { it.exists() }?.readBytes()
@@ -180,7 +184,10 @@ class ImageCache(val dir: File, private val transcode: (ByteArray) -> ByteArray 
     fun all(): List<CachedImage> = index.values.sortedByDescending { it.at }
     val count: Int get() = index.size
     fun totalBytes(): Long = index.values.sumOf { it.bytes }
-    fun wordOf(key: String): GameWord? = index[key]?.let { GameWord(it.word, it.zh, it.pos) }
+    fun wordOf(key: String): GameWord? = index[key]?.let { GameWord(it.word, it.zh, it.pos, it.example) }
+    /** 例句是后补的（旧图没存）：只改记录，不动图片。 */
+    fun rememberExample(key: String, example: String) { val c = index[key] ?: return; if (example.isBlank() || c.example == example) return
+        val n = c.copy(example = example); runCatching { meta(key).writeText(GameJson.json.encodeToString(CachedImage.serializer(), n)) }; index[key] = n }
 }
 
 /**
@@ -193,7 +200,7 @@ class GameImageService(
     private val scope: CoroutineScope,
     private val generatorOf: (ImageModel) -> ImageGenerator = { HttpImageGenerator(it) },
     private val policy: RetryPolicy = RetryPolicy(),
-    private val prompt: (GameWord) -> String = { ImagePrompt.build(it) },
+    var prompt: (GameWord) -> String = { ImagePrompt.build(it) },
 ) {
     data class Failure(val key: String, val word: String, val reason: String)
     data class Progress(val running: Boolean = false, val done: Int = 0, val total: Int = 0, val failures: List<Failure> = emptyList(),
@@ -254,6 +261,59 @@ class GameImageService(
             withContext(AiDispatch.io) { cache.put(w, bytes) }; Unit }
     }
     fun keyOf(w: GameWord) = GameText.key(w.word, w.zh)
+
+    // ———— 「用新提示词重画」（单词配图页） ————
+    data class RedrawProgress(val running: Boolean = false, val done: Int = 0, val total: Int = 0, val replaced: Int = 0,
+                              val failures: List<Failure> = emptyList(), val stopped: Boolean = false, val briefs: Int = 0)
+    val redraw = MutableStateFlow(RedrawProgress())
+    @Volatile private var redrawJob: Job? = null
+    val redrawing: Boolean get() = redrawJob?.isActive == true
+
+    /**
+     * 用新提示词重画一张：先画新的，成功后才替换旧图；失败 / 停止时旧图原样保留。
+     * [brief] 在画之前调用（没有画面说明时先去要一份）。
+     */
+    suspend fun redrawOne(w: GameWord, brief: suspend (List<GameWord>) -> Unit = {}): Result<Unit> {
+        runCatching { brief(listOf(w)) }
+        val m = withContext(AiDispatch.io) { runCatching { imageModel() }.getOrNull() } ?: return Result.failure(IllegalStateException("还没配置生图模型"))
+        return runCatching { val bytes = ModelGates.run(m.gateKey, m.concurrency, policy) { requests.incrementAndGet(); generatorOf(m).generate(prompt(w)) }
+            withContext(AiDispatch.io) { cache.put(w, bytes) }; Unit }
+    }
+
+    /** 后台全部重画（离开页面也继续）。已有重画或预生成在跑时不重复开始。 */
+    fun redrawAll(words: List<GameWord>, brief: suspend (List<GameWord>) -> Unit = {}): Job? {
+        if (redrawing || running) return redrawJob
+        val j = scope.launch { runRedraw(words.distinctBy { it.key }, brief) }
+        redrawJob = j; return j
+    }
+    fun cancelRedraw() { redrawJob?.cancel() }
+
+    private suspend fun runRedraw(words: List<GameWord>, brief: suspend (List<GameWord>) -> Unit) {
+        val total = words.size
+        redraw.value = RedrawProgress(true, 0, total)
+        val done = AtomicInteger(); val replaced = AtomicInteger()
+        val fails = java.util.Collections.synchronizedList(ArrayList<Failure>())
+        fun publish(running: Boolean, stopped: Boolean = false) { redraw.value = redraw.value.copy(running = running, done = done.get(), total = total, replaced = replaced.get(), failures = synchronized(fails) { fails.toList() }, stopped = stopped) }
+        try {
+            runCatching { brief(words) }.onFailure { if (it is CancellationException) throw it }
+            val m = withContext(AiDispatch.io) { runCatching { imageModel() }.getOrNull() }
+            if (m == null) { words.forEach { fails += Failure(it.key, it.word, "还没配置生图模型") }; done.set(total); publish(false); return }
+            val gen = generatorOf(m)
+            coroutineScope {
+                words.forEach { w -> launch(AiDispatch.io) {
+                    val r = runCatching { ModelGates.run(m.gateKey, m.concurrency, policy) { requests.incrementAndGet(); gen.generate(prompt(w)) } }
+                    r.onSuccess { bytes -> runCatching { cache.put(w, bytes) }.onSuccess { replaced.incrementAndGet() }
+                        .onFailure { fails += Failure(w.key, w.word, "图片无法解码（" + (it.message ?: "格式不支持") + "）") } }
+                    r.onFailure { e -> if (e is CancellationException) throw e; fails += Failure(w.key, w.word, e.message ?: e.javaClass.simpleName) }
+                    done.incrementAndGet(); publish(true)
+                } }
+            }
+            publish(false)
+        } catch (e: CancellationException) {
+            publish(false, stopped = true)
+            throw e
+        }
+    }
 }
 
 
@@ -272,7 +332,7 @@ class GameImagePipeline(
     private val imageModel: suspend () -> ImageModel?,
     private val generatorOf: (ImageModel) -> ImageGenerator = { HttpImageGenerator(it) },
     private val policy: RetryPolicy = RetryPolicy(),
-    private val prompt: (GameWord) -> String = { ImagePrompt.build(it) },
+    var prompt: (GameWord) -> String = { ImagePrompt.build(it) },
     /** 补中文释义（语境义 → 闪卡 → 词典 → 以前模型补的）；在检测之前做。 */
     private val fillMeanings: suspend (List<GameWord>) -> List<GameWord> = { it },
     /** 保存模型补的释义（单词 → 释义）。 */

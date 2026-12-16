@@ -612,6 +612,21 @@ fun GalleryScreen(state: AppState) {
             if (items.isNotEmpty()) YButton("全部清空", kind = ButtonKind.SECONDARY, compact = true) { clearAll = true }
         }
         if (prog.running) Caption(prog.label + " · 后台进行中", Modifier.padding(top = 4.dp))
+        val rd by state.game.images.redraw.collectAsState()
+        if (items.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (rd.running) SecondaryButton("停止重画", Modifier.weight(1f)) { state.game.images.cancelRedraw() }
+                else SecondaryButton("用新提示词重画全部", Modifier.weight(1f), enabled = !prog.running) {
+                    scope.launch { val ws = withContext(Dispatchers.IO) { state.game.redrawWords() }; state.game.images.redrawAll(ws) { state.game.ensureBriefs(it) } }
+                }
+            }
+        }
+        if (rd.total > 0) {
+            Caption((if (rd.running) "正在用新提示词重画 " else if (rd.stopped) "已停止重画 " else "重画完成 ") + rd.done + "/" + rd.total + " · 已替换 " + rd.replaced + " 张" +
+                (if (rd.failures.isNotEmpty()) " · 没画成 " + rd.failures.size + " 张（旧图保留）" else ""), Modifier.padding(top = 4.dp))
+            rd.failures.take(5).forEach { f -> Caption(f.word + " — " + f.reason) }
+        }
         Spacer(Modifier.height(8.dp))
         if (items.isEmpty()) EmptyState(Icons.Default.Star, "还没有配图", "在自由模式或关卡地图里点「预生成图片」，或者开一局带图片卡的游戏。")
         else LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -621,9 +636,15 @@ fun GalleryScreen(state: AppState) {
     sel?.let { im -> AlertDialog(onDismissRequest = { if (!busy) sel = null }, title = { Text(im.word + " · " + im.zh.take(16)) },
         text = { Column { CachedThumb(state, im, big = true) {}
             if (err != null) Text(err!!, color = c.warn, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp)) } },
-        confirmButton = { YButton(if (busy) "重画中…" else "重画", kind = ButtonKind.PRIMARY, compact = true, enabled = !busy) {
-            busy = true; scope.launch { val r = state.game.images.regenerate(GameWord(im.word, im.zh, im.pos)); busy = false
-                if (r.isSuccess) { ver++; sel = null } else err = "没画成：" + (r.exceptionOrNull()?.message ?: "未知错误") } } },
+        confirmButton = { Column(horizontalAlignment = Alignment.End) {
+            YButton(if (busy) "重画中…" else "用新提示词重画", kind = ButtonKind.PRIMARY, compact = true, enabled = !busy) {
+                busy = true; scope.launch { val w = withContext(Dispatchers.IO) { state.game.redrawWord(im) }
+                    val r = state.game.images.redrawOne(w) { state.game.ensureBriefs(it) }; busy = false
+                    ver++; if (r.isSuccess) sel = null else err = "没画成，旧图保留：" + (r.exceptionOrNull()?.message ?: "未知错误") } }
+            Spacer(Modifier.height(6.dp))
+            YButton("重画", kind = ButtonKind.SECONDARY, compact = true, enabled = !busy) {
+            busy = true; scope.launch { val r = state.game.images.regenerate(state.game.redrawWord(im)); busy = false
+                ver++; if (r.isSuccess) sel = null else err = "没画成：" + (r.exceptionOrNull()?.message ?: "未知错误") } } } },
         dismissButton = { YButton("删除", kind = ButtonKind.SECONDARY, compact = true, enabled = !busy) {
             scope.launch { withContext(Dispatchers.IO) { state.gameImageCache.delete(im.key) }; ver++; sel = null } } }, containerColor = c.surface) }
     if (clearAll) AlertDialog(onDismissRequest = { clearAll = false }, title = { Text("清空全部配图？") },
