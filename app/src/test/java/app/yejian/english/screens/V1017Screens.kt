@@ -77,7 +77,7 @@ class V1017Screens {
         val s = state()
         listOf(GameWord("apple", "苹果", "n."), GameWord("lead", "带领", "v."), GameWord("keep", "保存", "v."), GameWord("lion", "狮子", "n.")).forEach { s.gameImageCache.put(it, png()) }
         s.game.prep.state.value = GameImagePipeline.State(GameImagePipeline.Stage.DONE, 85, 85, 84, 85, counts = counts, run = 1)
-        shoot("v1017-gallery-counts", dark) { GalleryScreen(s) }
+        shoot("v1017-gallery-counts", dark) { Box(Modifier.padding(horizontal = 20.dp)) { GalleryScreen(s) } }
         rule.onNodeWithText("本次预生成（已完成）").assertExists()
         rule.onNodeWithText("可能已扣费 1 张：超时或下载失败，没有自动重画").assertExists()
     }
