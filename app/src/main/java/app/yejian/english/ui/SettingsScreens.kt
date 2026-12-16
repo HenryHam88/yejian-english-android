@@ -163,6 +163,10 @@ private fun ReviewSettingsPage(state: AppState, onBack: () -> Unit) {
 private fun DevSettingsPage(state: AppState, onBack: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) }
     SubPage("开发与测试", onBack, "未配置真实 AI 服务时，应用使用本地测试替身。这里可以模拟断网、慢速或异常响应，用来检查各页面的降级表现。") {
+        SettingsGroup("性能") {
+            val gp by state.game.prefs.collectAsState()
+            SettingsRow("帧率浮层", "屏幕右上角显示实时帧率和掉帧数（检查拼写游戏是否流畅）", trailing = { Switch(gp.fpsOverlay, { v -> state.game.updatePrefs { it.copy(fpsOverlay = v) } }) })
+        }
         SettingsGroup("网络") { SettingsRow("模拟断网", "开启后所有 AI 请求按离线处理" + if (tick < 0) "" else "", trailing = { Switch(!state.online, { state.online = !it; tick++ }) }) }
         SettingsGroup("测试替身响应") {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -554,6 +554,13 @@ fun PracticeTab(state: AppState, article: Article, edge: androidx.compose.ui.uni
         SectionTitle("练习")
         ModeHint("自由练习，不改变排期", "自由练习不改变 FSRS 排期。每种题型都由你点「练一下」开始，答题前不显示解析，避免提前看到答案。")
         PracticeHub(state, article)
+        Spacer(Modifier.height(12.dp))
+        YCard(Modifier.fillMaxWidth()) {
+            Text("拼写游戏", style = MaterialTheme.typography.titleMedium)
+            Caption("把这篇的生词做成下落的卡片：看中文或图片，在落到底线前拼出单词。")
+            Spacer(Modifier.height(10.dp))
+            SecondaryButton("开始拼写游戏", Modifier.fillMaxWidth()) { state.game.request.value = app.yejian.english.game.GameRequest(article.id) }
+        }
         SuggestionSummary(state)
     }
 }

@@ -1,0 +1,667 @@
+package app.yejian.english.ui.game
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Star
+import app.yejian.english.ai.CachedImage
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.yejian.english.AppState
+import app.yejian.english.domain.game.*
+import app.yejian.english.game.GameScreen
+import app.yejian.english.game.PlayRequest
+import app.yejian.english.ui.*
+import app.yejian.english.ui.theme.LocalYejian
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** 「游戏」页：根据 state.game.screen 显示大厅或二级页（二级页隐藏底部导航）。 */
+@Composable
+fun GameTab(state: AppState) {
+    val screen by state.game.screen.collectAsState()
+    when (val s = screen) {
+        GameScreen.Hub -> GameHub(state)
+        is GameScreen.Picker -> WordPickerScreen(state, s)
+        is GameScreen.Setup -> FreeSetupScreen(state, s.words)
+        is GameScreen.Map -> LevelMapScreen(state, s.listId)
+        GameScreen.Lists -> ListsScreen(state)
+        GameScreen.Gallery -> GalleryScreen(state)
+        GameScreen.History -> HistoryScreen(state)
+    }
+}
+
+/** 游戏二级页骨架：返回 + 标题；内容自己决定是否滚动。 */
+@Composable
+fun GameSubPage(title: String, onBack: () -> Unit, help: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconActionButton(Icons.AutoMirrored.Filled.ArrowBack, "返回", modifier = Modifier.offset(x = (-12).dp), onClick = onBack)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (help != null) HelpTooltipIcon(help, title)
+        }
+        Spacer(Modifier.height(8.dp))
+        content()
+    }
+}
+
+@Composable
+fun GameHub(state: AppState) {
+    val c = LocalYejian.current
+    val lists by state.game.lists.collectAsState()
+    val hist by state.game.history.collectAsState()
+    val session by state.game.session.collectAsState()
+    val prefs by state.game.prefs.collectAsState()
+    val progress by state.game.progress.collectAsState()
+    state.game.spellVersion.collectAsState().value
+    state.aiVersion.collectAsState().value
+    val imgOk = state.gameImageConfigured()
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        PageTitle("游戏")
+        session?.let { snap ->
+            YCard(Modifier.padding(bottom = 12.dp), emphasized = true) {
+                Text("有一局没玩完", style = MaterialTheme.typography.titleMedium)
+                Caption(snap.meta.title + (if (snap.meta.mode == SessionMeta.MODE_CAMPAIGN) " · 第 " + (snap.meta.levelIndex + 1) + " 关" else "") + " · 得分 " + snap.score + " · 还剩 " + (snap.queue.size + snap.cards.size) + " 词")
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PrimaryButton("继续", Modifier.weight(1f)) { state.game.playing.value = PlayRequest(snap.words, snap.settings, snap.meta, resume = snap) }
+                    SecondaryButton("放弃这局", Modifier.weight(1f)) { state.game.clearSession() }
+                }
+            }
+        }
+        val latest = lists.firstOrNull()
+        YCard(onClick = { if (lists.isEmpty()) state.game.go(GameScreen.Picker("list")) else if (lists.size == 1) state.game.go(GameScreen.Map(lists[0].id)) else state.game.go(GameScreen.Lists) }) {
+            Text("词单闯关", style = MaterialTheme.typography.titleMedium)
+            Caption("词单按每关 10 个词分关，过一关解锁下一关，按正确率拿 1–3 星。越往后越快、提示越少、图片卡越多。")
+            Spacer(Modifier.height(10.dp))
+            if (latest == null) SecondaryButton("先选词，建一个词单", Modifier.fillMaxWidth()) { state.game.go(GameScreen.Picker("list")) }
+            else {
+                val m = state.game.masteredIn(latest); val p = progress[latest.id]
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(latest.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("★ " + (p?.totalStars ?: 0), color = Color(GamePalette(isDarkGame()).gold), fontWeight = FontWeight.SemiBold)
+                }
+                Caption("已掌握 " + m + "/" + latest.words.size + " · 第 " + ((p ?: ListProgress(latest.id)).current(latest.levelCount) + 1) + " / " + latest.levelCount + " 关")
+                ThinProgress(if (latest.words.isEmpty()) 0f else m.toFloat() / latest.words.size, Modifier.fillMaxWidth().padding(top = 6.dp))
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        YCard(onClick = { state.game.go(GameScreen.Picker("free")) }) {
+            Text("自由模式", style = MaterialTheme.typography.titleMedium)
+            Caption("自己选词、选速度和规则：轻松 / 标准 / 挑战，或者全部自定义，也可以玩无尽模式。")
+        }
+        SettingsGroup {
+            NavRow("我的词单", lists.size.toString() + " 个") { state.game.go(GameScreen.Lists) }
+            GroupDivider()
+            NavRow("单词配图", state.gameImageCache.count.toString() + " 张") { state.game.go(GameScreen.Gallery) }
+            GroupDivider()
+            NavRow("历史", hist.size.toString() + " 局") { state.game.go(GameScreen.History) }
+        }
+        SettingsGroup("图片卡") {
+            Column(Modifier.padding(16.dp)) {
+                if (imgOk) Caption("生图模型：" + state.gameImageLabel() + "。画好的图永久缓存，同一个词不再花 Token。")
+                else { Caption("还没配置生图模型，现在只出中文卡。"); Spacer(Modifier.height(8.dp))
+                    SecondaryButton("去设置", Modifier.fillMaxWidth()) { state.goAiSettings.value = true } }
+            }
+            GroupDivider()
+            SettingsRow("没有具体形象的词也出图", "默认只给能画出来的词出图；打开后全部出图（抽象词很难猜）", trailing = { Switch(prefs.forceImages, { v -> state.game.updatePrefs { it.copy(forceImages = v) } }) })
+        }
+        SettingsGroup("音效与震动") {
+            SettingsRow("音效", "拼对、拼错、升关、通关", trailing = { Switch(prefs.sound, { v -> state.game.updatePrefs { it.copy(sound = v) } }) })
+            GroupDivider()
+            SettingsRow("震动", "拼错、漏掉时短震一下", trailing = { Switch(prefs.haptics, { v -> state.game.updatePrefs { it.copy(haptics = v) } }) })
+        }
+        Spacer(Modifier.height(32.dp))
+    }
+}
+
+// ———————————— 选词 ————————————
+
+@Composable
+fun WordPickerScreen(state: AppState, s: GameScreen.Picker) {
+    val c = LocalYejian.current
+    val editing = state.game.list(s.listId)
+    val articles by state.articles.collectAsState()
+    val lastOpened by state.lastOpened.collectAsState()
+    val banks = remember { state.gameBanks() }
+    var articleSel by remember(s) { mutableStateOf(s.articleId ?: lastOpened?.takeIf { id -> articles.any { it.id == id } } ?: articles.firstOrNull { !it.isDemo }?.id ?: articles.firstOrNull()?.id) }
+    var sources by remember(s) { mutableStateOf(if (editing != null) emptySet() else if (s.articleId != null || (articleSel != null && s.purpose == "free")) setOf("article") else setOf("notebook")) }
+    val picker = remember(s) { WordPicker(editing?.words.orEmpty()).also { p -> editing?.words?.forEach { p.selected += it.key } } }
+    var tick by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(false) }
+    var first by remember(s) { mutableStateOf(editing == null) }
+    var naming by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(sources, articleSel) {
+        loading = true
+        val parts = ArrayList<List<GameWord>>()
+        editing?.let { parts += it.words }
+        if ("article" in sources) articleSel?.let { parts += state.gameWordsFromArticle(it) }
+        if ("notebook" in sources) parts += state.gameWordsNotebook()
+        sources.filter { it.startsWith("bank:") }.forEach { parts += state.gameWordsExam(it.removePrefix("bank:")) }
+        val merged = withContext(Dispatchers.Default) { WordPool.merge(*parts.toTypedArray()) }
+        picker.setAll(merged); if (first) { picker.onlyNew(); first = false }
+        loading = false; tick++
+    }
+    fun toggleSrc(k: String) { sources = if (k in sources) sources - k else sources + k }
+    val back = { state.game.go(if (editing != null) GameScreen.Lists else GameScreen.Hub) }
+    GameSubPage(if (editing != null) "编辑词单" else if (s.purpose == "list") "新建词单 · 选词" else "自由模式 · 选词", back,
+        "来源可以多选：文章里还没掌握的词和这篇的闪卡词、生词本（标了不懂 / 学习中的词和全部闪卡词）、考试词表（只出还没掌握的词）。") {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            YChip("文章生词", "article" in sources) { toggleSrc("article") }
+            YChip("生词本", "notebook" in sources) { toggleSrc("notebook") }
+            banks.forEach { (id, name) -> YChip(name, "bank:$id" in sources) { toggleSrc("bank:$id") } }
+        }
+        if ("article" in sources && articles.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            articles.sortedByDescending { it.id == articleSel }.take(10).forEach { a -> YChip(a.title.take(14), a.id == articleSel) { articleSel = a.id } }
+        }
+        OutlinedTextField(picker.query.also { tick }, { picker.query = it; tick++ }, Modifier.fillMaxWidth().padding(top = 4.dp), singleLine = true,
+            placeholder = { Text("搜索单词或释义") }, shape = RoundedCornerShape(12.dp))
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            YButton("全选", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { picker.selectAllVisible(); tick++ }
+            YButton("清空", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { picker.clear(); tick++ }
+            YButton("只选生词", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { picker.onlyNew(); tick++ }
+        }
+        val vis = remember(tick) { picker.visible() }
+        Caption((if (loading) "加载中… · " else "") + "已选 " + picker.count.also { tick } + " / 共 " + picker.all.size + " 个", Modifier.padding(vertical = 6.dp))
+        LazyColumn(Modifier.weight(1f)) {
+            items(vis, key = { it.key }) { w ->
+                val on = picker.isSelected(w.key).also { tick }
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { picker.toggle(w.key); tick++ }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(on, { picker.toggle(w.key); tick++ })
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(w.word, fontFamily = FontFamily.Serif, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                            if (w.pos.isNotBlank()) Text("  " + w.pos.take(8), color = c.text2, fontSize = 12.sp, maxLines = 1)
+                        }
+                        Text(w.zh, color = c.text2, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (w.isNew) Pill("生词", Tone.OUTLINE)
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = c.line)
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val n = picker.count.also { tick }
+            if (s.purpose == "free") {
+                SecondaryButton("存为词单", Modifier.weight(1f), enabled = n > 0) { naming = "" }
+                PrimaryButton("下一步（" + n + "）", Modifier.weight(1f), enabled = n > 0) { state.game.go(GameScreen.Setup(picker.selectedWords())) }
+            } else PrimaryButton("保存词单（" + n + " 个词）", Modifier.fillMaxWidth(), enabled = n > 0) { naming = editing?.name ?: "" }
+        }
+    }
+    naming?.let { init -> NameDialog(if (editing != null) "词单名称" else "给词单起个名字", init.ifBlank { defaultListName(state, sources, articleSel) }, onDismiss = { naming = null }) { name ->
+        val l = state.game.saveList(name, picker.selectedWords(), editing?.levelSize ?: 10, id = editing?.id); naming = null
+        if (s.purpose != "free") state.game.go(GameScreen.Map(l.id)) } }
+}
+
+private fun defaultListName(state: AppState, sources: Set<String>, articleId: String?): String = when {
+    "article" in sources && articleId != null -> state.article(articleId)?.title?.take(12) ?: "文章生词"
+    "notebook" in sources -> "生词本"
+    else -> state.gameBanks().firstOrNull { "bank:" + it.first in sources }?.second ?: "我的词单"
+}
+
+@Composable
+fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
+    var t by remember { mutableStateOf(initial) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
+        text = { OutlinedTextField(t, { t = it.take(20) }, singleLine = true, shape = RoundedCornerShape(12.dp)) },
+        confirmButton = { YButton("保存", kind = ButtonKind.PRIMARY, compact = true, enabled = t.isNotBlank()) { onOk(t) } },
+        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true, onClick = onDismiss) },
+        containerColor = LocalYejian.current.surface)
+}
+
+// ———————————— 出图检测提示 / 预生成 ————————————
+
+/** 「以下 N 个词没有具体形象，无法出图」：逐词列出原因，让用户选改用中文卡还是从本局移除。 */
+@Composable
+fun DepictNotice(items: List<DepictVerdict>, modelNote: String?, onUseZh: () -> Unit, onRemove: () -> Unit, onBack: () -> Unit) {
+    val c = LocalYejian.current
+    BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize().background(c.bg).padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
+        Spacer(Modifier.height(48.dp))
+        Text("有些词画不出来", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(6.dp))
+        Caption("以下 " + items.size + " 个词没有具体形象，无法出图：")
+        Spacer(Modifier.height(12.dp))
+        YCard(Modifier.fillMaxWidth()) {
+            items.forEachIndexed { i, v ->
+                if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp), thickness = 0.5.dp, color = c.line)
+                Row(verticalAlignment = Alignment.Top) {
+                    Text(v.word, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 16.sp, modifier = Modifier.widthIn(min = 72.dp, max = 140.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.width(10.dp))
+                    Text("（" + v.reason + "）", color = c.text2, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        if (modelNote != null) Caption(modelNote, Modifier.padding(top = 8.dp))
+        Spacer(Modifier.height(20.dp))
+        PrimaryButton("这些词改用中文卡", Modifier.fillMaxWidth(), onClick = onUseZh)
+        Spacer(Modifier.height(8.dp))
+        SecondaryButton("从本局移除这些词", Modifier.fillMaxWidth(), onClick = onRemove)
+        Spacer(Modifier.height(8.dp))
+        SecondaryButton("返回", Modifier.fillMaxWidth(), onClick = onBack)
+        Spacer(Modifier.height(32.dp))
+    }
+}
+
+/** 预生成图片：后台画（离开页面也继续），显示「已画 x/y」，失败逐词列出；再点一次只画还缺的。 */
+@Composable
+fun ImagePrepPanel(state: AppState, words: List<GameWord>) {
+    val c = LocalYejian.current
+    val prog by state.game.images.progress.collectAsState()
+    val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf(false) }
+    var skipped by remember { mutableStateOf<List<DepictVerdict>>(emptyList()) }
+    val imgOk = state.gameImageConfigured()
+    val missing = remember(words, prog.done, prog.running) { state.game.images.missing(words).size }
+    SettingsGroup("图片卡", "提前把这批词的图画好，开局就不用等。") {
+        Column(Modifier.padding(16.dp)) {
+            if (!imgOk) { Caption("还没配置生图模型，这一批只出中文卡。"); Spacer(Modifier.height(8.dp))
+                SecondaryButton("去设置生图模型", Modifier.fillMaxWidth()) { state.goAiSettings.value = true }; return@Column }
+            Caption("已有图 " + (words.size - missing) + " / " + words.size + " 个词")
+            if (prog.running || prog.total > 0) {
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(prog.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    if (prog.running) Caption("后台进行中")
+                }
+                ThinProgress(if (prog.total == 0) 0f else prog.done.toFloat() / prog.total, Modifier.fillMaxWidth().padding(top = 6.dp), height = 4.dp)
+            }
+            if (skipped.isNotEmpty()) Caption("以下 " + skipped.size + " 个词没有具体形象，不出图（用中文卡）：" + skipped.take(12).joinToString("、") { it.word + "（" + it.reason + "）" } + (if (skipped.size > 12) "…" else ""), Modifier.padding(top = 8.dp))
+            if (prog.failures.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text("没画成 " + prog.failures.size + " 个：", color = c.warn, style = MaterialTheme.typography.bodyMedium)
+                prog.failures.take(8).forEach { f -> Caption(f.word + " — " + f.reason) }
+                if (prog.failures.size > 8) Caption("…还有 " + (prog.failures.size - 8) + " 个")
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (prog.running) SecondaryButton("停止", Modifier.weight(1f)) { state.game.images.cancel() }
+                else SecondaryButton(if (checking) "检测中…" else if (missing == 0) "都画好了" else "预生成图片（" + missing + "）", Modifier.weight(1f), enabled = !checking && missing > 0) {
+                    checking = true
+                    scope.launch {
+                        val force = state.game.prefs.value.forceImages
+                        val rep = state.game.depict.check(words, state.game.depictCache()); state.game.rememberDepict(rep.verdicts)
+                        skipped = if (force) emptyList() else rep.notDepictable
+                        val ok = if (force) words else rep.verdicts.filter { it.depictable }.mapNotNull { v -> words.firstOrNull { it.key == v.key } }
+                        state.game.images.pregenerate(ok); checking = false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ———————————— 自由模式设置 ————————————
+
+@Composable
+fun FreeSetupScreen(state: AppState, words: List<GameWord>) {
+    val prefs by state.game.prefs.collectAsState()
+    val custom by state.game.customPresets.collectAsState()
+    var presetId by remember { mutableStateOf(prefs.freePresetId) }
+    var s by remember { mutableStateOf(prefs.freeSettings) }
+    var naming by remember { mutableStateOf(false) }
+    var confirmDel by remember { mutableStateOf<GamePreset?>(null) }
+    val all = GamePresets.builtins + custom
+    GameSubPage("自由模式", { state.game.go(GameScreen.Picker("free")) }) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Caption(words.size.toString() + " 个词 · " + summary(s))
+            Text("预设", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                all.forEach { p -> YChip(p.name, p.id == presetId) { presetId = p.id; s = p.settings } }
+                YChip("自定义", presetId == "custom") { presetId = "custom" }
+            }
+            val cur = all.firstOrNull { it.id == presetId }
+            if (cur != null && !cur.builtin) Row(Modifier.padding(top = 6.dp)) {
+                YButton("删除预设「" + cur.name + "」", kind = ButtonKind.SECONDARY, compact = true) { confirmDel = cur } }
+            GameSettingsEditor(s, words.size) { n -> s = n.sanitized(); if (cur == null || n != cur.settings) presetId = "custom" }
+            Spacer(Modifier.height(12.dp))
+            SecondaryButton("把当前设置存为我的预设", Modifier.fillMaxWidth()) { naming = true }
+            ImagePrepPanel(state, if (s.perRound in 1 until words.size) Rounds.batch(words, s.perRound, prefs.freeCursor).first else words)
+            Spacer(Modifier.height(16.dp))
+        }
+        PrimaryButton("开始", Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+            val (batch, next) = if (s.perRound in 1 until words.size) Rounds.batch(words, s.perRound, prefs.freeCursor) else words to 0
+            state.game.updatePrefs { it.copy(freePresetId = presetId, freeSettings = s, freeCursor = next) }
+            state.game.playing.value = PlayRequest(batch, s, SessionMeta(SessionMeta.MODE_FREE, "自由模式", null, 0, System.currentTimeMillis(), next), pool = words)
+        }
+    }
+    if (naming) NameDialog("预设名称", "我的预设", { naming = false }) { n -> val p = state.game.saveCustomPreset(n, s); presetId = p.id; naming = false }
+    confirmDel?.let { p -> AlertDialog(onDismissRequest = { confirmDel = null }, title = { Text("删除预设「" + p.name + "」？") },
+        confirmButton = { YButton("删除", kind = ButtonKind.DESTRUCTIVE, compact = true) { state.game.deleteCustomPreset(p.id); presetId = "standard"; s = GamePresets.STANDARD.settings; confirmDel = null } },
+        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { confirmDel = null } }, containerColor = LocalYejian.current.surface) }
+}
+
+fun summary(s: GameSettings): String = buildString {
+    append(when (s.levelRule) { LevelRule.EVERY_N -> "每答对 " + s.levelEvery + " 个升一关"; LevelRule.FIXED -> "共 " + s.fixedLevels + " 关"; LevelRule.ENDLESS -> "无尽" })
+    append(" · "); append(if (s.noLose) "不会输" else s.lives.toString() + " 条命")
+    append(" · 下落 " + fmt1(s.fallSec) + " 秒")
+    if (s.timer == TimerMode.COUNTDOWN) append(" · 限时 " + fmtDuration(s.countdownSec * 1000L))
+}
+
+private fun fmt1(f: Float): String = if (f == f.toInt().toFloat()) f.toInt().toString() else ((f * 10).toInt() / 10f).toString()
+
+@Composable
+private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, text: String, onChange: (Float) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(text, color = LocalYejian.current.text2, style = MaterialTheme.typography.bodyMedium)
+        }
+        Slider(value, onChange, valueRange = range, steps = steps, colors = SliderDefaults.colors(thumbColor = LocalYejian.current.primary, activeTrackColor = LocalYejian.current.primary, inactiveTrackColor = LocalYejian.current.track))
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, desc: String?, on: Boolean, onChange: (Boolean) -> Unit) =
+    SettingsRow(label, desc, onClick = { onChange(!on) }, trailing = { Switch(on, onChange) })
+
+@Composable
+private fun ChipRow(label: String, content: @Composable RowScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+        Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), content = content)
+    }
+}
+
+/** 自由模式的全部规则。 */
+@Composable
+fun GameSettingsEditor(s: GameSettings, poolSize: Int, onChange: (GameSettings) -> Unit) {
+    SettingsGroup("关卡") {
+        ChipRow("升关方式") {
+            YChip("答对 N 个升关", s.levelRule == LevelRule.EVERY_N) { onChange(s.copy(levelRule = LevelRule.EVERY_N)) }
+            YChip("固定关数", s.levelRule == LevelRule.FIXED) { onChange(s.copy(levelRule = LevelRule.FIXED)) }
+            YChip("无尽", s.levelRule == LevelRule.ENDLESS) { onChange(s.copy(levelRule = LevelRule.ENDLESS)) }
+        }
+        if (s.levelRule == LevelRule.EVERY_N) SliderRow("每关词数", s.levelEvery.toFloat(), 3f..30f, 26, s.levelEvery.toString() + " 个") { onChange(s.copy(levelEvery = it.toInt())) }
+        if (s.levelRule == LevelRule.FIXED) SliderRow("关数", s.fixedLevels.toFloat(), 1f..10f, 8, s.fixedLevels.toString() + " 关") { onChange(s.copy(fixedLevels = it.toInt())) }
+        SliderRow("每局词数", s.perRound.toFloat(), 0f..maxOf(10, poolSize).toFloat().coerceAtMost(100f), 0, if (s.perRound == 0 || s.perRound >= poolSize) "全部（" + poolSize + "）" else s.perRound.toString() + " 个") { onChange(s.copy(perRound = it.toInt())) }
+        ChipRow("出词顺序") {
+            listOf(WordOrder.RANDOM to "随机", WordOrder.LIST to "按词单", WordOrder.NEW_FIRST to "生词优先", WordOrder.SHORT_FIRST to "先短后长").forEach { (o, l) -> YChip(l, s.order == o) { onChange(s.copy(order = o)) } }
+        }
+    }
+    SettingsGroup("速度") {
+        SliderRow("下落时间", s.fallSec, 4f..30f, 0, fmt1(s.fallSec) + " 秒") { onChange(s.copy(fallSec = (it * 2).toInt() / 2f)) }
+        SliderRow("出卡间隔", s.spawnSec, 1f..10f, 0, fmt1(s.spawnSec) + " 秒") { onChange(s.copy(spawnSec = (it * 2).toInt() / 2f)) }
+        SliderRow("同屏最多", s.maxOnScreen.toFloat(), 1f..6f, 4, s.maxOnScreen.toString() + " 张") { onChange(s.copy(maxOnScreen = it.toInt())) }
+        SwitchRow("逐关加速", "每升一关下落快 " + s.accelPct + "%", s.accelerate) { onChange(s.copy(accelerate = it)) }
+        if (s.accelerate) SliderRow("最快下落", s.minFallSec, 2f..15f, 0, fmt1(s.minFallSec) + " 秒") { onChange(s.copy(minFallSec = (it * 2).toInt() / 2f)) }
+    }
+    SettingsGroup("生命与时间") {
+        SwitchRow("不会输", "漏掉只扣分不扣命，适合慢慢练", s.noLose) { onChange(s.copy(noLose = it)) }
+        if (!s.noLose) SliderRow("生命", s.lives.toFloat(), 1f..10f, 8, s.lives.toString() + " 条") { onChange(s.copy(lives = it.toInt())) }
+        ChipRow("计时") {
+            YChip("不计时", s.timer == TimerMode.NONE) { onChange(s.copy(timer = TimerMode.NONE)) }
+            YChip("整局倒计时", s.timer == TimerMode.COUNTDOWN) { onChange(s.copy(timer = TimerMode.COUNTDOWN)) }
+        }
+        if (s.timer == TimerMode.COUNTDOWN) SliderRow("时长", s.countdownSec.toFloat(), 30f..600f, 0, fmtDuration(s.countdownSec * 1000L)) { onChange(s.copy(countdownSec = (it / 30).toInt() * 30)) }
+        SliderRow("错词重出", s.repeatWrong.toFloat(), 0f..3f, 2, if (s.repeatWrong == 0) "不重出" else s.repeatWrong.toString() + " 次") { onChange(s.copy(repeatWrong = it.toInt())) }
+    }
+    SettingsGroup("卡片与提示") {
+        SliderRow("图片卡占比", s.imagePct.toFloat(), 0f..100f, 9, s.imagePct.toString() + "%") { onChange(s.copy(imagePct = (it / 10).toInt() * 10)) }
+        SwitchRow("中文卡显示词性", null, s.zhShowPos) { onChange(s.copy(zhShowPos = it)) }
+        SwitchRow("中文卡显示例句（挖空）", null, s.zhShowExample) { onChange(s.copy(zhShowExample = it)) }
+        SwitchRow("提示字母数", "卡片上显示 _ _ _ _", s.hintLetters) { onChange(s.copy(hintLetters = it)) }
+        SwitchRow("提示首字母", null, s.hintFirst) { onChange(s.copy(hintFirst = it)) }
+        SwitchRow("读音按钮", null, s.hintSpeak) { onChange(s.copy(hintSpeak = it)) }
+        SwitchRow("花分买提示", "扣 " + s.buyHintCost + " 分，显示下一个字母", s.buyHint) { onChange(s.copy(buyHint = it)) }
+    }
+    SettingsGroup("计分") {
+        SliderRow("答对得分", s.pointsCorrect.toFloat(), 5f..50f, 8, s.pointsCorrect.toString() + " 分") { onChange(s.copy(pointsCorrect = (it / 5).toInt() * 5)) }
+        SliderRow("拼错扣分", s.penaltyWrong.toFloat(), 0f..30f, 0, s.penaltyWrong.toString() + " 分") { onChange(s.copy(penaltyWrong = it.toInt())) }
+        SwitchRow("连击加分", null, s.comboBonus) { onChange(s.copy(comboBonus = it)) }
+    }
+}
+
+// ———————————— 关卡地图 ————————————
+
+@Composable
+fun LevelMapScreen(state: AppState, listId: String) {
+    val lists by state.game.lists.collectAsState()
+    val progressAll by state.game.progress.collectAsState()
+    state.game.spellVersion.collectAsState().value
+    val l = lists.firstOrNull { it.id == listId }
+    if (l == null) { LaunchedEffect(Unit) { state.game.go(GameScreen.Hub) }; return }
+    val p = progressAll[l.id] ?: ListProgress(l.id)
+    val pal = GamePalette(isDarkGame())
+    val cur = p.current(l.levelCount)
+    GameSubPage(l.name, { state.game.go(GameScreen.Hub) }, "每关 " + l.levelSize + " 个词。正确率 ≥ 60% 一星、≥ 80% 两星、≥ 95% 三星；拿到星就解锁下一关。") {
+        LazyColumn(Modifier.weight(1f)) {
+            item {
+                val m = state.game.masteredIn(l)
+                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Caption(l.words.size.toString() + " 个词 · " + l.levelCount + " 关 · 已掌握 " + m, Modifier.weight(1f))
+                    Text("★ " + p.totalStars + "/" + (l.levelCount * 3), color = Color(pal.gold), fontWeight = FontWeight.SemiBold)
+                }
+                ChipRowPlain("每关词数") { listOf(5, 10, 15, 20).forEach { n -> YChip(n.toString(), l.levelSize == n) { state.game.setLevelSize(l.id, n) } } }
+            }
+            items(l.levelCount) { i -> LevelNode(i, l, p, cur, pal) { startCampaignLevel(state, l, i) } }
+            item {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryButton("编辑词单", Modifier.weight(1f)) { state.game.go(GameScreen.Picker("list", listId = l.id)) }
+                    SecondaryButton("全部词自由练", Modifier.weight(1f)) { state.game.go(GameScreen.Setup(l.words)) }
+                }
+                ImagePrepPanel(state, l.words)
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+        PrimaryButton(if ((p.stars[cur] ?: 0) > 0) "再玩第 " + (cur + 1) + " 关" else "开始第 " + (cur + 1) + " 关", Modifier.fillMaxWidth().padding(vertical = 10.dp)) { startCampaignLevel(state, l, cur) }
+    }
+}
+
+@Composable
+private fun ChipRowPlain(label: String, content: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = LocalYejian.current.text2, modifier = Modifier.padding(end = 10.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), content = content)
+    }
+}
+
+private val BIAS = floatArrayOf(-0.55f, 0.1f, 0.6f, 0.1f)
+
+/** 关卡地图上的一个节点：之字形排布，虚线连到上一关；已过关显示星，当前关描边强调，未解锁显示锁。 */
+@Composable
+private fun LevelNode(i: Int, l: SavedList, p: ListProgress, cur: Int, pal: GamePalette, onClick: () -> Unit) {
+    val c = LocalYejian.current
+    val stars = p.stars[i] ?: 0
+    val unlocked = p.unlocked(i)
+    val isCur = i == cur
+    val node = 58.dp; val rowH = 104.dp
+    val lineColor = Color(pal.border)
+    BoxWithConstraints(Modifier.fillMaxWidth().height(rowH)) {
+        val wPx = constraints.maxWidth.toFloat()
+        Canvas(Modifier.fillMaxSize()) {
+            if (i > 0) {
+                val n = node.toPx(); val h = size.height
+                fun cx(b: Float) = (b + 1f) / 2f * (wPx - n) + n / 2f
+                val x0 = cx(BIAS[(i - 1) % 4]); val x1 = cx(BIAS[i % 4])
+                val y0 = -h + n / 2f + n / 2f + 18.dp.toPx(); val y1 = n / 2f - n / 2f
+                drawLine(lineColor, Offset(x0, y0), Offset(x1, y1), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx())))
+            }
+        }
+        Column(Modifier.align(androidx.compose.ui.BiasAlignment(BIAS[i % 4], -1f)), horizontalAlignment = Alignment.CenterHorizontally) {
+            val shape = CircleShape
+            Box(Modifier.size(node).clip(shape).background(if (isCur) c.primary else if (stars > 0) Color(pal.card) else c.bgAlt)
+                .border(if (isCur) 0.dp else 1.5.dp, if (stars > 0) Color(pal.gold).copy(alpha = 0.7f) else c.line, shape)
+                .then(if (unlocked) Modifier.clickable(onClick = onClick) else Modifier), contentAlignment = Alignment.Center) {
+                if (!unlocked) Icon(Icons.Default.Lock, "未解锁", tint = c.text2, modifier = Modifier.size(20.dp))
+                else Text((i + 1).toString(), fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, color = if (isCur) c.onPrimary else c.text)
+            }
+            Spacer(Modifier.height(3.dp))
+            Text(if (stars > 0) "★".repeat(stars) + "☆".repeat(3 - stars) else if (isCur) "当前" else if (unlocked) "☆☆☆" else Rounds.level(l.words, l.levelSize, i).size.toString() + " 词",
+                color = if (stars > 0) Color(pal.gold) else c.text2, fontSize = 12.sp, maxLines = 1)
+        }
+    }
+}
+
+// ———————————— 我的词单 ————————————
+
+@Composable
+fun ListsScreen(state: AppState) {
+    val c = LocalYejian.current
+    val lists by state.game.lists.collectAsState()
+    val progress by state.game.progress.collectAsState()
+    state.game.spellVersion.collectAsState().value
+    var renaming by remember { mutableStateOf<SavedList?>(null) }
+    var deleting by remember { mutableStateOf<SavedList?>(null) }
+    GameSubPage("我的词单", { state.game.go(GameScreen.Hub) }) {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (lists.isEmpty()) item { EmptyState(Icons.Default.Star, "还没有词单", "从文章生词、生词本或考试词表里挑词，存成词单，就能按关闯。") }
+            items(lists, key = { it.id }) { l ->
+                val p = progress[l.id] ?: ListProgress(l.id); val m = state.game.masteredIn(l)
+                YCard(onClick = { state.game.go(GameScreen.Map(l.id)) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(l.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("★ " + p.totalStars, color = Color(GamePalette(isDarkGame()).gold), fontWeight = FontWeight.SemiBold)
+                    }
+                    Caption(l.words.size.toString() + " 个词 · " + l.levelCount + " 关 · 已掌握 " + m)
+                    ThinProgress(if (l.words.isEmpty()) 0f else m.toFloat() / l.words.size, Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        YButton("编辑", kind = ButtonKind.SECONDARY, compact = true) { state.game.go(GameScreen.Picker("list", listId = l.id)) }
+                        YButton("改名", kind = ButtonKind.SECONDARY, compact = true) { renaming = l }
+                        YButton("删除", kind = ButtonKind.SECONDARY, compact = true) { deleting = l }
+                    }
+                }
+            }
+        }
+        PrimaryButton("新建词单", Modifier.fillMaxWidth().padding(vertical = 10.dp)) { state.game.go(GameScreen.Picker("list")) }
+    }
+    renaming?.let { l -> NameDialog("改名", l.name, { renaming = null }) { n -> state.game.renameList(l.id, n); renaming = null } }
+    deleting?.let { l -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除词单「" + l.name + "」？") },
+        text = { Text("闯关进度一起删除；单词的拼写记录和配图保留。") },
+        confirmButton = { YButton("删除", kind = ButtonKind.DESTRUCTIVE, compact = true) { state.game.deleteList(l.id); deleting = null } },
+        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { deleting = null } }, containerColor = c.surface) }
+}
+
+// ———————————— 单词配图 ————————————
+
+fun fmtBytes(b: Long): String = when { b < 1024 -> b.toString() + " B"; b < 1024 * 1024 -> (b / 1024).toString() + " KB"; else -> ((b * 10 / (1024 * 1024)) / 10.0).toString() + " MB" }
+
+@Composable
+fun GalleryScreen(state: AppState) {
+    val c = LocalYejian.current
+    var ver by remember { mutableIntStateOf(0) }
+    val prog by state.game.images.progress.collectAsState()
+    val items = remember(ver, prog.done) { state.gameImageCache.all() }
+    var sel by remember { mutableStateOf<CachedImage?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+    var clearAll by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    GameSubPage("单词配图", { state.game.go(GameScreen.Hub) }, "每个词按「拼写 + 中文义项」各存一张，永久保存在本机，不进备份。点图可以重画或删除。") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Caption(items.size.toString() + " 张 · 占用 " + fmtBytes(state.gameImageCache.totalBytes()), Modifier.weight(1f))
+            if (items.isNotEmpty()) YButton("全部清空", kind = ButtonKind.SECONDARY, compact = true) { clearAll = true }
+        }
+        if (prog.running) Caption(prog.label + " · 后台进行中", Modifier.padding(top = 4.dp))
+        Spacer(Modifier.height(8.dp))
+        if (items.isEmpty()) EmptyState(Icons.Default.Star, "还没有配图", "在自由模式或关卡地图里点「预生成图片」，或者开一局带图片卡的游戏。")
+        else LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(items, key = { it.key + "@" + it.at }) { im -> CachedThumb(state, im) { sel = im; err = null } }
+        }
+    }
+    sel?.let { im -> AlertDialog(onDismissRequest = { if (!busy) sel = null }, title = { Text(im.word + " · " + im.zh.take(16)) },
+        text = { Column { CachedThumb(state, im, big = true) {}
+            if (err != null) Text(err!!, color = c.warn, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp)) } },
+        confirmButton = { YButton(if (busy) "重画中…" else "重画", kind = ButtonKind.PRIMARY, compact = true, enabled = !busy) {
+            busy = true; scope.launch { val r = state.game.images.regenerate(GameWord(im.word, im.zh, im.pos)); busy = false
+                if (r.isSuccess) { ver++; sel = null } else err = "没画成：" + (r.exceptionOrNull()?.message ?: "未知错误") } } },
+        dismissButton = { YButton("删除", kind = ButtonKind.SECONDARY, compact = true, enabled = !busy) {
+            scope.launch { withContext(Dispatchers.IO) { state.gameImageCache.delete(im.key) }; ver++; sel = null } } }, containerColor = c.surface) }
+    if (clearAll) AlertDialog(onDismissRequest = { clearAll = false }, title = { Text("清空全部配图？") },
+        text = { Text("删掉 " + items.size + " 张图（" + fmtBytes(state.gameImageCache.totalBytes()) + "）。以后需要时会重新画，要再花 Token。") },
+        confirmButton = { YButton("清空", kind = ButtonKind.DESTRUCTIVE, compact = true) { scope.launch { withContext(Dispatchers.IO) { state.gameImageCache.clear() }; ver++; clearAll = false } } },
+        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { clearAll = false } }, containerColor = c.surface)
+}
+
+@Composable
+fun CachedThumb(state: AppState, im: CachedImage, big: Boolean = false, onClick: () -> Unit) {
+    val c = LocalYejian.current
+    val px = with(androidx.compose.ui.platform.LocalDensity.current) { (if (big) 220.dp else 96.dp).roundToPx() }
+    val bmp by produceState<ImageBitmap?>(null, im.key, im.at) { value = withContext(Dispatchers.IO) { state.gameImageCache.bytes(im.key)?.let { app.yejian.english.data.GameImageCodec.decodeForCard(it, px) } } }
+    val shape = RoundedCornerShape(12.dp)
+    Column(Modifier.then(if (big) Modifier.fillMaxWidth() else Modifier).clip(shape).border(1.dp, c.line, shape).clickable(onClick = onClick).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(c.bgAlt), contentAlignment = Alignment.Center) {
+            bmp?.let { Image(it, im.word, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
+        if (!big) Text(im.word, fontFamily = FontFamily.Serif, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+// ———————————— 历史 ————————————
+
+@Composable
+fun HistoryScreen(state: AppState) {
+    val c = LocalYejian.current
+    val hist by state.game.history.collectAsState()
+    var confirm by remember { mutableStateOf(false) }
+    val pal = GamePalette(isDarkGame())
+    val fmt = remember { java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA) }
+    GameSubPage("历史", { state.game.go(GameScreen.Hub) }) {
+        val all = hist.reversed()
+        if (all.isNotEmpty()) {
+            val best = all.maxOf { it.score }; val acc = all.map { it.accuracy }.average()
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatTile(all.size.toString(), "局数", Modifier.weight(1f)); StatTile(best.toString(), "最高分", Modifier.weight(1f))
+                StatTile((acc * 100).toInt().toString() + "%", "平均正确率", Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+        LazyColumn(Modifier.weight(1f)) {
+            if (all.isEmpty()) item { Caption("还没有玩过。") }
+            items(all, key = { it.id }) { h ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(h.title + (if (h.mode == SessionMeta.MODE_CAMPAIGN) " · 第 " + h.level + " 关" else ""), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Caption(fmt.format(java.util.Date(h.at)) + " · 正确率 " + (h.accuracy * 100).toInt() + "% · " + fmtDuration(h.durationMs) + (if (h.wrongWords.isNotEmpty()) " · 错 " + h.wrongWords.size else ""))
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(h.score.toString(), fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                        Text("★".repeat(h.stars) + "☆".repeat((3 - h.stars).coerceAtLeast(0)), color = Color(pal.gold), fontSize = 11.sp)
+                    }
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = c.line)
+            }
+        }
+        if (all.isNotEmpty()) SecondaryButton("清空历史", Modifier.fillMaxWidth().padding(vertical = 10.dp)) { confirm = true }
+    }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清空历史？") }, text = { Text("只清空对局记录；拼写掌握和闯关进度保留。") },
+        confirmButton = { YButton("清空", kind = ButtonKind.DESTRUCTIVE, compact = true) { state.game.clearHistory(); confirm = false } },
+        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { confirm = false } }, containerColor = c.surface)
+}

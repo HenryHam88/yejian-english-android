@@ -24,10 +24,19 @@ import app.yejian.english.domain.text.PasteImporter
 import app.yejian.english.ui.theme.LocalYejian
 import app.yejian.english.ui.theme.ReadingPrefs
 
-enum class Top(val zh: String) { TODAY("今天"), ARTICLES("文章"), VOCAB("词库"), SETTINGS("设置") }
+enum class Top(val zh: String) { TODAY("今天"), ARTICLES("文章"), VOCAB("词库"), GAME("游戏"), SETTINGS("设置") }
 
 @Composable
 fun AppRoot(state: AppState) {
+    val gp by state.game.prefs.collectAsState()
+    Box(Modifier.fillMaxSize()) {
+        AppRootContent(state)
+        if (gp.fpsOverlay) app.yejian.english.ui.game.FpsOverlay(Modifier.align(androidx.compose.ui.Alignment.TopEnd).statusBarsPadding().padding(top = 4.dp, end = 8.dp))
+    }
+}
+
+@Composable
+private fun AppRootContent(state: AppState) {
     var top by rememberSaveable { mutableStateOf(Top.TODAY) }
     var openArticle by rememberSaveable { mutableStateOf<String?>(null) }
     var importing by rememberSaveable { mutableStateOf(false) }
@@ -36,6 +45,18 @@ fun AppRoot(state: AppState) {
     val c = LocalYejian.current
     val goAi by state.goAiSettings.collectAsState()
     LaunchedEffect(goAi) { if (goAi) { state.lookup.close(); openArticle = null; importing = false; top = Top.SETTINGS } }
+    // 文章「练习」里点了拼写游戏：切到游戏页，直接进选词（这篇文章的生词）
+    val gReq by state.game.request.collectAsState()
+    LaunchedEffect(gReq) { gReq?.let { r -> state.lookup.close(); openArticle = null; importing = false; top = Top.GAME
+        state.game.go(app.yejian.english.game.GameScreen.Picker("free", r.articleId)); state.game.request.value = null } }
+    // 正在玩：全屏（隐藏底部导航），按系统栏 + 输入法留出空间，键盘弹出时游戏区跟着缩
+    val playing by state.game.playing.collectAsState()
+    playing?.let { req ->
+        Box(Modifier.fillMaxSize().background(c.bg).windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.ime))) {
+            app.yejian.english.ui.game.GamePlayRoute(state, req) { state.game.playing.value = null }
+        }
+        return
+    }
     val art = openArticle?.let { id -> state.articles.collectAsState().value.firstOrNull { it.id == id } }
     if (art != null) { ArticleScreen(state, art) { openArticle = null }; return }
     // 导入成功：直达文章工作区；返回时回到该文章所在空间
@@ -44,10 +65,11 @@ fun AppRoot(state: AppState) {
     if (top == Top.ARTICLES && sp != null) { SpaceDetailScreen(state, sp, onBack = { openSpace = null }, onImport = { t -> importTarget = t; importing = true }, onOpen = { openArticle = it }); return }
     val importInbox = { importTarget = app.yejian.english.domain.space.DEFAULT_SPACE_ID; importing = true }
     val settingsSub by state.settingsSubPage.collectAsState()
+    val gameSub by state.game.subPage.collectAsState()
     Scaffold(containerColor = c.bg, bottomBar = {
-        if (!(top == Top.SETTINGS && settingsSub)) NavigationBar(containerColor = c.bg, tonalElevation = 0.dp) {
+        if (!(top == Top.SETTINGS && settingsSub) && !(top == Top.GAME && gameSub)) NavigationBar(containerColor = c.bg, tonalElevation = 0.dp) {
             Top.entries.forEach { t ->
-                val icon = when (t) { Top.TODAY -> Icons.Default.Home; Top.ARTICLES -> Icons.AutoMirrored.Filled.List; Top.VOCAB -> Icons.Default.Star; Top.SETTINGS -> Icons.Default.Settings }
+                val icon = when (t) { Top.TODAY -> Icons.Default.Home; Top.ARTICLES -> Icons.AutoMirrored.Filled.List; Top.VOCAB -> Icons.Default.Star; Top.GAME -> Icons.Default.PlayArrow; Top.SETTINGS -> Icons.Default.Settings }
                 NavigationBarItem(selected = top == t, onClick = { top = t }, icon = { Icon(icon, null) }, label = { Text(t.zh) },
                     colors = NavigationBarItemDefaults.colors(indicatorColor = c.selection, selectedIconColor = c.text, selectedTextColor = c.text, unselectedIconColor = c.text2, unselectedTextColor = c.text2))
             }
@@ -61,6 +83,7 @@ fun AppRoot(state: AppState) {
                     Top.TODAY -> TodayScreen(state, onImport = importInbox, onOpen = { openArticle = it })
                     Top.ARTICLES -> ShelfHome(state, onImport = importInbox, onOpenSpace = { openSpace = it }, onOpen = { openArticle = it })
                     Top.VOCAB -> BanksScreen(state)
+                    Top.GAME -> app.yejian.english.ui.game.GameTab(state)
                     Top.SETTINGS -> SettingsScreen(state)
                 }
             }

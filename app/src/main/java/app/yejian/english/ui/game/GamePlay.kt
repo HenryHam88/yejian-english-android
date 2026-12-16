@@ -81,7 +81,9 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
     val prog by state.game.images.progress.collectAsState()
     val cardPx = with(LocalDensity.current) { 80.dp.roundToPx() }
     val scope = rememberCoroutineScope()
-    val words = req.resume?.words ?: req.words
+    var words by remember(req.nonce) { mutableStateOf(req.resume?.words ?: req.words) }
+    var notice by remember(req.nonce) { mutableStateOf<Pair<List<DepictVerdict>, String?>?>(null) }
+    var noticeAns by remember(req.nonce) { mutableIntStateOf(0) }
 
     suspend fun decodeAndStart() {
         val force = state.game.prefs.value.forceImages
@@ -101,6 +103,13 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
         if (s.imagePct > 0 && state.gameImageConfigured()) {
             val force = state.game.prefs.value.forceImages
             val rep = state.game.depict.check(words, state.game.depictCache()); state.game.rememberDepict(rep.verdicts)
+            // 画不出来的词：逐个列出原因，让用户选「改用中文卡」或「从本局移除」（续玩时不再问）
+            if (!force && req.resume == null && rep.notDepictable.isNotEmpty()) {
+                notice = rep.notDepictable to rep.modelError
+                while (noticeAns == 0) delay(100)
+                if (noticeAns == 2) { val drop = rep.notDepictable.map { it.key }.toHashSet(); val left = words.filter { it.key !in drop }; if (left.isNotEmpty()) words = left }
+                notice = null
+            }
             val ok = if (force) words else rep.verdicts.filter { it.depictable }.mapNotNull { v -> words.firstOrNull { it.key == v.key } }
             if (state.game.images.missing(ok).isNotEmpty()) {
                 val job = launch { val p = state.game.images.ensure(ok); prepFails = p.failures }
@@ -111,6 +120,7 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
         decodeAndStart()
     }
 
+    notice?.let { (items, note) -> DepictNotice(items, note, onUseZh = { noticeAns = 1 }, onRemove = { noticeAns = 2 }, onBack = onExit); return }
     when (phase) {
         "prep" -> PrepScreen(prog, prepFails, waiting = prepWaiting, onSkip = { skip = true; prepWaiting = false }, onStart = { prepWaiting = false }, onBack = onExit)
         "play" -> engine?.let { e ->
@@ -123,7 +133,7 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
 }
 
 @Composable
-private fun PrepScreen(p: app.yejian.english.ai.GameImageService.Progress, fails: List<app.yejian.english.ai.GameImageService.Failure>, waiting: Boolean, onSkip: () -> Unit, onStart: () -> Unit, onBack: () -> Unit) {
+fun PrepScreen(p: app.yejian.english.ai.GameImageService.Progress, fails: List<app.yejian.english.ai.GameImageService.Failure>, waiting: Boolean, onSkip: () -> Unit, onStart: () -> Unit, onBack: () -> Unit) {
     val c = LocalYejian.current
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().background(c.bg).padding(24.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
