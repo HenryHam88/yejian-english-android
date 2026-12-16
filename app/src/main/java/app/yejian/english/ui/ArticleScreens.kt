@@ -446,6 +446,40 @@ fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.un
     var cmp by remember(key) { mutableStateOf<RoundComparison?>(null) }
     var err by remember(key) { mutableStateOf<String?>(null) }
     var tick by remember { mutableIntStateOf(0) }
+    val av by state.aiVersion.collectAsState()
+    val configured = remember(av) { state.translateCheckConfigured() }
+    val simulated = state.translateCheckSimulated()
+    var busy by remember(key) { mutableStateOf(false) }
+    var noModel by remember(key) { mutableStateOf(false) }
+    var retry by remember(key) { mutableStateOf<(() -> Unit)?>(null) }
+    var gradedBy by remember(key) { mutableStateOf<String?>(null) }
+    // 上下文：前后各一句（逐段时为前后各一段），只帮模型理解，不参与批改
+    val context = remember(key) { listOfNotNull(units.getOrNull(unit - 1)?.second?.let { "Before: " + it }, units.getOrNull(unit + 1)?.second?.let { "After: " + it }).joinToString("\n") }
+    fun labelOf(g: app.yejian.english.ai.TranslationChecker.Graded) =
+        if (g.simulated) "【模拟】本地测试替身结果，不是真实 AI 批改" else "批改模型：" + g.model + if (g.cached) " · 已缓存" else ""
+    fun grade(roundNo: Int) {
+        if (busy) return
+        scope.launch {
+            if (!state.online) { err = "离线：草稿已保存，联网后再提交"; retry = null; return@launch }
+            busy = true; err = null; retry = null; noModel = false
+            val draft = text
+            try {
+                val g = state.translationChecker.critique(key, source, draft, roundNo, context)
+                val vc = CritiqueValidator.validate(g.raw, source, draft)
+                if (roundNo == 1) {
+                    session.submitFirst(draft, vc); round = 1
+                    state.record(EventType.TRANSLATION_SUBMIT, uid, article.id, article.isDemo, vc.overall == Verdict.CORRECT, first = true)
+                } else {
+                    val ref = state.translationChecker.reference(key, source, context)
+                    cmp = session.submitRevision(draft, vc, ref); state.markDone(key)
+                }
+                gradedBy = labelOf(g)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: app.yejian.english.ai.NoTranslateModelException) { noModel = true }
+            catch (e: Throwable) { err = "批改失败：" + (e.message ?: e.javaClass.simpleName) + "（草稿已保存）"; retry = { grade(roundNo) } }
+            finally { busy = false }
+        }
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = edge).verticalScroll(rememberScrollState()).imePadding()) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
             Segmented(listOf(false to "逐句", true to "逐段"), para, { para = it }, Modifier.weight(1f))
@@ -461,36 +495,30 @@ fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.un
             Text(source, style = readingStyle(state.prefs.collectAsState().value, c))
         }
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(text, { text = it; state.saveDraft(key, it) }, label = { Text(if (round == 0) "你的初译" else "改译") }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp))
+        OutlinedTextField(text, { text = it; state.saveDraft(key, it) }, label = { Text(if (round == 0) "你的初译" else "改译") }, readOnly = busy, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp))
         Caption("草稿自动保存")
+        if (noModel || (!configured && !simulated)) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            Text("还没配置翻译批改模型", style = MaterialTheme.typography.bodyMedium, color = c.text2, modifier = Modifier.weight(1f))
+            YButton("去设置", kind = ButtonKind.SECONDARY, compact = true) { state.goAiSettings.value = true }
+        }
         err?.let { Warn(it) }
+        retry?.let { r -> YButton("重试", Modifier.fillMaxWidth().padding(top = 4.dp), kind = ButtonKind.SECONDARY, enabled = !busy) { r() } }
         Spacer(Modifier.height(8.dp))
+        val canGrade = configured || simulated
         when (round) {
-            0 -> PrimaryButton("提交初译", Modifier.fillMaxWidth(), enabled = text.isNotBlank()) {
-                scope.launch {
-                    if (!state.online) { err = "离线：草稿已保存，联网后再提交"; return@launch }
-                    runCatching { state.translationAi.critique(source, text, 1) }.onSuccess { raw ->
-                        val vc = CritiqueValidator.validate(raw, source, text); session.submitFirst(text, vc); round = 1; err = null
-                        state.record(EventType.TRANSLATION_SUBMIT, uid, article.id, article.isDemo, vc.overall == Verdict.CORRECT, first = true)
-                    }.onFailure { err = "批改失败：" + (it.message ?: "") + "（草稿已保存）" }
-                }
-            }
+            0 -> YButton(if (busy) "批改中…" else "提交初译", Modifier.fillMaxWidth(), enabled = text.isNotBlank() && !busy && canGrade, loading = busy) { grade(1) }
             else -> {
                 val f = session.first
                 if (f != null && cmp == null) {
                     SectionTitle(when (f.overall) { Verdict.CORRECT -> "意思准确，直接通过"; Verdict.POLISH_OPTIONAL -> "意思没错，可选润色"; else -> "有实质误译，请改译" })
+                    gradedBy?.let { Caption(it) }
                     if (f.rejected > 0) YCard(padding = 12.dp) { Row(verticalAlignment = Alignment.CenterVertically) { Pill("防泄题", Tone.STRONG); Spacer(Modifier.width(8.dp)); Text("已拦截 ${f.rejected} 条可能含答案的模型反馈", style = MaterialTheme.typography.bodySmall) } }
                     if (round == 1) ModeHint("防剧透：先改再看参考", "第一轮只标出错误的位置与类型，不给参考译文；你改译后才显示参考译文对照，避免直接抄答案。")
                     f.issues.forEach { iss -> IssueRow(iss, session, tick) { tick++ } }
                 if (f.issues.any { it.verdict == Verdict.SUBSTANTIVE_ERROR }) QuietButton("按错因再练（到「练习」页开始）", Modifier.fillMaxWidth()) {
                     state.retryIssues.value = state.retryIssues.value + f.issues.filter { it.verdict == Verdict.SUBSTANTIVE_ERROR && !it.disputed }.map { Triple(it, source, text) } }
-                    PrimaryButton(if (f.overall == Verdict.CORRECT) "完成并查看参考" else "提交改译", Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                        scope.launch { runCatching {
-                            val raw = state.translationAi.critique(source, text, 2)
-                            cmp = session.submitRevision(text, CritiqueValidator.validate(raw, source, text), state.translationAi.reference(source))
-                            state.markDone(key)
-                        }.onFailure { err = "批改失败：" + (it.message ?: "") } }
-                    }
+                    YButton(if (busy) "批改中…" else if (f.overall == Verdict.CORRECT) "完成并查看参考" else "提交改译", Modifier.fillMaxWidth().padding(top = 8.dp),
+                        enabled = text.isNotBlank() && !busy && canGrade, loading = busy) { grade(2) }
                 }
                 cmp?.let { r ->
                     SectionTitle("两稿对照")
@@ -513,7 +541,7 @@ fun IssueRow(iss: Issue, session: TranslationSession, tick: Int, onChange: () ->
     val c = LocalYejian.current
     var disputed by remember(iss.id, tick) { mutableStateOf(false) }
     Column(Modifier.padding(vertical = 8.dp)) {
-        Text("原文「${iss.sourceSpan}」" + if (iss.draftSpan.isNotEmpty()) " ↔ 译文「${iss.draftSpan}」" else " · 未译出", style = MaterialTheme.typography.bodyLarge)
+        Text("原文「${iss.sourceSpan}」" + if (iss.draftSpan.isNotEmpty()) " ↔ 译文「${iss.draftSpan}」" else if (iss.errorType == ErrorType.OMISSION) " · 未译出" else "", style = MaterialTheme.typography.bodyLarge)
         if (iss.verdict == Verdict.SUBSTANTIVE_ERROR) Warn(iss.hint) else Caption(iss.hint)
         TextButton({ session.dispute(iss.id); disputed = true; onChange() }, enabled = !disputed) { Text(if (disputed) "已质疑，不计错" else "质疑批改", color = c.text2) }
     }

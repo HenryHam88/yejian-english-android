@@ -49,7 +49,7 @@ private val BtnShape = RoundedCornerShape(12.dp)
 private val BtnLabel = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.1.sp, lineHeight = 20.sp)
 
 @Composable
-fun YButton(text: String, modifier: Modifier = Modifier, kind: ButtonKind = ButtonKind.PRIMARY, enabled: Boolean = true, icon: ImageVector? = null, compact: Boolean = false, onClick: () -> Unit) {
+fun YButton(text: String, modifier: Modifier = Modifier, kind: ButtonKind = ButtonKind.PRIMARY, enabled: Boolean = true, icon: ImageVector? = null, compact: Boolean = false, loading: Boolean = false, onClick: () -> Unit) {
     val c = LocalYejian.current
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
@@ -60,12 +60,13 @@ fun YButton(text: String, modifier: Modifier = Modifier, kind: ButtonKind = Butt
         ButtonKind.GHOST -> Triple(if (pressed) c.track else Color.Transparent, c.text, Color.Transparent)
         ButtonKind.DESTRUCTIVE -> Triple(if (pressed) c.danger.copy(alpha = 0.88f) else c.danger, Color.White, Color.Transparent)
     }
-    Row(modifier.graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (enabled) 1f else 0.38f }
+    Row(modifier.graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (enabled) 1f else if (loading) 0.72f else 0.38f }
         .heightIn(min = 48.dp).clip(BtnShape).background(bg).border(1.dp, border, BtnShape)
         .clickable(src, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = if (compact) 14.dp else 20.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-        if (icon != null) { Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp)); if (text.isNotEmpty()) Spacer(Modifier.width(6.dp)) }
+        if (loading) { androidx.compose.material3.CircularProgressIndicator(Modifier.size(16.dp), color = fg, strokeWidth = 2.dp); if (text.isNotEmpty()) Spacer(Modifier.width(8.dp)) }
+        else if (icon != null) { Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp)); if (text.isNotEmpty()) Spacer(Modifier.width(6.dp)) }
         if (text.isNotEmpty()) Text(text, color = fg, style = BtnLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

@@ -60,12 +60,16 @@ object CritiqueValidator {
             else Issue("i$i", v, it.sourceSpan, it.draftSpan, et, hint)
         }
         val overallRaw = runCatching { Verdict.valueOf(raw.overall) }.getOrNull()
+        // 模型判了「有实质误译」但条目都被拦截（引文对不上 / 疑似泄题）：仍按误译处理，给一条只引用原文的通用提示，绝不改判为通过。
+        val all = if (issues.none { it.verdict == Verdict.SUBSTANTIVE_ERROR } && overallRaw == Verdict.SUBSTANTIVE_ERROR && source.isNotBlank())
+            issues + Issue("i_overall", Verdict.SUBSTANTIVE_ERROR, source.trim(), "", ErrorType.MEANING, HintCatalog.hints.getValue("H_MEANING_SHIFT"))
+        else issues
         val overall = when {
-            issues.any { it.verdict == Verdict.SUBSTANTIVE_ERROR } -> Verdict.SUBSTANTIVE_ERROR
-            issues.isNotEmpty() -> Verdict.POLISH_OPTIONAL
-            else -> if (overallRaw == Verdict.SUBSTANTIVE_ERROR) Verdict.CORRECT.also { rejected++ } else Verdict.CORRECT
+            all.any { it.verdict == Verdict.SUBSTANTIVE_ERROR } -> Verdict.SUBSTANTIVE_ERROR
+            all.isNotEmpty() -> Verdict.POLISH_OPTIONAL
+            else -> Verdict.CORRECT
         }
-        return ValidatedCritique(overall, issues, rejected)
+        return ValidatedCritique(overall, all, rejected)
     }
 }
 

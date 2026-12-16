@@ -306,7 +306,25 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     /** 联网资料：AI 联网搜索开启时走搜索链；深度搜索再读取前两条结果的网页正文。 */
     suspend fun webContextFor(query: String): app.yejian.english.ai.web.WebContext? = if (!aiBook.data.webSearch) null
         else app.yejian.english.ai.web.WebAugment.gather(query, aiBook.webMode == "deep", { q, n -> webSearch(q, n) }, { u -> webFetch(u) })
+    /** 本地测试替身：只在「开发与测试」里开了模拟（模式不是 NORMAL）时用于翻译批改，并明确标注为模拟。 */
     val translationAi = FakeTranslationAi()
+    // ===== 翻译批改（「翻译」页的初译 / 改译）：用「翻译批改」用途的模型（默认跟随通用文本），真实请求，不再本地假装通过 =====
+    fun translateCheckSimulated(): Boolean = translationAi.mode != FakeMode.NORMAL
+    /** 只看配置（不读密钥），界面用来决定是否显示「还没配置翻译批改模型」。 */
+    fun translateCheckConfigured(): Boolean = aiBook.resolved(app.yejian.english.ai.config.AiUse.TRANSLATE_CHECK).let { it.providerId != null && it.model.isNotEmpty() }
+    fun translateCheckLabel(): String { val r = aiBook.resolved(app.yejian.english.ai.config.AiUse.TRANSLATE_CHECK); return aiBook.providerById(r.providerId)?.labelOf(r.model) ?: r.model }
+    /** 「翻译批改」实际用的模型（没配置时为 null）。会取密钥，请在后台线程调用。 */
+    fun translateCheckModel(): app.yejian.english.ai.CheckModel? {
+        val u = app.yejian.english.ai.config.AiUse.TRANSLATE_CHECK
+        val r = aiBook.resolved(u); val p = aiBook.providerById(r.providerId) ?: return null
+        if (r.model.isEmpty()) return null
+        return app.yejian.english.ai.CheckModel(app.yejian.english.ai.ConfiguredSenseAi.Target(r.baseUrl, providerKey(p.id), r.model, r.kind, aiBook.reasoningOf(u), false),
+            p.id, aiBook.concurrencyOf(p.id, r.model), p.labelOf(r.model))
+    }
+    val translationChecker = app.yejian.english.ai.TranslationChecker(
+        model = { kotlinx.coroutines.withContext(app.yejian.english.ai.AiDispatch.io) { translateCheckModel() } },
+        simulate = { if (translateCheckSimulated()) translationAi else null },
+        persist = { k, v -> viewModelScope.launch { repo.putKv(k, v) } })
     val rankAi = FakeRankAi()
     /** 「AI 重点」：配置了通用文本模型时由真实模型挑选；没配置时为空（不再用本地规则冒充 AI）。返回候选 key。 */
     suspend fun rankFocus(cands: List<Candidate>, text: String): List<String> {
@@ -419,6 +437,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         kv["ui:space"]?.let { selectedSpace.value = it }
         kv["auto_sense"]?.toBooleanStrictOrNull()?.let { autoSense.value = it }
         translations.value = kv.filterKeys { it.startsWith("trans:") }.mapNotNull { (k, v) -> runCatching { k.removePrefix("trans:") to kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v).map { it.ifBlank { null } } }.getOrNull() }.toMap()
+        translationChecker.preload(kv.filterKeys { it.startsWith(app.yejian.english.ai.TranslationChecker.PREFIX) || it.startsWith(app.yejian.english.ai.TranslationChecker.REF_PREFIX) })
         lookup.preload(kv.filterKeys { it.startsWith(SenseCache.PREFIX) }.mapNotNull { (k, v) -> val key = SenseCache.parse(k) ?: return@mapNotNull null
             runCatching { key to kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.domain.ai.AiSenseResult.serializer(), v) }.getOrNull() }.toMap())
         refreshSpaces()

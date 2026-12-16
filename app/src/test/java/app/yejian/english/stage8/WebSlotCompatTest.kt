@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 
 class WebSlotCompatTest {
     @Test fun settingsListsOnlyRealModelSlots() {
-        assertEquals(listOf(AiUse.TEXT, AiUse.VISION, AiUse.IMAGE), AiUse.visible)
+        assertEquals(listOf(AiUse.TEXT, AiUse.TRANSLATE_CHECK, AiUse.VISION, AiUse.IMAGE), AiUse.visible)
         assertFalse(AiUse.WEB in AiUse.visible)
     }
     @Test fun oldSavedWebAssignmentStillLoads() {
@@ -17,6 +17,6 @@ class WebSlotCompatTest {
         val back = AiBook.decode(AiBook.encode(b))
         assertEquals("deepseek-search", back.resolved(AiUse.WEB).model)
         assertEquals("deepseek-flash", back.resolved(AiUse.TEXT).model)
-        assertEquals(1, AiUse.visible.count { back.resolved(it).model.isNotEmpty() && it != AiUse.VISION && it != AiUse.IMAGE })
+        assertEquals(1, AiUse.visible.count { back.resolved(it).model.isNotEmpty() && it != AiUse.VISION && it != AiUse.IMAGE && it != AiUse.TRANSLATE_CHECK })
     }
 }

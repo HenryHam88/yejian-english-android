@@ -23,6 +23,19 @@ object Concurrency {
     fun key(providerId: String, modelId: String) = providerId + "|" + modelId
 }
 
+/**
+ * 每个模型一把共享的 Semaphore（键：服务商 id|模型 id），许可数 = 该模型的并发设置（1–1000）。
+ * 同一个模型被多个功能同时调用（例如翻译批改 + 语境义）时也不会超出用户设定的并发；改了并发数后下一次取用即按新值。
+ */
+object ModelGates {
+    private val gates = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Semaphore>>()
+    fun of(key: String, concurrency: Int): Semaphore { val n = Concurrency.clamp(concurrency)
+        return gates.compute(key) { _, old -> if (old != null && old.first == n) old else n to Semaphore(n) }!!.second }
+    /** 在该模型的并发许可内执行（每次重试单独占许可，退避等待期间不占位）。 */
+    suspend fun <T> run(key: String, concurrency: Int, policy: RetryPolicy = RetryPolicy(), block: suspend () -> T): T =
+        policy.run { of(key, concurrency).withPermit { block() } }
+}
+
 /** HTTP 失败（带状态码与 Retry-After），供退避重试判断。code = 0 表示网络不通。 */
 class AiHttpException(val code: Int, message: String, val retryAfterMs: Long? = null) : IllegalStateException(message)
 

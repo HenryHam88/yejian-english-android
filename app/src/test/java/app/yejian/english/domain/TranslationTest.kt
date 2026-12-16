@@ -39,7 +39,9 @@ class TranslationTest {
         // fabricated quote not in source => rejected
         val bad = RawCritique("SUBSTANTIVE_ERROR", listOf(RawCritiqueItem("SUBSTANTIVE_ERROR", "the mayor", "城市", "MEANING", "H_MEANING_SHIFT")))
         val vb = CritiqueValidator.validate(bad, src, draft)
-        assertEquals(Verdict.CORRECT, vb.overall); assertEquals(2, vb.rejected)
+        // 引文对不上的条目被拦截，但模型判的「实质误译」不会被改判为通过
+        assertEquals(Verdict.SUBSTANTIVE_ERROR, vb.overall); assertEquals(1, vb.rejected)
+        assertTrue(vb.issues.single().draftSpan.isEmpty()); assertEquals(src, vb.issues.single().sourceSpan)
     }
     @Test fun twoRoundsCompareAndDispute() = runTest {
         val ai = FakeTranslationAi()

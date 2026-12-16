@@ -155,9 +155,11 @@ object ChatRequest {
         addJsonObject { put("type", "image_url"); putJsonObject("image_url") { put("url", "data:image/png;base64,$pngBase64") } } } } }
 }
 
-/** 本 App 的功能：通用文本是主模型（不能为空）；视觉 / 联网 / 生图可以跟随它。OCR 单独用 DeepSeek OCR。 */
+/** 本 App 的功能：通用文本是主模型（不能为空）；视觉 / 翻译批改 / 联网可以跟随它。OCR 单独用 DeepSeek OCR。 */
 enum class AiUse(val cap: Capability, val title: String, val intro: String, val canFollow: Boolean) {
-    TEXT(Capability.TEXT, "通用文本", "点词补义、制卡、翻译批改、出题。", false),
+    TEXT(Capability.TEXT, "通用文本", "点词补义、制卡、出题。", false),
+    /** 「翻译」页批改你的初译 / 改译。默认跟随通用文本；旧版保存的配置里没有这一项 → 跟随通用文本。 */
+    TRANSLATE_CHECK(Capability.TEXT, "翻译批改", "批改你在「翻译」页写的初译和改译，标出误译、漏译的位置（不直接给答案）。默认跟随通用文本模型。", true),
     VISION(Capability.VISION, "视觉理解", "看图、版面理解。默认跟随通用文本模型（需要模型能看图）。", true),
     WEB(Capability.WEB, "联网", "需要上网查资料时用的模型（例如 deepseek-flash 或服务商提供的联网模型）。默认跟随通用文本模型。", true),
     IMAGE(Capability.IMAGE, "生图", "生成配图（images/generations）。需要单独选一个生图模型。", false);
