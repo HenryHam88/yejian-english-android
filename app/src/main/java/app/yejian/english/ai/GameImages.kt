@@ -261,6 +261,17 @@ class ImageCache(val dir: File, private val transcode: (ByteArray) -> ByteArray 
         meta(w.key).writeText(GameJson.json.encodeToString(CachedImage.serializer(), c)); index[w.key] = c; return c
     }
     fun bytes(key: String): ByteArray? = file(key).takeIf { it.exists() }?.readBytes()
+    fun get(key: String): CachedImage? = index[key]
+    /** v1.0.20：只转码不存（相册选图 / 重新生成的图先去对比页）。 */
+    fun transcodeOnly(raw: ByteArray): ByteArray = transcode(raw)
+    /** v1.0.20：存一张已经处理好的图（配图包导入 / 对比后换新 / 回收站恢复），原样写入不再转码；立刻算「已有图」，不会再发生图请求。 */
+    fun putStored(w: GameWord, data: ByteArray, now: Long = System.currentTimeMillis()): CachedImage = synchronized(this) {
+        dir.mkdirs()
+        val tmp = File(dir, name(w.key) + ".tmp"); tmp.writeBytes(data); val f = file(w.key); if (f.exists()) f.delete()
+        if (!tmp.renameTo(f)) { tmp.copyTo(f, true); tmp.delete() }
+        val c = CachedImage(w.key, w.word, w.zh, w.pos, now, data.size.toLong(), w.example, GameMeanings.missing(w.zh))
+        meta(w.key).writeText(GameJson.json.encodeToString(CachedImage.serializer(), c)); index[w.key] = c; c
+    }
     fun delete(key: String) { file(key).delete(); meta(key).delete(); index.remove(key) }
     fun clear() { dir.listFiles()?.forEach { it.delete() }; index.clear() }
     fun all(): List<CachedImage> = index.values.sortedByDescending { it.at }
@@ -383,6 +394,16 @@ class GameImageService(
         return drawOnce(w, m, generatorOf(m)).map { }
     }
     fun keyOf(w: GameWord) = GameText.key(w.word, w.zh)
+
+    /** v1.0.20「重新生成」：画一张新图但先不存（交给对比页决定换不换）。 */
+    suspend fun drawPreview(w: GameWord): Result<ByteArray> {
+        val m = withContext(AiDispatch.io) { runCatching { imageModel() }.getOrNull() } ?: return Result.failure(IllegalStateException("还没配置生图模型"))
+        val gen = generatorOf(m)
+        return try {
+            val raw = ModelGates.run(m.gateKey, m.concurrency, policy) { requests.incrementAndGet(); gen.generate(prompt(w)) }
+            Result.success(withContext(AiDispatch.io) { cache.transcodeOnly(raw) })
+        } catch (e: CancellationException) { throw e } catch (e: Throwable) { Result.failure(e) }
+    }
 
     // ———— 「用新提示词重画」（单词配图页） ————
     data class RedrawProgress(val running: Boolean = false, val done: Int = 0, val total: Int = 0, val replaced: Int = 0,

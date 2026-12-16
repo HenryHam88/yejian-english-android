@@ -1,0 +1,6 @@
+v1.0.20 配图包画质测量（WebP 质量 80，长边 512px；App 本机存图为 320px WebP 质量 82）
+apple-flat.png：原图 65 KB → 本机 320px 6 KB · 导出 512px 11 KB
+rainbow-flat.png：原图 74 KB → 本机 320px 8 KB · 导出 512px 11 KB
+cat-flat.png：原图 55 KB → 本机 320px 5 KB · 导出 512px 11 KB
+apple-photo.jpg：原图 223 KB → 本机 320px 15 KB · 导出 512px 21 KB
+平均：本机 320px 8.8 KB/张，导出 512px 13.9 KB/张；1 万张约 86 MB（320px）/ 136 MB（512px）

@@ -28,6 +28,11 @@ sealed interface GameScreen {
     data object Lists : GameScreen
     data object Gallery : GameScreen
     data object History : GameScreen
+    /** v1.0.20 配图包导出 / 导入、对比换图、回收站。 */
+    data object PackExport : GameScreen
+    data object PackImport : GameScreen
+    data object PackCompare : GameScreen
+    data object Recycle : GameScreen
 }
 
 /**
@@ -95,6 +100,8 @@ class GameCenter(
     val playing = MutableStateFlow<PlayRequest?>(null)
     val subPage = MutableStateFlow(false)
     val screen = MutableStateFlow<GameScreen>(GameScreen.Hub)
+    /** 对比页做完回到哪一页。 */
+    val compareBack = MutableStateFlow<GameScreen>(GameScreen.Gallery)
     fun go(s: GameScreen) { screen.value = s; subPage.value = s != GameScreen.Hub }
 
     /** preload 完成后为 true（之前的改动会被存储里的数据覆盖，界面在这之前只读）。 */

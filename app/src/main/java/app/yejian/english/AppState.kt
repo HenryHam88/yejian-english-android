@@ -515,6 +515,13 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                 if (lookup.prefetch(seg.id, versionNo, seg.text, local)) n++ } } }
     // ===== 单词拼写游戏 =====
     val gameImageCache = app.yejian.english.ai.ImageCache(java.io.File(ctx.filesDir, "game-images")) { app.yejian.english.data.GameImageCodec.transcode(it) }
+    /** v1.0.20 配图包导出 / 导入、回收站、备选图、对比换图。 */
+    val imagePacks: app.yejian.english.ai.pack.ImagePacks by lazy {
+        app.yejian.english.ai.pack.ImagePacks(gameImageCache, ctx.filesDir, ctx.cacheDir, BuildConfig.VERSION_NAME, styleInfo = {
+            val v = prompts.active(app.yejian.english.domain.prompts.PromptTask.GAME_IMAGE_STYLE)
+            (if (v.builtin) "内置" else v.name.ifBlank { "我的提示词" }) to ("GAME_IMAGE_STYLE@v" + v.version + if (v.builtin) "-builtin" else "")
+        }, compress = { app.yejian.english.data.GameImageCodec.compressForPack(it) }, dims = { app.yejian.english.data.GameImageCodec.dims(it) })
+    }
     val game = app.yejian.english.game.GameCenter(viewModelScope, { k, v -> repo.putKv(k, v) },
         app.yejian.english.ai.GameImageService(gameImageCache, { gameImageModel() }, viewModelScope),
         app.yejian.english.ai.DepictabilityChecker({ kotlinx.coroutines.withContext(app.yejian.english.ai.AiDispatch.io) { gameTextModel() } }),

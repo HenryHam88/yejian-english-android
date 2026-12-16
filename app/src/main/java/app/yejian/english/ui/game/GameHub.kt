@@ -61,6 +61,10 @@ fun GameTab(state: AppState) {
         GameScreen.Lists -> ListsScreen(state)
         GameScreen.Gallery -> GalleryScreen(state)
         GameScreen.History -> HistoryScreen(state)
+        GameScreen.PackExport -> PackExportScreen(state)
+        GameScreen.PackImport -> PackImportScreen(state)
+        GameScreen.PackCompare -> PackCompareScreen(state)
+        GameScreen.Recycle -> RecycleScreen(state)
     }
 }
 
@@ -652,16 +656,25 @@ fun GalleryScreen(state: AppState) {
     val c = LocalYejian.current
     var ver by remember { mutableIntStateOf(0) }
     val prog by state.game.images.progress.collectAsState()
-    val items = remember(ver, prog.done) { state.gameImageCache.all() }
+    val packVer by state.imagePacks.version.collectAsState()
+    val items = remember(ver, prog.done, packVer) { state.gameImageCache.all() }
+    val recycled by produceState(0, packVer, ver) { value = withContext(Dispatchers.IO) { state.imagePacks.recycle.list().size } }
     var sel by remember { mutableStateOf<CachedImage?>(null) }
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
     var clearAll by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    GameSubPage("单词配图", { state.game.go(GameScreen.Hub) }, "每个词按「拼写 + 中文义项」各存一张，永久保存在本机，不进备份。点图可以重画或删除。") {
+    Box(Modifier.fillMaxSize()) {
+    GameSubPage("单词配图", { state.game.go(GameScreen.Hub) }, "每个词按「拼写 + 中文义项」各存一张，永久保存在本机，不进备份。点图可以从相册换图、重新生成或删除；也可以导出成配图包分享，或导入别人的配图包。") {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Caption(items.size.toString() + " 张 · 占用 " + fmtBytes(state.gameImageCache.totalBytes()), Modifier.weight(1f))
             if (items.isNotEmpty()) YButton("全部清空", kind = ButtonKind.SECONDARY, compact = true) { clearAll = true }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            YButton("导出配图包", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true, enabled = items.isNotEmpty()) { state.game.go(GameScreen.PackExport) }
+            YButton("导入配图包", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { state.game.go(GameScreen.PackImport) }
+            YButton("回收站" + (if (recycled > 0) " " + recycled else ""), kind = ButtonKind.SECONDARY, compact = true) { state.game.go(GameScreen.Recycle) }
         }
         if (prog.running) Caption(prog.label + " · 后台进行中", Modifier.padding(top = 4.dp))
         val pst by state.game.prep.state.collectAsState()
@@ -690,20 +703,8 @@ fun GalleryScreen(state: AppState) {
             items(items, key = { it.key + "@" + it.at }) { im -> CachedThumb(state, im) { sel = im; err = null } }
         }
     }
-    sel?.let { im -> AlertDialog(onDismissRequest = { if (!busy) sel = null }, title = { Text(im.word + " · " + im.zh.take(16)) },
-        text = { Column { CachedThumb(state, im, big = true) {}
-            if (err != null) Text(err!!, color = c.warn, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp)) } },
-        confirmButton = { Column(horizontalAlignment = Alignment.End) {
-            YButton(if (busy) "重画中…" else "用新提示词重画", kind = ButtonKind.PRIMARY, compact = true, enabled = !busy) {
-                busy = true; scope.launch { val w = withContext(Dispatchers.IO) { state.game.redrawWord(im) }
-                    val r = state.game.images.redrawOne(w) { state.game.ensureBriefs(it) }; busy = false
-                    ver++; if (r.isSuccess) sel = null else err = "没画成，旧图保留：" + (r.exceptionOrNull()?.message ?: "未知错误") } }
-            Spacer(Modifier.height(6.dp))
-            YButton("重画", kind = ButtonKind.SECONDARY, compact = true, enabled = !busy) {
-            busy = true; scope.launch { val r = state.game.images.regenerate(state.game.redrawWord(im)); busy = false
-                ver++; if (r.isSuccess) sel = null else err = "没画成：" + (r.exceptionOrNull()?.message ?: "未知错误") } } } },
-        dismissButton = { YButton("删除", kind = ButtonKind.SECONDARY, compact = true, enabled = !busy) {
-            scope.launch { withContext(Dispatchers.IO) { state.gameImageCache.delete(im.key) }; ver++; sel = null } } }, containerColor = c.surface) }
+    sel?.let { im -> ImageActionSheet(state, im, onDismiss = { sel = null }, onChanged = { ver++ }) }
+    }
     if (clearAll) AlertDialog(onDismissRequest = { clearAll = false }, title = { Text("清空全部配图？") },
         text = { Text("删掉 " + items.size + " 张图（" + fmtBytes(state.gameImageCache.totalBytes()) + "）。以后需要时会重新画，要再花 Token。") },
         confirmButton = { YButton("清空", kind = ButtonKind.DESTRUCTIVE, compact = true) { scope.launch { withContext(Dispatchers.IO) { state.gameImageCache.clear() }; ver++; clearAll = false } } },

@@ -18,6 +18,29 @@ object GameImageCodec {
         bmp.compress(fmt, 82, out); bmp.recycle()
         return out.toByteArray()
     }
+    /**
+     * v1.0.20 配图包「压缩（推荐）」：长边缩到 512px 以内、WebP 质量 80（只作用于导出的副本）。
+     * 本来就是不超过 512px 的 WebP（App 存的图都是 320px WebP）就原样用，不再二次压缩、不放大。
+     */
+    fun compressForPack(raw: ByteArray, max: Int = 512, quality: Int = 80): ByteArray {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, o)
+        if (o.outWidth <= 0 || o.outHeight <= 0) throw IllegalStateException("图片格式不支持")
+        val isWebp = raw.size > 12 && raw[8] == 'W'.code.toByte() && raw[9] == 'E'.code.toByte() && raw[10] == 'B'.code.toByte() && raw[11] == 'P'.code.toByte()
+        if (isWebp && maxOf(o.outWidth, o.outHeight) <= max) return raw
+        var sample = 1; while (maxOf(o.outWidth, o.outHeight) / (sample * 2) >= max) sample *= 2
+        val b = BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: throw IllegalStateException("图片格式不支持")
+        val long = maxOf(b.width, b.height)
+        val s = if (long > max) Bitmap.createScaledBitmap(b, (b.width * max.toFloat() / long).toInt().coerceAtLeast(1), (b.height * max.toFloat() / long).toInt().coerceAtLeast(1), true).also { if (it !== b) b.recycle() } else b
+        val out = ByteArrayOutputStream()
+        @Suppress("DEPRECATION")
+        val fmt = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
+        s.compress(fmt, quality, out); s.recycle()
+        return out.toByteArray()
+    }
+    /** 图片宽高（不解码像素）。 */
+    fun dims(raw: ByteArray): IntArray { val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(raw, 0, raw.size, o); return intArrayOf(o.outWidth.coerceAtLeast(0), o.outHeight.coerceAtLeast(0)) }
+
     /** 开局前：从缓存读出、缩到卡片尺寸、解码成 ImageBitmap（玩的时候不再读文件）。 */
     fun decodeForCard(bytes: ByteArray, sizePx: Int): ImageBitmap? = decodeScaled(bytes, sizePx)?.asImageBitmap()
 
