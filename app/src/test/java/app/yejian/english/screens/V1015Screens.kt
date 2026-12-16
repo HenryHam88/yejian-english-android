@@ -107,7 +107,7 @@ class V1015Screens {
         s.ttsCache.put("apple", TtsModel("https://api.deepseek.com", "k", "tts", "p", "deepseek", "stella", 1), ByteArray(48_000))
         s.ttsCache.put("river", TtsModel("https://api.deepseek.com", "k", "tts", "p", "deepseek", "stella", 1), ByteArray(36_000))
         shoot("v1015-voice-cache", dark) { SettingsScreen(s) }
-        rule.onNodeWithText("语音缓存").performScrollTo().performClick(); rule.waitForIdle()
+        rule.onNodeWithText("语音").performScrollTo().performClick(); rule.waitForIdle()
         save("v1015-voice-cache", dark)
     }
     @Test fun cacheDark() = cache(true)

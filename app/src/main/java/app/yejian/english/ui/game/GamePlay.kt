@@ -199,6 +199,12 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
     val renderer = remember(e, dark) { GameRenderer(e, pal, density.density, density.fontScale * density.density, bitmaps) }
     SideEffect { GamePerf.playCompositions++ }
     val frame = remember { mutableLongStateOf(0L) }
+    // v1.0.21：提示 / 读音按钮的反馈
+    var hintAfford by remember { mutableStateOf(true) }
+    var pillNote by remember { mutableStateOf<String?>(null) }
+    var pillNoteSeq by remember { mutableIntStateOf(0) }
+    fun note(t: String) { pillNote = t; pillNoteSeq++ }
+    LaunchedEffect(pillNoteSeq) { if (pillNote != null) { delay(1800); pillNote = null } }
     var level by remember(e) { mutableIntStateOf(e.level) }
     var secLeft by remember(e) { mutableIntStateOf(if (e.s.timer == TimerMode.COUNTDOWN) e.timeLeft.toInt() else -1) }
     var paused by remember(e) { mutableStateOf(e.paused) }
@@ -230,6 +236,9 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
                 if (renderer.warmFrames <= 0 || last >= 0) last = t
                 frame.longValue = t
             }
+            // v1.0.21：分数跨过提示价格时才重组一次（按钮变灰 / 恢复）
+            val afford = e.score >= e.s.buyHintCost
+            if (afford != hintAfford) hintAfford = afford
             if (e.evCorrect != cCorrect) { cCorrect = e.evCorrect; if (prefs.sound) sfx.play(GameSfx.Sfx.CORRECT); if (prefs.haptics) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
             if (e.evWrong != cWrong) { cWrong = e.evWrong; if (prefs.sound) sfx.play(GameSfx.Sfx.WRONG)
                 if (prefs.haptics) view.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS)
@@ -265,10 +274,20 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 InputBox(e, pal, frame, edit, Modifier.weight(1f), autoFocus = autoRun)
                 if (e.s.buyHint) { Spacer(Modifier.width(8.dp))
-                    SmallPill("提示 −" + e.s.buyHintCost, pal) { e.buyHint() } }
+                    SmallPill("提示 −" + e.s.buyHintCost, pal, dim = !hintAfford) {
+                        when (e.buyHintResult()) {
+                            GameEngine.HintResult.OK -> pillNote = null
+                            GameEngine.HintResult.SCORE -> note("分数不够")
+                            GameEngine.HintResult.NO_CARD -> note("现在没有卡片")
+                            GameEngine.HintResult.MAX -> note("已经提示到倒数第二个字母")
+                            GameEngine.HintResult.OFF -> note("现在不能用提示")
+                        } } }
                 if (e.s.hintSpeak) { Spacer(Modifier.width(6.dp))
-                    SmallPill("读音", pal) { e.mostUrgent()?.let { w -> state.speak(w.word) } } }
+                    SmallPill("读音", pal) {
+                        val c = e.mostUrgentCard()
+                        if (c == null) note("现在没有卡片") else { e.markSpoken(c); state.speakGame(e.words[c.word].word) { msg -> note(msg) } } } }
             }
+            pillNote?.let { Text(it, color = Color(pal.soft), fontSize = 12.sp, modifier = Modifier.padding(start = 20.dp, bottom = 4.dp)) }
             if (fakeIme != null) Box(Modifier.fillMaxWidth().height(fakeIme).background(Color(if (dark) 0xFF1C1C1A.toInt() else 0xFFECEAE4.toInt())), contentAlignment = Alignment.Center) {
                 Text("系统输入法（英文键盘，已关闭联想与纠错）", color = Color(pal.mut2), style = MaterialTheme.typography.bodyMedium) }
         }
@@ -285,12 +304,12 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
     }
 }
 
-@Composable private fun SmallPill(label: String, pal: GamePalette, onClick: () -> Unit) {
+@Composable private fun SmallPill(label: String, pal: GamePalette, dim: Boolean = false, onClick: () -> Unit) {
     val shape = RoundedCornerShape(999.dp)
     Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
         Box(Modifier.clip(shape).background(Color(pal.card)).border(1.dp, Color(pal.inputBorder), shape)
             .clickableNoRipple(onClick).padding(horizontal = 12.dp, vertical = 9.dp)) {
-            Text(label, color = Color(pal.soft), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            Text(label, color = Color(if (dim) pal.mut2 else pal.soft), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         }
     }
 }

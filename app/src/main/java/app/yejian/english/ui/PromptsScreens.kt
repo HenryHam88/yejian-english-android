@@ -53,7 +53,11 @@ private fun PromptTaskEditor(state: AppState, t: PromptTask, selIds: MutableMap<
     val sel = customs.firstOrNull { it.id == selId }
     if (selId.isNotEmpty() && sel == null) selIds[t] = ""
     val latest = sel?.versions?.lastOrNull()
-    val baseText = latest?.text ?: (if (active.builtin) active.text else pc.builtin(t).text)
+    val IPT = app.yejian.english.domain.game.ImagePromptTemplate
+    val rawBase = latest?.text ?: (if (active.builtin) active.text else pc.builtin(t).text)
+    // v1.0.21：生图提示词——旧版只写画风的版本展开成完整模板显示（保存后成为完整模板）
+    val baseText = if (t == PromptTask.GAME_IMAGE_STYLE) IPT.editable(rawBase) else rawBase
+    val legacyStyleOnly = t == PromptTask.GAME_IMAGE_STYLE && latest != null && latest.text.isNotBlank() && !IPT.isTemplate(latest.text)
     var tf by remember(selId) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(baseText)) }
     val text = tf.text
     var note by NoteVar(notes, t)
@@ -64,6 +68,17 @@ private fun PromptTaskEditor(state: AppState, t: PromptTask, selIds: MutableMap<
     PageTitle(t.zh)
     Caption("当前生效：" + if (active.builtin) "内置" else (active.name.ifBlank { "我的提示词" } + " · v" + active.version))
     if (t.required.isNotEmpty()) Caption("必需变量：" + t.required.sorted().joinToString("、") { "{{" + it + "}}" })
+    if (t == PromptTask.GAME_IMAGE_STYLE) Caption("必需变量：{{word}} 或 {{sense}}（至少一个）")
+    if (legacyStyleOnly) Caption("这个版本原来只写了画风，下面已展开成完整的生图提示词（画风放在开头）。" + (if (sel != null && !active.builtin && active.promptId == sel.id) "它正在用于配图，内容和以前一样。" else "保存为新版本后会存成完整模板。"))
+    // v1.0.21：配图画风——保存了自定义版本但没启用时说清楚（保存不等于启用；启用前要先试运行通过）
+    if (t == PromptTask.GAME_IMAGE_STYLE) {
+        val customsAll = customs.flatMap { it.versions }.sortedByDescending { it.version }
+        val newest = customsAll.firstOrNull()
+        if (newest != null && newest.version != active.version && (active.builtin || newest.version > active.version)) {
+            Warn("已保存 v" + newest.version + "，但还没启用：现在配图仍用「" + (if (active.builtin) "内置" else active.name.ifBlank { "我的提示词" } + " · v" + active.version) + "」画风。" +
+                (if (newest.validated) "点下面「启用」（旧版本在版本列表里点「启用此版本」）后才会生效。" else "先选中它，点「试运行（替身）」，再点「启用」，之后才会生效。"))
+        } else if (!active.builtin) Caption("配图正在使用这个自定义画风。已有的图不会自动变，要在「单词配图」里重新生成或「用新提示词重画全部」。")
+    }
 
     SectionTitle("我的提示词")
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -96,11 +111,12 @@ private fun PromptTaskEditor(state: AppState, t: PromptTask, selIds: MutableMap<
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Style.entries.forEach { s -> FilterChip(style == s, { style = s }, { Text(s.zh) }, Modifier.heightIn(min = 48.dp)) } }
     SectionTitle("高级")
     if (t.vars.isNotEmpty()) {
-        ModeHint("点变量插入到光标处", "只能使用白名单变量，如 {sentence}、{word}；发送前按纯文本替换，不会执行任何脚本。")
+        if (t == PromptTask.GAME_IMAGE_STYLE) ModeHint("点变量插入到光标处", "整段生图提示词都在这里，程序不会另外加内容。用单独一行「@@段名」分段：@@有画面说明 / @@无画面说明 是两种情况下发给模型的整段文字；@@画风 是 {{style}}；@@短语规则、@@形容词规则、@@动词规则、@@名词规则 按词性填进 {{pos_rule}}；@@抽象规则 填进 {{abstract_rule}}；@@动词补充 填进 {{verb_action}}；@@词性片段 填进 {{pos_clause}}；@@句末空格 / @@句末句号 填进 {{scene_end}}。@@ 行本身不会发给模型。")
+        else         ModeHint("点变量插入到光标处", "只能使用白名单变量，如 {sentence}、{word}；发送前按纯文本替换，不会执行任何脚本。")
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             t.vars.forEach { vn -> AssistChip({ val ins = "{{" + vn + "}}"; val cur = tf; val st = cur.selection.min.coerceIn(0, cur.text.length); val en = cur.selection.max.coerceIn(st, cur.text.length)
                 tf = androidx.compose.ui.text.input.TextFieldValue(cur.text.substring(0, st) + ins + cur.text.substring(en), androidx.compose.ui.text.TextRange(st + ins.length)) }, { Text("{{" + vn + "}}", fontFamily = FontFamily.Monospace) }, Modifier.heightIn(min = 48.dp)) } }
-    } else Caption("这一项没有变量：整段文字原样发给模型。")
+    } else if (t == PromptTask.GAME_DETECT) Caption("这一项没有变量。整段文字原样发给模型，程序不会另外加内容。") else Caption("整段文字原样发给模型，程序不会另外加内容。")
     OutlinedTextField(tf, { tf = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 360.dp), textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
     when (val chk = TemplateEngine.check(t, text)) {
         TemplateCheck.Ok -> TemplateEngine.missingRequired(t, text).let { miss -> if (miss.isEmpty()) Caption("校验通过") else Warn("缺少必需的变量：" + miss.sorted().joinToString("、") { "{{" + it + "}}" } + "（可以保存，补上后才能启用）") }
@@ -115,7 +131,11 @@ private fun PromptTaskEditor(state: AppState, t: PromptTask, selIds: MutableMap<
         QuietButton("恢复内置") { pc.restoreBuiltin(t); save(); note = "已恢复内置"; onChanged() } }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val lv = latest
-        QuietButton("预览" + (lv?.let { " v" + it.version } ?: "")) { note = runCatching { TemplateEngine.render(t, text, t.vars.associateWith { "‹" + it + " 示例›" }) }.getOrElse { "预览失败：" + it.message } }
+        QuietButton("预览" + (lv?.let { " v" + it.version } ?: "")) { note = runCatching {
+            if (t == PromptTask.GAME_IMAGE_STYLE) {
+                val apple = app.yejian.english.domain.game.GameWord("apple", "苹果", "n.")
+                "有画面说明时：\n" + IPT.render(text, apple, "A red apple on a wooden table.") + "\n\n无画面说明时：\n" + IPT.render(text, apple, "")
+            } else TemplateEngine.render(t, text, t.vars.associateWith { "‹" + it + " 示例›" }) }.getOrElse { "预览失败：" + it.message } }
         QuietButton("试运行（替身）") { if (lv == null) note = "先保存为新版本" else { pc.markTrialResult(t, lv.version, structureOk = TemplateEngine.check(t, lv.text) is TemplateCheck.Ok); note = "v" + lv.version + " 试运行结构合格，可启用"; save() } }
         QuietButton("启用") { note = if (lv == null) "先保存为新版本" else pc.tryActivate(t, lv.version)?.let { "不能启用：" + it } ?: run { save(); onChanged(); "已启用 v" + lv.version + "（缓存按版本隔离）" } } }
     note?.let { Caption(it) }
@@ -124,7 +144,7 @@ private fun PromptTaskEditor(state: AppState, t: PromptTask, selIds: MutableMap<
     val rows = (sel?.versions.orEmpty().sortedByDescending { it.version }) + pc.builtin(t)
     rows.forEach { pv -> Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         Caption("v" + pv.version + (if (pv.builtin) " 内置" else "") + (if (pv.validated) " · 已验证" else " · 未试运行") + (if (active.version == pv.version) " · 当前" else ""), Modifier.weight(1f))
-        TextButton({ pc.tryActivate(t, pv.version)?.let { note = "不能启用：" + it } ?: run { save(); onChanged() } }) { Text("回滚到此", color = c.text2) }
+        TextButton({ pc.tryActivate(t, pv.version)?.let { note = "不能启用：" + it } ?: run { save(); onChanged() } }) { Text(if (t == PromptTask.GAME_IMAGE_STYLE && !pv.builtin && pv.version > active.version) "启用此版本" else "回滚到此", color = c.text2) }
         if (!pv.builtin) TextButton({ pc.deleteVersion(t, pv.version); save(); onChanged() }) { Text("删除", color = c.text2) } }; Hairline() }
     Spacer(Modifier.height(32.dp))
 

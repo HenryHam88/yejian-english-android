@@ -34,6 +34,8 @@ class GameEngine(
         var spawnT = 0.0; var fall = 10f; var lane = 0
         var state = CardState.FALLING; var stateRealT = 0.0; var endProgress = 0f
         var hintFirst = false; var seq = 0L
+        /** v1.0.21：花分买提示已经显示的字母数。 */
+        var hintShown = 0
     }
 
     // ———— 布局（像素）：界面每次尺寸变化（例如键盘弹出）时调用 setViewport；位置都按进度算，所以尺寸变了卡片也不会跳 ————
@@ -199,7 +201,7 @@ class GameEngine(
         queue.removeAt(qi)
         val c = cards[slot]
         c.active = true; c.word = pick; c.kind = kind; c.spawnT = simT; c.fall = fallFor(level); c.lane = lane
-        c.state = CardState.FALLING; c.endProgress = 0f; c.hintFirst = s.hintFirst; c.seq = ++seqNo
+        c.state = CardState.FALLING; c.endProgress = 0f; c.hintFirst = s.hintFirst; c.hintShown = 0; c.seq = ++seqNo
         answers[words[pick].answer] = slot
         nextSpawnAt = simT + spawnFor(level)
     }
@@ -269,15 +271,35 @@ class GameEngine(
             if (lives <= 0) { lives = 0; end(Outcome.FAILED) } }
     }
 
-    /** 花分换提示：离红线最近、还没显示首字母的卡显示首字母。分不够或关掉了返回 false。 */
-    fun buyHint(): Boolean {
-        if (!s.buyHint || outcome != null || paused || score < s.buyHintCost) return false
-        var best: Card? = null
-        for (c in cards) if (c.active && c.state == CardState.FALLING && !c.hintFirst && (best == null || progress(c) > progress(best))) best = c
-        val b = best ?: return false
-        b.hintFirst = true; score -= s.buyHintCost; hintsBought++
-        return true
+    enum class HintResult { OK, OFF, SCORE, NO_CARD, MAX }
+    /** 这张卡现在显示了几个字母（「提示首字母」算 1 个）。 */
+    fun revealedOf(c: Card): Int = maxOf(c.hintShown, if (c.hintFirst) 1 else 0)
+    /** 最多显示到倒数第二个字母。 */
+    fun maxReveal(c: Card): Int = (GameText.letterCount(words[c.word].word) - 1).coerceAtLeast(0)
+    fun mostUrgentCard(): Card? { var best: Card? = null
+        for (c in cards) if (c.active && c.state == CardState.FALLING && (best == null || progress(c) > progress(best))) best = c
+        return best }
+
+    /**
+     * v1.0.21 花分换提示：离红线最近的卡再多显示一个字母（d → di → dif …），最多到倒数第二个字母；每按一次扣 buyHintCost。
+     * 用不了时返回原因，界面给出提示。
+     */
+    fun buyHintResult(): HintResult {
+        if (!s.buyHint || outcome != null || paused) return HintResult.OFF
+        val b = mostUrgentCard() ?: return HintResult.NO_CARD
+        if (revealedOf(b) >= maxReveal(b)) return HintResult.MAX
+        if (score < s.buyHintCost) return HintResult.SCORE
+        b.hintShown = revealedOf(b) + 1; b.hintFirst = true; score -= s.buyHintCost; hintsBought++
+        return HintResult.OK
     }
+    fun buyHint(): Boolean = buyHintResult() == HintResult.OK
+
+    // ———— v1.0.21 读音：朗读时短暂高亮被读的那张卡 ————
+    var spokenSeq = -1L; private set
+    var spokenAt = -1.0; private set
+    fun markSpoken(c: Card) { spokenSeq = c.seq; spokenAt = realT }
+    fun spokenGlow(c: Card): Float { if (spokenSeq < 0 || c.seq != spokenSeq) return 0f; val t = (realT - spokenAt).toFloat(); return if (t < 0f || t > SPEAK_HIGHLIGHT_S) 0f else 1f - t / SPEAK_HIGHLIGHT_S * 0.3f }
+
     /** 离红线最近的卡（读音提示用）。 */
     fun mostUrgent(): GameWord? { var best: Card? = null
         for (c in cards) if (c.active && c.state == CardState.FALLING && (best == null || progress(c) > progress(best))) best = c
@@ -331,10 +353,11 @@ class GameEngine(
         level = level, correctInLevel = correctInLevel, correct = correct, missed = missed, wrongSubmits = wrongSubmits, hintsBought = hintsBought,
         queue = queue.toList(), repeatsLeft = repeatsLeft.toList(), wordCorrect = wordCorrect.toList(), wordWrong = wordWrong.toList(),
         nextSpawnIn = max(0.0, nextSpawnAt - simT), seq = seqNo,
-        cards = cards.filter { it.active && it.state == CardState.FALLING }.sortedBy { it.seq }.map { CardSnap(it.word, it.kind.name, progress(it), it.fall, it.lane, it.hintFirst) })
+        cards = cards.filter { it.active && it.state == CardState.FALLING }.sortedBy { it.seq }.map { CardSnap(it.word, it.kind.name, progress(it), it.fall, it.lane, it.hintFirst, it.hintShown) })
 
     companion object {
         const val MAX_SLOTS = 16
+        const val SPEAK_HIGHLIGHT_S = 1.8f
         const val MAX_PARTICLES = 512
         const val MAX_FLOATS = 8
         const val BURST = 46
@@ -366,7 +389,7 @@ class GameEngine(
             snap.cards.take(MAX_SLOTS).forEachIndexed { i, cs -> if (cs.word !in snap.words.indices) return@forEachIndexed
                 val c = e.cards[i]; c.active = true; c.word = cs.word
                 c.kind = if (cs.kind == CardKind.IMAGE.name && hasImage(cs.word)) CardKind.IMAGE else CardKind.ZH
-                c.fall = cs.fall; c.spawnT = e.simT - cs.progress * cs.fall; c.lane = cs.lane; c.state = CardState.FALLING; c.hintFirst = cs.hintFirst; c.seq = i.toLong()
+                c.fall = cs.fall; c.spawnT = e.simT - cs.progress * cs.fall; c.lane = cs.lane; c.state = CardState.FALLING; c.hintFirst = cs.hintFirst; c.hintShown = cs.hintShown; c.seq = i.toLong()
                 e.answers[snap.words[cs.word].answer] = i }
             return e
         }
@@ -394,7 +417,7 @@ data class SessionMeta(val mode: String = MODE_FREE, val title: String = "自由
     companion object { const val MODE_FREE = "free"; const val MODE_CAMPAIGN = "campaign"; const val MODE_WRONG = "wrong" }
 }
 
-@Serializable data class CardSnap(val word: Int, val kind: String, val progress: Float, val fall: Float, val lane: Int, val hintFirst: Boolean = false)
+@Serializable data class CardSnap(val word: Int, val kind: String, val progress: Float, val fall: Float, val lane: Int, val hintFirst: Boolean = false, val hintShown: Int = 0)
 
 @Serializable
 data class GameSnapshot(

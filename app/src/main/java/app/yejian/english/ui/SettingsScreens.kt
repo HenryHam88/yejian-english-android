@@ -73,7 +73,7 @@ fun SettingsScreen(state: AppState) {
         SettingsPage.OCR -> { OcrSettingsScreen(state, back); return }
         SettingsPage.PROMPTS -> { PromptsScreen(state, back); BackHandler(onBack = back); return }
         SettingsPage.STATS -> { StatsScreen(state, back); BackHandler(onBack = back); return }
-        SettingsPage.VOICE -> { VoiceCachePage(state, back); BackHandler(onBack = back); return }
+        SettingsPage.VOICE -> { VoicePage(state, back); BackHandler(onBack = back); return }
         SettingsPage.REQUESTS -> { RequestStatsPage(back); return }
         SettingsPage.DRAW -> { DrawMemoryPage(state, back); return }
         SettingsPage.BACKUP -> { ConfigBackupPage(state, back); return }
@@ -118,7 +118,7 @@ fun SettingsScreen(state: AppState) {
         SettingsGroup("数据") {
             NavRow("随机抽记忆", "可清零重新洗牌", Icons.Default.Refresh) { page = SettingsPage.DRAW }
             GroupDivider()
-            NavRow("语音缓存", "AI 朗读过的语音，永久保存在本机", Icons.Default.PlayArrow) { page = SettingsPage.VOICE }
+            NavRow("语音", "朗读与识别：服务、音色、语速、缓存", Icons.Default.PlayArrow) { page = SettingsPage.VOICE }
             GroupDivider()
             NavRow("配置备份", "导出 / 导入全部 AI 配置", Icons.Default.Share) { page = SettingsPage.BACKUP }
             GroupDivider()

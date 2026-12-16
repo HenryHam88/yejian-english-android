@@ -226,13 +226,17 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     @Volatile private var player: android.media.MediaPlayer? = null
     private fun playFile(f: java.io.File, onDone: () -> Unit) {
         runCatching { player?.release() }; player = null
-        val mp = android.media.MediaPlayer()
+        val mp = try { android.media.MediaPlayer() } catch (e: Throwable) { systemSpeak("", 1f); onDone(); return }
         try {
             mp.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
             mp.setDataSource(f.absolutePath)
             mp.setOnCompletionListener { onDone(); runCatching { it.release() }; if (player === it) player = null }
             mp.setOnErrorListener { _, _, _ -> onDone(); true }
-            mp.prepare(); mp.start(); player = mp
+            mp.prepare()
+            // v1.0.21：语速在本机播放时生效（DeepSeek 没有语速参数），所有服务一致
+            val spd = ttsPrefs.value.speed
+            if (spd != 1f) runCatching { mp.playbackParams = mp.playbackParams.setSpeed(spd.coerceIn(0.5f, 2f)) }
+            mp.start(); player = mp
         } catch (e: Exception) { runCatching { mp.release() }; systemSpeak("", 1f); onDone() }
     }
     private fun stopFile() { player?.let { p -> runCatching { p.stop() }; runCatching { p.release() } }; player = null }
@@ -240,6 +244,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         playFile = { f, d -> playFile(f, d) }, stopFile = { stopFile() },
         systemSpeak = { t, s -> android.os.Handler(android.os.Looper.getMainLooper()).post { systemSpeak(t, s) } },
         systemStop = { android.os.Handler(android.os.Looper.getMainLooper()).post { tts?.stop(); ttsPending = null } },
+        missingReason = { if (ttsPrefs.value.service == "system") null else "未配置语音，已用系统朗读" },
         notify = { msg -> android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(getApplication(), msg, android.widget.Toast.LENGTH_SHORT).show() } })
 
     /** 「测试语音」：合成一句英文短句并播放。 */
@@ -258,8 +263,11 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     /** 「语音」实际用的模型。会取密钥，请在后台线程调用。 */
     fun ttsModel(): app.yejian.english.ai.TtsModel? {
         val u = app.yejian.english.ai.config.AiUse.TTS
+        if (ttsPrefs.value.service == "system") return null // v1.0.21：设置 → 语音 选了「系统朗读」
         val r = aiBook.resolved(u); val p = aiBook.providerById(r.providerId) ?: return null
         val ds = app.yejian.english.ai.TtsRequest.isDeepSeek(r.kind, r.baseUrl)
+        if (ttsPrefs.value.service == "deepseek" && !ds) return null
+        if (ttsPrefs.value.service == "openai" && ds) return null
         if (r.model.isEmpty() && !ds) return null
         val prefs = ttsPrefs.value
         val voice = if (ds) prefs.deepseekVoice else prefs.openAiVoice
@@ -269,8 +277,35 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun ttsIsDeepSeek(): Boolean = aiBook.resolved(app.yejian.english.ai.config.AiUse.TTS).let { it.providerId != null && app.yejian.english.ai.TtsRequest.isDeepSeek(it.kind, it.baseUrl) }
     fun setTtsPrefs(p: app.yejian.english.ai.TtsPrefs) { ttsPrefs.value = p; viewModelScope.launch { repo.putKv("tts:prefs", kotlinx.serialization.json.Json.encodeToString(app.yejian.english.ai.TtsPrefs.serializer(), p)) } }
 
+    /** v1.0.21：识别用的服务；系统识别或没选服务商时返回 null。会取密钥，后台线程调用。 */
+    fun asrModel(): app.yejian.english.ai.AsrModel? {
+        val p = ttsPrefs.value
+        if (p.asrService == "system") return null
+        val prov = aiBook.providerById(p.asrProviderId) ?: return null
+        return app.yejian.english.ai.AsrModel(prov.baseUrl, providerKey(prov.id), p.asrModel, prov.id, p.asrService == "deepseek", aiBook.concurrencyOf(prov.id, p.asrModel.ifEmpty { "asr" }))
+    }
+    suspend fun asrTranscribe(wav: ByteArray): Result<String> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val m = asrModel() ?: return@withContext Result.failure(IllegalStateException("还没选识别服务"))
+        runCatching { app.yejian.english.ai.ModelGates.run(m.gateKey, m.concurrency) { app.yejian.english.ai.HttpAsrClient(m).transcribe(wav) } }
+    }
+
     /** 所有发音按钮都走这里：再点一次停止当前朗读。 */
     fun speak(text: String) { viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { ttsSpeaker.speak(text, ttsPrefs.value.speed) } }
+    /**
+     * v1.0.21 游戏「读音」：和文章 / 闪卡发音、设置「试听一句」走同一个 ttsSpeaker（同一个「语音」配置：服务商 / 音色 / 语速，同一份缓存）。
+     * 没配置或配置的语音失败而改用系统朗读时，回调一句简短反馈。全部在后台线程，不阻塞游戏。
+     */
+    fun speakGame(text: String, onFallback: (String) -> Unit) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val before = ttsSpeaker.fallbacks.get()
+            ttsSpeaker.speak(text, ttsPrefs.value.speed)
+            if (ttsSpeaker.fallbacks.get() != before) {
+                val configured = runCatching { ttsModel() }.getOrNull() != null
+                val msg = if (!configured) "未配置语音，已用系统朗读" else if (!online) "没有网络，已用系统朗读" else "语音服务失败，已用系统朗读"
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { onFallback(msg) }
+            }
+        }
+    }
     private fun speakSystemOnly(text: String) { val t = ensureTts()
         if (ttsReady) t.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") else ttsPending = text }
     override fun onCleared() { tts?.shutdown(); super.onCleared() }

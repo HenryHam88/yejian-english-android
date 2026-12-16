@@ -218,9 +218,9 @@ object ImagePrompt {
         "no gradient background, no frame, no border, no scenery clutter, square 1:1 composition. " +
         "ABSOLUTELY NO text of any kind: no letters, no words, no numbers, no digits, no captions, no labels, no signs, no speech bubbles, no watermark, no logo, no signature anywhere in the image."
 
-    /** v1.0.19：画风可以在「提示词 → 配图画风」里自定义（AppState 设置；默认内置 STYLE）。 */
-    @Volatile var styleProvider: () -> String = { STYLE }
-    fun style(): String = runCatching { styleProvider() }.getOrNull()?.takeIf { it.isNotBlank() } ?: STYLE
+    /** v1.0.19：画风可以在「提示词 → 配图画风」里自定义。v1.0.21：这里返回的是「生图提示词」当前启用版本的全文（完整模板，或旧版只写画风的文字）。 */
+    @Volatile var styleProvider: () -> String = { ImagePromptTemplate.BUILTIN }
+    fun template(): String = runCatching { styleProvider() }.getOrNull()?.takeIf { it.isNotBlank() } ?: ImagePromptTemplate.BUILTIN
 
     /** 按所选义项画：把中文释义和词性一起给模型，用来区分 bat（蝙蝠 / 球棒）这类多义词。 */
     /** 按词性的画法规则（和检测时写画面说明的规则一致）。 */
@@ -239,30 +239,11 @@ object ImagePrompt {
     private const val ABSTRACT_RULE = "If the idea is abstract, show a widely understood symbol or visual metaphor for it."
 
     /**
-     * [scene] 是检测时模型给的画面说明：有就以它为核心描述；没有就用旧提示词（原样不变）。
+     * [scene] 是检测时模型给的画面说明：有就用模板的「有画面说明」段；没有就用「无画面说明」段。
+     * v1.0.21：整段文字都来自模板（ImagePromptTemplate），代码不附加任何文字。
      */
-    fun build(w: GameWord, scene: String = ""): String {
-        val brief = scene.trim()
-        if (brief.isNotEmpty()) {
-            val sense = GameText.sense(w.zh)
-            val pos = w.pos.trim()
-            val rule = posRule(w)
-            return "An illustration: " + brief + (if (brief.endsWith(".")) " " else ". ") +
-                "It shows the English word \"" + w.word.trim() + "\" in exactly the sense \"" + sense + "\" (Chinese)" + (if (pos.isNotEmpty()) ", part of speech $pos" else "") + ", and not any other sense of the word. " +
-                (if (rule.isNotEmpty()) rule + " " else "") + ABSTRACT_RULE + " " +
-                "Do not write the word or any other text in the picture. " + style()
-        }
-        return legacy(w)
-    }
+    fun build(w: GameWord, scene: String = ""): String = ImagePromptTemplate.render(template(), w, scene)
 
-    private fun legacy(w: GameWord): String {
-        val sense = GameText.sense(w.zh)
-        val pos = w.pos.trim()
-        return "An illustration that shows the meaning \"" + sense + "\" (Chinese)" + (if (pos.isNotEmpty()) ", part of speech $pos" else "") +
-            ", i.e. the English word \"" + w.word.trim() + "\" in exactly this sense and not any other sense of the word. " +
-            "Show it as a concrete, instantly recognizable picture" + (if (Depictability.posSet(pos).contains(Depictability.Pos.V)) " of someone or something clearly doing this action" else "") +
-            ". Do not write the word or any other text in the picture. " + style()
-    }
 }
 
 /**

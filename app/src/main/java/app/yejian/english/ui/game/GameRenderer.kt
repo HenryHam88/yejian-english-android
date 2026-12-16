@@ -65,6 +65,8 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
     private val n = e.words.size
     private val zhText = arrayOfNulls<String>(n); private val posText = arrayOfNulls<String>(n)
     private val hintText = arrayOfNulls<String>(n); private val hintFirstText = arrayOfNulls<String>(n); private val clozeText = arrayOfNulls<String>(n)
+    // v1.0.21：显示 k 个字母的提示文字（按词缓存）
+    private val hintN = Array(n) { HashMap<Int, String>() }
     private val hintSize = FloatArray(n)
 
     private val sans = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
@@ -222,7 +224,11 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
         stroke.strokeWidth = if (glow < 0f) (1f - glow) * d else d
         stroke.color = if (glow < 0f) Ease.mix(pal.border, pal.red, -glow * 0.9f) else pal.border; stroke.alpha = a
         c.drawRoundRect(r, rad, rad, stroke)
-        val hint = if (!e.s.hintLetters && !card.hintFirst) null else if (card.hintFirst) hintFirstText[i] else hintText[i]
+        val shown = e.revealedOf(card)
+        val spoken = e.spokenGlow(card)
+        if (spoken > 0f) { stroke.strokeWidth = 2.5f * d; stroke.color = pal.text; stroke.alpha = (a * spoken).toInt().coerceIn(0, 255); c.drawRoundRect(r, rad, rad, stroke); stroke.strokeWidth = d }
+        val hint = if (!e.s.hintLetters && shown == 0) null else if (shown <= 0) hintText[i] else if (shown == 1) hintFirstText[i] else hintN[i].getOrPut(shown) { GameText.letterHint(e.words[i].word, shown) }
+        // v1.0.21：刚点「读音」读的那张卡短暂加一圈高亮
         if (card.kind == CardKind.ZH) {
             val zh = zhText[i]!!; val pos = posText[i]!!
             tp.typeface = sans; tp.textSize = 19f * sp; val zw = tp.measureText(zh)
@@ -230,7 +236,7 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
             val sx = cx - (zw + pw) / 2
             tp.typeface = sans; tp.textSize = 19f * sp; tp.color = pal.text; tp.alpha = a; c.drawText(zh, sx, top + 30f * d, tp)
             if (pos.isNotEmpty()) { tp.typeface = serif; tp.textSize = 11f * sp; tp.color = pal.mut; tp.alpha = a; c.drawText(pos, sx + zw + 5f * d, top + 29f * d, tp) }
-            if (hint != null) { tp.typeface = serif; tp.textSize = hintSize[i]; tp.color = if (card.hintFirst) pal.soft else pal.mut2; tp.alpha = a; tp.textAlign = Paint.Align.CENTER
+            if (hint != null) { tp.typeface = serif; tp.textSize = hintSize[i]; tp.color = if (shown > 0) pal.soft else pal.mut2; tp.alpha = a; tp.textAlign = Paint.Align.CENTER
                 c.drawText(hint, cx, top + 52f * d, tp); tp.textAlign = Paint.Align.LEFT }
             clozeText[i]?.let { cl -> if (ch > GameEngine.ZH_H_DP * d + 1) { tp.typeface = serif; tp.textSize = 10f * sp; tp.color = pal.mut; tp.alpha = a; tp.textAlign = Paint.Align.CENTER
                 c.drawText(cl, cx, top + 73f * d, tp); tp.textAlign = Paint.Align.LEFT } }
@@ -238,7 +244,7 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
             val isz = 80f * d; val ix = cx - isz / 2; val iy = top + 8f * d
             // v1.0.19：圆角已经在开局前烤进位图（GameImageCodec.bakeCard），这里不再 clipPath，只画一次位图
             images.getOrNull(i)?.let { b -> dst.set(ix, iy, ix + isz, iy + isz); bmpPaint.alpha = a; c.drawBitmap(b, null, dst, bmpPaint) }
-            if (hint != null) { tp.typeface = serif; tp.textSize = hintSize[i]; tp.color = if (card.hintFirst) pal.soft else pal.mut2; tp.alpha = a; tp.textAlign = Paint.Align.CENTER
+            if (hint != null) { tp.typeface = serif; tp.textSize = hintSize[i]; tp.color = if (shown > 0) pal.soft else pal.mut2; tp.alpha = a; tp.textAlign = Paint.Align.CENTER
                 c.drawText(hint, cx, top + 105f * d, tp); tp.textAlign = Paint.Align.LEFT }
         }
         c.restore()

@@ -124,6 +124,8 @@ class TtsSpeaker(
     private val systemStop: () -> Unit,
     private val notify: (String) -> Unit,
     private val synthOf: (TtsModel) -> TtsSynthesizer = { HttpTtsSynthesizer(it) },
+    /** v1.0.21：没配置语音服务时的提示（null = 用户主动选了系统朗读，不提示）。 */
+    private val missingReason: () -> String? = { null },
     private val policy: RetryPolicy = RetryPolicy(),
 ) {
     private val gen = java.util.concurrent.atomic.AtomicLong()
@@ -144,7 +146,7 @@ class TtsSpeaker(
         stop()
         val my = gen.incrementAndGet(); currentText = t; speaking = true
         val m = withContext(AiDispatch.io) { runCatching { model() }.getOrNull() }
-        if (m == null) { fallback(my, t, speed, null); return }
+        if (m == null) { fallback(my, t, speed, missingReason()); return }
         val cached = withContext(AiDispatch.io) { cache.get(t, m) }
         if (cached != null) { if (my == gen.get()) playFile(cached) { if (my == gen.get()) speaking = false }; return }
         if (!online()) { fallback(my, t, speed, "没有网络，改用系统发音"); return }

@@ -18,7 +18,7 @@ enum class PromptTask(val zh: String, val group: String, val vars: Set<String>) 
     /** v1.0.19：游戏出图前的检测（系统提示词；要检测的词由程序附在用户消息里，没有变量）。 */
     GAME_DETECT("出图检测", "游戏", emptySet()),
     /** v1.0.19：配图画风（附在每张图的生图提示词末尾，没有变量）。 */
-    GAME_IMAGE_STYLE("配图画风", "游戏", emptySet()),
+    GAME_IMAGE_STYLE("生图提示词", "游戏", setOf("word", "sense", "pos", "scene", "scene_end", "pos_clause", "pos_rule", "abstract_rule", "verb_action", "style")),
     ;
     /** 启用前必须出现的变量（缺了请求就没法带上这一项内容）。 */
     val required: Set<String> get() = when (this) {
@@ -55,7 +55,15 @@ object TemplateEngine {
         return varRe.replace(text) { m -> values[m.groupValues[1]].orEmpty() }
     }
     /** 启用前检查：缺了哪些必需变量。 */
-    fun missingRequired(task: PromptTask, text: String): Set<String> = task.required - vars(text)
+    fun missingRequired(task: PromptTask, text: String): Set<String> {
+        if (task == PromptTask.GAME_IMAGE_STYLE) {
+            val t = app.yejian.english.domain.game.ImagePromptTemplate
+            if (!t.isTemplate(text)) return emptySet() // 旧版只写画风的文字
+            val v = t.vars(text)
+            return if ("word" in v || "sense" in v) emptySet() else setOf("word")
+        }
+        return task.required - vars(text)
+    }
     fun diff(a: String, b: String): List<String> { val al = a.lines(); val bl = b.lines()
         return al.filter { it !in bl }.map { "- $it" } + bl.filter { it !in al }.map { "+ $it" } }
 }
@@ -74,7 +82,7 @@ object BuiltinPrompts {
         PromptTask.MEMORY_IMAGE -> "Describe a simple memorable picture for {{target}} ({{sense}})."
         PromptTask.WEB_INTERPRET -> "Interpret these search results about {{target}} for {{level}}: {{results}}"
         PromptTask.GAME_DETECT -> app.yejian.english.domain.game.Depictability.SYSTEM
-        PromptTask.GAME_IMAGE_STYLE -> app.yejian.english.domain.game.ImagePrompt.STYLE
+        PromptTask.GAME_IMAGE_STYLE -> app.yejian.english.domain.game.ImagePromptTemplate.BUILTIN
     }
 }
 

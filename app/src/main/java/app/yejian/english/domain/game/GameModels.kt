@@ -28,14 +28,19 @@ object GameText {
     fun sense(zh: String): String = zh.trim().split('；', ';', '，', ',', '\n').firstOrNull { it.isNotBlank() }?.trim()?.take(24).orEmpty()
     fun key(word: String, zh: String): String = norm(word) + "|" + sense(zh)
     /** 字母个数提示：apple → "_ _ _ _ _"；短语里的空格显示为两个空格，连字符原样。 */
-    fun letterHint(word: String, firstLetter: Boolean): String {
-        val w = word.trim(); val sb = StringBuilder()
+    fun letterHint(word: String, firstLetter: Boolean): String = letterHint(word, if (firstLetter) 1 else 0)
+    /** v1.0.21：显示前 [revealed] 个字母（空格、连字符、撇号不算字母，原样显示）：difficult 显示 3 个 → "d i f _ _ _ _ _ _ _"。 */
+    fun letterHint(word: String, revealed: Int): String {
+        val w = word.trim(); val sb = StringBuilder(); var seen = 0
         w.forEachIndexed { i, ch ->
             if (i > 0) sb.append(' ')
-            sb.append(when { ch == ' ' -> ' '; ch == '-' || ch == '\'' -> ch; i == 0 && firstLetter -> ch.lowercaseChar(); else -> '_' })
+            val sep = ch == ' ' || ch == '-' || ch == '\''
+            if (sep) sb.append(ch) else { sb.append(if (seen < revealed) ch.lowercaseChar() else '_'); seen++ }
         }
         return sb.toString()
     }
+    /** 能提示的字母数（不含空格、连字符、撇号）。 */
+    fun letterCount(word: String): Int = word.trim().count { it != ' ' && it != '-' && it != '\'' }
     /** 例句挖空：把例句里这个词（含常见词形变化）换成 ____。找不到这个词时返回 null（不显示，免得露题）。 */
     fun cloze(example: String, word: String): String? {
         val w = word.trim(); if (example.isBlank() || w.isEmpty()) return null
