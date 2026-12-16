@@ -108,6 +108,7 @@ class GameCenter(
         session.value = GameKv.decSession(kv[GameKv.SESSION])
         spell.load(kv[GameKv.SPELL]); spellVersion.value++
         depictCache.clear(); depictCache.putAll(GameKv.decDepict(kv[GameKv.DEPICT]))
+        loadDraws(kv)
         zhSaved.clear(); kv[ZH_KEY]?.let { s -> runCatching { kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), kotlinx.serialization.serializer<String>()), s) }.getOrNull()?.let { zhSaved.putAll(it) } }
         loaded.value = true
     }
@@ -183,6 +184,26 @@ class GameCenter(
         v.forEach { x -> keep(x)
             if (x.zh.isNotBlank()) { val k2 = GameText.key(x.word, x.zh); if (k2 != x.key) keep(x.copy(key = k2)) } }
         write(GameKv.DEPICT, GameKv.encDepict(HashMap(depictCache)))
+    }
+
+    // ———— 随机抽的记忆（v1.0.18）：每个来源一副牌，存在 game:draw:<来源> ————
+    private val decks = java.util.concurrent.ConcurrentHashMap<String, DrawDeck>()
+    val drawVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val drawPrefs = kotlinx.coroutines.flow.MutableStateFlow(DrawPrefs())
+    fun deck(source: String): DrawDeck? = decks[source]
+    fun decks(): List<DrawDeck> = decks.values.sortedByDescending { it.updatedAt }
+    fun saveDeck(d: DrawDeck) { decks[d.source] = d; write(DRAW_PREFIX + d.source, WordDraw.encode(d)); drawVersion.value++ }
+    fun setDrawPrefs(p: DrawPrefs) { drawPrefs.value = p; write(DRAW_PREFS, WordDraw.encodePrefs(p)) }
+    /** 清零重新洗牌：source = null 全部。 */
+    fun resetDraw(source: String?) {
+        val keys = if (source == null) decks.keys.toList() else listOf(source)
+        keys.forEach { k -> decks.remove(k); write(DRAW_PREFIX + k, "") }
+        drawVersion.value++
+    }
+    fun loadDraws(kv: Map<String, String>) {
+        decks.clear()
+        kv.filterKeys { it.startsWith(DRAW_PREFIX) }.forEach { (k, v) -> WordDraw.decode(v)?.let { decks[k.removePrefix(DRAW_PREFIX)] = it } }
+        drawPrefs.value = WordDraw.decodePrefs(kv[DRAW_PREFS]); drawVersion.value++
     }
 
     fun clearHistory() { history.value = emptyList(); write(GameKv.HIST, "") }

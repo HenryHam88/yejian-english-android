@@ -57,7 +57,7 @@ fun NavRow(label: String, summary: String? = null, icon: ImageVector? = null, on
     }
 }
 
-private enum class SettingsPage { MAIN, READING, REVIEW, DATA, DEV, AI, OCR, PROMPTS, STATS, VOICE, REQUESTS }
+private enum class SettingsPage { MAIN, READING, REVIEW, DATA, DEV, AI, OCR, PROMPTS, STATS, VOICE, REQUESTS, DRAW }
 
 // ———————————— 设置（Apple 设置式导航行） ————————————
 @Composable
@@ -75,6 +75,7 @@ fun SettingsScreen(state: AppState) {
         SettingsPage.STATS -> { StatsScreen(state, back); BackHandler(onBack = back); return }
         SettingsPage.VOICE -> { VoiceCachePage(state, back); BackHandler(onBack = back); return }
         SettingsPage.REQUESTS -> { RequestStatsPage(back); return }
+        SettingsPage.DRAW -> { DrawMemoryPage(state, back); return }
         SettingsPage.READING -> { ReadingSettingsPage(state, back); return }
         SettingsPage.REVIEW -> { ReviewSettingsPage(state, back); return }
         SettingsPage.DATA -> { SubPage("数据与备份", back, "数据只保存在本机。备份文件用你的口令加密（AES-GCM），不包含 API Key、令牌、服务连接配置、调试日志与缓存。") { BackupSection(state) }; return }
@@ -114,6 +115,8 @@ fun SettingsScreen(state: AppState) {
             SettingsRow("点词自动查本句语境义", if (autoOn) "配置了 AI 模型时，点词立即给出本句里的意思" else "关闭：点词只显示词典，需要时点「AI 翻译」", Icons.Default.Lock, trailing = { Switch(autoOn, { state.setAutoSense(it) }) })
         }
         SettingsGroup("数据") {
+            NavRow("随机抽记忆", "可清零重新洗牌", Icons.Default.Refresh) { page = SettingsPage.DRAW }
+            GroupDivider()
             NavRow("语音缓存", "AI 朗读过的语音，永久保存在本机", Icons.Default.PlayArrow) { page = SettingsPage.VOICE }
             GroupDivider()
             NavRow("数据与备份", "上次备份：" + (last?.substringBefore(" ·") ?: "从未"), Icons.Default.Lock) { page = SettingsPage.DATA }
@@ -121,7 +124,7 @@ fun SettingsScreen(state: AppState) {
             NavRow("开发与测试", if (!state.online || state.senseAi.mode != app.yejian.english.ai.fake.FakeMode.entries.first()) "已开启模拟" else "正常", Icons.Default.Settings) { page = SettingsPage.DEV }
         }
         SettingsGroup("关于") {
-            SettingsRow("词典", "内置 ECDICT 词典（5.9 万词 + 4.8 万词组）及 11 套考纲词表", Icons.Default.Info); GroupDivider(); SettingsRow("页间 · 从一篇文章学英语", "v1.0.9", Icons.Default.Star)
+            SettingsRow("词典", "内置 ECDICT 词典（5.9 万词 + 4.8 万词组）及 11 套考纲词表", Icons.Default.Info); GroupDivider(); SettingsRow("页间 · 从一篇文章学英语", "v" + app.yejian.english.BuildConfig.VERSION_NAME, Icons.Default.Star)
         }
         Spacer(Modifier.height(40.dp))
     }
@@ -260,4 +263,42 @@ fun RequestStatsPage(onBack: () -> Unit) {
         text = { Text("今天和累计的次数都会清零，只影响这里的统计。") },
         confirmButton = { YButton("清零", kind = ButtonKind.DESTRUCTIVE, compact = true) { app.yejian.english.ai.RequestStats.clear(); confirm = false } },
         dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { confirm = false } }, containerColor = c.surface)
+}
+
+/** 设置 → 随机抽记忆：每个来源这一轮已抽多少，可按来源或全部清零重新洗牌。只存在本机。 */
+@Composable
+fun DrawMemoryPage(state: AppState, onBack: () -> Unit) {
+    val c = LocalYejian.current
+    val ver by state.game.drawVersion.collectAsState()
+    val prefs by state.game.drawPrefs.collectAsState()
+    val decks = remember(ver) { state.game.decks() }
+    var confirm by remember { mutableStateOf<Pair<String?, String>?>(null) }
+    SubPage("随机抽记忆", onBack, "选词页「随机抽」会记住每个来源洗好的顺序和已抽过的词，下一轮接着抽，不会重复；整副抽完自动重新洗牌。清零后下次抽时重新洗牌。这些记录只存在本机。") {
+        SettingsGroup("当前偏好") {
+            SettingsRow("复习占比", prefs.reviewPct.toString() + "% 复习 · " + (100 - prefs.reviewPct) + "% 新词（在「随机抽」里调整）")
+            GroupDivider()
+            SettingsRow("优先选已有配图的词", if (prefs.preferImages) "开" else "关")
+        }
+        SettingsGroup("各来源") {
+            if (decks.isEmpty()) Caption("还没有抽过词", Modifier.padding(16.dp))
+            decks.forEachIndexed { i, d ->
+                if (i > 0) GroupDivider()
+                val (done, total) = app.yejian.english.domain.game.WordDraw.progress(d)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(d.label.ifBlank { d.source }, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Caption("已抽 " + done + "/" + total + (if (d.cycle > 0) " · 第 " + (d.cycle + 1) + " 轮" else ""))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    YButton("清零", kind = ButtonKind.SECONDARY, compact = true) { confirm = d.source to d.label.ifBlank { d.source } }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        YButton("全部清零重新洗牌", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, enabled = decks.isNotEmpty()) { confirm = null to "全部来源" }
+    }
+    confirm?.let { (src, label) -> AlertDialog(onDismissRequest = { confirm = null }, title = { Text("清零重新洗牌？") },
+        text = { Text(label + "的抽牌记录会清零，下次「随机抽」时重新洗牌。已保存的词单不受影响。") },
+        confirmButton = { YButton("清零", kind = ButtonKind.DESTRUCTIVE, compact = true) { state.game.resetDraw(src); confirm = null } },
+        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { confirm = null } }, containerColor = c.surface) }
 }
