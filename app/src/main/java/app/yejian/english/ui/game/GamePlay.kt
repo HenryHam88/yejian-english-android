@@ -101,29 +101,37 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
 
     LaunchedEffect(req.nonce) {
         val s = req.resume?.settings ?: req.settings
+        words = withContext(Dispatchers.Default) { state.fillGameMeanings(words) }
         if (s.imagePct > 0 && state.gameImageConfigured()) {
             val force = state.game.prefs.value.forceImages
-            val rep = state.game.depict.check(words, state.game.depictCache()); state.game.rememberDepict(rep.verdicts)
+            val prep = state.game.prep
+            // 应用级后台任务：检测每批一回来就画这一批；这里只是等它，离开页面任务继续
+            if (prep.running) prep.awaitDone()
+            prep.start(words, force)
+            while (prep.state.value.checking && prep.running && !skip) delay(80)
+            var st = prep.state.value
+            words = mergeMeanings(words, st.words)
             // 画不出来的词：逐个列出原因，让用户选「改用中文卡」或「从本局移除」（续玩时不再问）
-            if (!force && req.resume == null && rep.notDepictable.isNotEmpty()) {
-                notice = rep.notDepictable to rep.modelError
+            if (!force && req.resume == null && st.notDepictable.isNotEmpty() && !skip) {
+                notice = st.notDepictable to st.checkError
                 while (noticeAns == 0) delay(100)
-                if (noticeAns == 2) { val drop = rep.notDepictable.map { it.key }.toHashSet(); val left = words.filter { it.key !in drop }; if (left.isNotEmpty()) words = left }
+                if (noticeAns == 2) { val drop = st.notDepictable.map { GameText.norm(it.word) }.toHashSet(); val left = words.filter { GameText.norm(it.word) !in drop }; if (left.isNotEmpty()) words = left }
                 notice = null
             }
-            val ok = if (force) words else rep.verdicts.filter { it.depictable }.mapNotNull { v -> words.firstOrNull { it.key == v.key } }
-            if (state.game.images.missing(ok).isNotEmpty()) {
-                val job = launch { val p = state.game.images.ensure(ok); prepFails = p.failures }
-                while (job.isActive && !skip) delay(100)
-                if (skip) { /* 后台继续画，这一局先不等 */ } else if (prepFails.isNotEmpty()) { prepWaiting = true; while (prepWaiting) delay(100) }
-            }
+            while (prep.running && !skip) delay(100)
+            st = prep.state.value
+            words = mergeMeanings(words, st.words)
+            prepFails = st.failures
+            if (!skip && prepFails.isNotEmpty()) { prepWaiting = true; while (prepWaiting) delay(100) }
         }
         decodeAndStart()
     }
 
+    val prepSt by state.game.prep.state.collectAsState()
     notice?.let { (items, note) -> DepictNotice(items, note, onUseZh = { noticeAns = 1 }, onRemove = { noticeAns = 2 }, onBack = onExit); return }
     when (phase) {
-        "prep" -> PrepScreen(prog, prepFails, waiting = prepWaiting, onSkip = { skip = true; prepWaiting = false }, onStart = { prepWaiting = false }, onBack = onExit)
+        "prep" -> PrepScreen(prepSt, prepFails, waiting = prepWaiting, onSkip = { skip = true; prepWaiting = false }, onStart = { prepWaiting = false }, onBack = onExit,
+            onStop = { state.game.prep.cancel(); skip = true; prepWaiting = false })
         "play" -> engine?.let { e ->
             GamePlayScreen(state, e, bitmaps, req.meta, autoRun = true, onFinished = { r -> result = r; state.game.recordResult(req.meta, r); phase = "result" },
                 onQuitSave = { state.game.saveSession(e.snapshot(req.meta)); onExit() },
@@ -134,30 +142,34 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
 }
 
 @Composable
-fun PrepScreen(p: app.yejian.english.ai.GameImageService.Progress, fails: List<app.yejian.english.ai.GameImageService.Failure>, waiting: Boolean, onSkip: () -> Unit, onStart: () -> Unit, onBack: () -> Unit) {
+fun PrepScreen(st: app.yejian.english.ai.GameImagePipeline.State, fails: List<app.yejian.english.ai.GameImageService.Failure>, waiting: Boolean, onSkip: () -> Unit, onStart: () -> Unit, onBack: () -> Unit,
+               onStop: () -> Unit = onSkip) {
     val c = LocalYejian.current
+    val zhOf = zhLookup(st.words)
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().background(c.bg).padding(24.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(80.dp))
         Text("正在准备图片", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
-        Caption(if (p.total > 0) p.label else "检测哪些词能画成图…")
-        Spacer(Modifier.height(16.dp))
-        ThinProgress(if (p.total == 0) 0f else p.done.toFloat() / p.total, Modifier.fillMaxWidth(), height = 4.dp)
+        Column(Modifier.fillMaxWidth()) { PrepProgressLines(st) }
         Spacer(Modifier.height(10.dp))
         Caption("画好的图会永久保存在本机，下次同一个词直接用，不再花 Token。")
+        st.checkError?.let { Spacer(Modifier.height(8.dp)); Caption("检测：" + it) }
         if (fails.isNotEmpty()) {
             Spacer(Modifier.height(20.dp))
             YCard(Modifier.fillMaxWidth()) {
                 Text("以下 " + fails.size + " 个词没画成，这一局改用中文卡：", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(6.dp))
-                fails.take(30).forEach { f -> Text(f.word + " — " + f.reason, style = MaterialTheme.typography.bodyMedium, color = c.text2) }
+                fails.take(30).forEach { f -> val z = zhOf(f.word, f.key)
+                    Text(f.word + (if (z.isBlank()) "" else " " + z) + " — " + f.reason, style = MaterialTheme.typography.bodyMedium, color = c.text2) }
                 if (fails.size > 30) Caption("…还有 " + (fails.size - 30) + " 个")
             }
         }
         Spacer(Modifier.height(24.dp))
         if (waiting) PrimaryButton("开始（这些词用中文卡）", Modifier.fillMaxWidth(), onClick = onStart)
-        else SecondaryButton("先不等了，直接开始", Modifier.fillMaxWidth(), onClick = onSkip)
+        else if (st.running) SecondaryButton("停止", Modifier.fillMaxWidth(), onClick = onStop)
+        else SecondaryButton("开始", Modifier.fillMaxWidth(), onClick = onSkip)
+        if (!waiting && st.running) { Spacer(Modifier.height(8.dp)); SecondaryButton("先不等了，直接开始", Modifier.fillMaxWidth(), onClick = onSkip) }
         Spacer(Modifier.height(8.dp))
         SecondaryButton("返回", Modifier.fillMaxWidth(), onClick = onBack)
     }
@@ -416,4 +428,11 @@ fun fmtDuration(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); return
                 drawPath(starPath, Color(pal.gold).copy(alpha = Ease.clamp(p * 3f))) }
         }
     }
+}
+
+/** 把后台任务补好的释义（含模型补的）合回本局的词：原来没有释义的才补。 */
+private fun mergeMeanings(words: List<GameWord>, filled: List<GameWord>): List<GameWord> {
+    if (filled.isEmpty()) return words
+    val byKey = filled.associateBy { it.key }; val byWord = filled.associateBy { GameText.norm(it.word) }
+    return words.map { w -> if (!GameMeanings.missing(w.zh)) w else (byKey[w.key] ?: byWord[GameText.norm(w.word)])?.takeIf { !GameMeanings.missing(it.zh) }?.let { w.copy(zh = it.zh, pos = w.pos.ifBlank { it.pos }) } ?: w }
 }

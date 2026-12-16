@@ -57,7 +57,7 @@ fun NavRow(label: String, summary: String? = null, icon: ImageVector? = null, on
     }
 }
 
-private enum class SettingsPage { MAIN, READING, REVIEW, DATA, DEV, AI, OCR, PROMPTS, STATS }
+private enum class SettingsPage { MAIN, READING, REVIEW, DATA, DEV, AI, OCR, PROMPTS, STATS, VOICE }
 
 // ———————————— 设置（Apple 设置式导航行） ————————————
 @Composable
@@ -73,6 +73,7 @@ fun SettingsScreen(state: AppState) {
         SettingsPage.OCR -> { OcrSettingsScreen(state, back); return }
         SettingsPage.PROMPTS -> { PromptsScreen(state, back); BackHandler(onBack = back); return }
         SettingsPage.STATS -> { StatsScreen(state, back); BackHandler(onBack = back); return }
+        SettingsPage.VOICE -> { VoiceCachePage(state, back); BackHandler(onBack = back); return }
         SettingsPage.READING -> { ReadingSettingsPage(state, back); return }
         SettingsPage.REVIEW -> { ReviewSettingsPage(state, back); return }
         SettingsPage.DATA -> { SubPage("数据与备份", back, "数据只保存在本机。备份文件用你的口令加密（AES-GCM），不包含 API Key、令牌、服务连接配置、调试日志与缓存。") { BackupSection(state) }; return }
@@ -109,6 +110,8 @@ fun SettingsScreen(state: AppState) {
             SettingsRow("点词自动查本句语境义", if (autoOn) "配置了 AI 模型时，点词立即给出本句里的意思" else "关闭：点词只显示词典，需要时点「AI 翻译」", Icons.Default.Lock, trailing = { Switch(autoOn, { state.setAutoSense(it) }) })
         }
         SettingsGroup("数据") {
+            NavRow("语音缓存", "AI 朗读过的语音，永久保存在本机", Icons.Default.PlayArrow) { page = SettingsPage.VOICE }
+            GroupDivider()
             NavRow("数据与备份", "上次备份：" + (last?.substringBefore(" ·") ?: "从未"), Icons.Default.Lock) { page = SettingsPage.DATA }
             GroupDivider()
             NavRow("开发与测试", if (!state.online || state.senseAi.mode != app.yejian.english.ai.fake.FakeMode.entries.first()) "已开启模拟" else "正常", Icons.Default.Settings) { page = SettingsPage.DEV }
@@ -175,3 +178,40 @@ private fun DevSettingsPage(state: AppState, onBack: () -> Unit) {
         }
     }
 }
+
+/** 「语音缓存」：AI 朗读过的语音永久保存在本机（不进备份）；这里看占用、调系统发音语速、清空。 */
+@Composable
+private fun VoiceCachePage(state: AppState, onBack: () -> Unit) {
+    val c = LocalYejian.current
+    var ver by remember { mutableIntStateOf(0) }
+    var confirm by remember { mutableStateOf(false) }
+    val count = remember(ver) { state.ttsCache.count() }
+    val bytes = remember(ver) { state.ttsCache.totalBytes() }
+    val prefs by state.ttsPrefs.collectAsState()
+    state.aiVersion.collectAsState().value
+    val configured = state.ttsConfigured(); val ds = state.ttsIsDeepSeek()
+    SubPage("语音缓存", onBack, "AI 朗读过的单词和句子会存下来，下次直接播放，不再请求。语音文件不进备份。") {
+        SettingsGroup("语音") {
+            SettingsRow("AI 语音", if (configured) "已配置「语音」模型；失败或没网时自动改用系统发音" else "还没配置，朗读用手机系统的发音", onClick = { state.goAiSettings.value = true })
+        }
+        SettingsGroup("语速") {
+            Column(Modifier.padding(16.dp)) {
+                if (configured && ds) Caption("当前用的是 DeepSeek 语音，不支持调语速。下面的语速只在改用系统发音时生效。")
+                Row { Text("系统发音语速", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f)); Text("%.1f×".format(prefs.speed), color = c.text2) }
+                Slider(prefs.speed, { state.setTtsPrefs(prefs.copy(speed = (it * 10).toInt() / 10f)) }, valueRange = 0.5f..2f, colors = SliderDefaults.colors(thumbColor = c.text, activeTrackColor = c.text, inactiveTrackColor = c.line))
+            }
+        }
+        SettingsGroup("缓存") {
+            SettingsRow("已缓存", count.toString() + " 段 · 占用 " + app.yejian.english.ui.game.fmtBytes(bytes))
+            GroupDivider()
+            Column(Modifier.padding(16.dp)) { SecondaryButton("清空语音缓存", Modifier.fillMaxWidth(), enabled = count > 0) { confirm = true } }
+        }
+        Spacer(Modifier.height(10.dp))
+        SecondaryButton("试听一句", Modifier.fillMaxWidth()) { state.speak("Hello! This is a short test of the voice.") }
+        Spacer(Modifier.height(32.dp))
+    }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清空语音缓存？") }, text = { Text("删掉 " + count + " 段语音。以后朗读会重新合成。") },
+        confirmButton = { YButton("清空", kind = ButtonKind.DESTRUCTIVE, compact = true) { state.ttsCache.clear(); ver++; confirm = false } },
+        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { confirm = false } }, containerColor = c.surface)
+}
+

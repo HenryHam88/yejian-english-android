@@ -162,7 +162,9 @@ enum class AiUse(val cap: Capability, val title: String, val intro: String, val 
     TRANSLATE_CHECK(Capability.TEXT, "翻译批改", "批改你在「翻译」页写的初译和改译，标出误译、漏译的位置（不直接给答案）。默认跟随通用文本模型。", true),
     VISION(Capability.VISION, "视觉理解", "看图、版面理解。默认跟随通用文本模型（需要模型能看图）。", true),
     WEB(Capability.WEB, "联网", "需要上网查资料时用的模型（例如 deepseek-flash 或服务商提供的联网模型）。默认跟随通用文本模型。", true),
-    IMAGE(Capability.IMAGE, "生图", "生成配图（images/generations）。需要单独选一个生图模型。", false);
+    IMAGE(Capability.IMAGE, "生图", "生成配图（images/generations）。需要单独选一个生图模型。", false),
+    /** 「语音」：AI 朗读发音。单独选服务商和模型；没配置时用手机系统的发音。 */
+    TTS(Capability.TTS, "语音", "朗读单词、例句和文章（AI 语音合成）。需要单独选一个语音模型；没配置时用手机系统的发音。", false);
     companion object {
         /** 设置页里能单独选模型的用途。联网用「搜索服务」配置，不再有单独的联网模型；旧版保存的联网模型选择仍能读取、不报错。 */
         val visible: List<AiUse> = entries.filter { it != WEB }

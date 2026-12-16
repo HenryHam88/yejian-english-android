@@ -126,6 +126,8 @@ class LookupCoordinator(
         return true
     }
     fun isCached(t: SenseTarget) = cache.containsKey(keyOf(t.segmentId, t.versionNo, t.sentence, t.local))
+    /** 已存的本句语境义（只读缓存，不发请求）；没有返回 null。 */
+    fun cachedSense(t: SenseTarget): app.yejian.english.domain.ai.AiSenseResult? = cache[keyOf(t.segmentId, t.versionNo, t.sentence, t.local)]
     /** 批量统计已缓存数：模型 / 提示版本只取一次（每次取都会解析当前模型配置）。 */
     fun countCached(targets: List<SenseTarget>): Int { if (targets.isEmpty()) return 0; val m = ai.modelId; val pv = ai.promptVersion
         return targets.count { t -> cache.containsKey(LookupKey(t.segmentId, t.versionNo, t.local.start, t.local.end, t.sentence.hashCode(), m, pv)) } }

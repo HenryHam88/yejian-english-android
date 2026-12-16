@@ -34,6 +34,8 @@ sealed interface GameScreen {
  * 游戏板块的状态与持久化（词单、闯关进度、拼写记录、历史、预设、偏好、暂停存档、出图检测缓存）。
  * 所有写入先放进内存待写表，300ms 后在后台线程合并成批写进 kv（玩的时候不碰数据库）。
  */
+private const val ZH_KEY = "game:zh"
+
 class GameCenter(
     private val scope: CoroutineScope,
     private val put: suspend (String, String) -> Unit,
@@ -41,7 +43,17 @@ class GameCenter(
     val depict: DepictabilityChecker,
     private val io: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
     private val flushDelayMs: Long = 300,
+    imageModel: (suspend () -> app.yejian.english.ai.ImageModel?)? = null,
 ) {
+    /** 由 AppState 设置：补中文释义。 */
+    @Volatile var meaningFiller: (List<app.yejian.english.domain.game.GameWord>) -> List<app.yejian.english.domain.game.GameWord> = { it }
+    /** 「检测 + 画图」后台任务（应用级，离开页面继续）。 */
+    val prep = app.yejian.english.ai.GameImagePipeline(scope, depict, images, { depictCache() }, { rememberDepict(it) }, imageModel ?: { null }, fillMeanings = { w -> kotlinx.coroutines.withContext(io) { meaningFiller(w) } }, rememberZh = { rememberZh(it) })
+    /** 模型补的中文释义：单词（小写）→ 释义，持久化在 game:zh。 */
+    private val zhSaved = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun savedZh(word: String): String? = zhSaved[app.yejian.english.domain.game.GameText.norm(word)]
+    fun rememberZh(m: Map<String, String>) { if (m.isEmpty()) return; m.forEach { (k, v) -> if (v.isNotBlank()) zhSaved[app.yejian.english.domain.game.GameText.norm(k)] = v.trim() }
+        write(ZH_KEY, kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), kotlinx.serialization.serializer<String>()), HashMap(zhSaved))) }
     val prefs = MutableStateFlow(GamePrefs())
     val lists = MutableStateFlow<List<SavedList>>(emptyList())
     val progress = MutableStateFlow<Map<String, ListProgress>>(emptyMap())
@@ -70,6 +82,7 @@ class GameCenter(
         session.value = GameKv.decSession(kv[GameKv.SESSION])
         spell.load(kv[GameKv.SPELL]); spellVersion.value++
         depictCache.clear(); depictCache.putAll(GameKv.decDepict(kv[GameKv.DEPICT]))
+        zhSaved.clear(); kv[ZH_KEY]?.let { s -> runCatching { kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), kotlinx.serialization.serializer<String>()), s) }.getOrNull()?.let { zhSaved.putAll(it) } }
         loaded.value = true
     }
 

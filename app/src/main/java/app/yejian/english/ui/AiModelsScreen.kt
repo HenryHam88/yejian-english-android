@@ -242,7 +242,7 @@ private fun UseRow(state: AppState, u: AiUse, v: Int, onPick: () -> Unit) {
     val provider = book.providerById(r.providerId)
     val shown = provider?.labelOf(r.model) ?: r.model
     val label = if (r.follow) "跟随通用文本模型（" + shown.ifEmpty { "未选" } + "）" else if (r.model.isEmpty()) "还没选模型" else shown
-    val spec = if (u == AiUse.IMAGE) null else Reasoning.of(r.kind, r.model)
+    val spec = if (u == AiUse.IMAGE || u == AiUse.TTS) null else Reasoning.of(r.kind, r.model)
     YCard {
         Text(u.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Text(u.intro, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
@@ -276,6 +276,7 @@ private fun UseRow(state: AppState, u: AiUse, v: Int, onPick: () -> Unit) {
             }
             if (open) Box(Modifier.padding(top = 8.dp)) { ConcurrencyEditor(n) { book.setConcurrency(provider.id, r.model, it); state.saveAiBook() } }
         }
+        if (u == AiUse.TTS && provider != null) TtsVoicePicker(state, r.kind, r.baseUrl)
         UseTest(state, u, r.model)
     }
 }
@@ -417,7 +418,7 @@ private fun UseTest(state: AppState, u: AiUse, model: String) {
     if (model.isEmpty()) return
     val shown = state.useTests[u.name]?.takeIf { it.model == null || it.model == model }
     Spacer(Modifier.height(10.dp))
-    ConnTestRow(if (u == AiUse.IMAGE) "测试生图" else "测试连接", shown, { r -> if (r == null) state.useTests.remove(u.name) else state.useTests[u.name] = r }, compact = true) {
+    ConnTestRow(if (u == AiUse.IMAGE) "测试生图" else if (u == AiUse.TTS) "测试语音" else "测试连接", shown, { r -> if (r == null) state.useTests.remove(u.name) else state.useTests[u.name] = r }, compact = true) {
         state.testUse(u, if (u == AiUse.VISION) TestAssets.redTrianglePngBase64 else null)
     }
 }
@@ -611,3 +612,23 @@ fun ConcurrencyEditor(value: Int, title: String = "并发数（1–1000）", onC
         Text(app.yejian.english.ai.Concurrency.HINT, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 6.dp))
     }
 }
+
+/** 「语音」用途：DeepSeek 选 stella / tide；其他服务商填音色名（模型在上面选）。 */
+@Composable
+private fun TtsVoicePicker(state: AppState, kind: String, baseUrl: String) {
+    val c = LocalYejian.current
+    val prefs by state.ttsPrefs.collectAsState()
+    if (app.yejian.english.ai.TtsRequest.isDeepSeek(kind, baseUrl)) {
+        Text("音色", style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            app.yejian.english.ai.TtsRequest.DEEPSEEK_VOICES.forEach { (id, label) -> YChip(label, prefs.deepseekVoice == id) { state.setTtsPrefs(prefs.copy(deepseekVoice = id)) } }
+        }
+        Caption("DeepSeek 语音不支持调语速。", Modifier.padding(top = 6.dp))
+    } else {
+        Text("音色", style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+        var v by remember(prefs.openAiVoice) { mutableStateOf(prefs.openAiVoice) }
+        OutlinedTextField(v, { v = it.take(40); state.setTtsPrefs(prefs.copy(openAiVoice = it.trim())) }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("alloy") }, shape = RoundedCornerShape(12.dp))
+        Caption("OpenAI 兼容接口 /audio/speech，模型和音色都可以改。", Modifier.padding(top = 6.dp))
+    }
+}
+

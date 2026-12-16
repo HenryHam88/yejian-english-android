@@ -86,6 +86,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val key = providerKey(p.id); val opt = app.yejian.english.ai.config.ProviderPreset.of(p.kind).keyOptional
         return when (u) {
             app.yejian.english.ai.config.AiUse.IMAGE -> app.yejian.english.ai.config.ConnTest.image(r.baseUrl, key, r.model)
+            app.yejian.english.ai.config.AiUse.TTS -> testTts()
             app.yejian.english.ai.config.AiUse.VISION -> app.yejian.english.ai.config.ConnTest.llm(r.baseUrl, key, r.model, opt, imagePngBase64)
             else -> app.yejian.english.ai.config.ConnTest.llm(r.baseUrl, key, r.model, opt)
         }
@@ -179,7 +180,59 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             ttsPending?.let { p -> ttsPending = null; it.speak(p, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") } } }.also { tts = it }
     /** 预热发音引擎：查词浮层弹出动画结束后再初始化（构造 TextToSpeech 在部分机型上要几百毫秒），点发音时即刻出声。 */
     fun warmTts() { runCatching { ensureTts() } }
-    fun speak(text: String) { val t = ensureTts()
+    private fun systemSpeak(text: String, speed: Float) { val t = ensureTts(); runCatching { t.setSpeechRate(speed) }
+        if (ttsReady) t.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") else ttsPending = text }
+
+    // ===== AI 语音（「语音」用途）；没配置 / 失败 / 没网时回退系统发音 =====
+    val ttsCache = app.yejian.english.ai.TtsCache(java.io.File(ctx.filesDir, "tts-cache"))
+    val ttsPrefs = MutableStateFlow(app.yejian.english.ai.TtsPrefs())
+    @Volatile private var player: android.media.MediaPlayer? = null
+    private fun playFile(f: java.io.File, onDone: () -> Unit) {
+        runCatching { player?.release() }; player = null
+        val mp = android.media.MediaPlayer()
+        try {
+            mp.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            mp.setDataSource(f.absolutePath)
+            mp.setOnCompletionListener { onDone(); runCatching { it.release() }; if (player === it) player = null }
+            mp.setOnErrorListener { _, _, _ -> onDone(); true }
+            mp.prepare(); mp.start(); player = mp
+        } catch (e: Exception) { runCatching { mp.release() }; systemSpeak("", 1f); onDone() }
+    }
+    private fun stopFile() { player?.let { p -> runCatching { p.stop() }; runCatching { p.release() } }; player = null }
+    val ttsSpeaker = app.yejian.english.ai.TtsSpeaker(ttsCache, { ttsModel() }, { online },
+        playFile = { f, d -> playFile(f, d) }, stopFile = { stopFile() },
+        systemSpeak = { t, s -> android.os.Handler(android.os.Looper.getMainLooper()).post { systemSpeak(t, s) } },
+        systemStop = { android.os.Handler(android.os.Looper.getMainLooper()).post { tts?.stop(); ttsPending = null } },
+        notify = { msg -> android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(getApplication(), msg, android.widget.Toast.LENGTH_SHORT).show() } })
+
+    /** 「测试语音」：合成一句英文短句并播放。 */
+    suspend fun testTts(): app.yejian.english.ai.config.ConnResult = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val m = ttsModel() ?: return@withContext app.yejian.english.ai.config.ConnResult(false, "还没选语音模型")
+        val t0 = System.currentTimeMillis()
+        runCatching { app.yejian.english.ai.HttpTtsSynthesizer(m).synthesize("Hello! This is a short test of the voice.") }
+            .fold({ bytes -> val f = ttsCache.put("Hello! This is a short test of the voice.", m, bytes); playTestAudio(f)
+                app.yejian.english.ai.config.ConnResult(true, "可以用，已合成并播放 " + (bytes.size / 1024) + " KB 语音", 200, app.yejian.english.ai.TtsRequest.url(m), latencyMs = System.currentTimeMillis() - t0) },
+                { e -> app.yejian.english.ai.config.ConnResult(false, e.message ?: "语音合成失败", (e as? app.yejian.english.ai.AiHttpException)?.code, app.yejian.english.ai.TtsRequest.url(m)) })
+    }
+    private fun playTestAudio(f: java.io.File) { playFile(f) {} }
+
+    /** 「语音」实际用的模型。会取密钥，请在后台线程调用。 */
+    fun ttsModel(): app.yejian.english.ai.TtsModel? {
+        val u = app.yejian.english.ai.config.AiUse.TTS
+        val r = aiBook.resolved(u); val p = aiBook.providerById(r.providerId) ?: return null
+        val ds = app.yejian.english.ai.TtsRequest.isDeepSeek(r.kind, r.baseUrl)
+        if (r.model.isEmpty() && !ds) return null
+        val prefs = ttsPrefs.value
+        val voice = if (ds) prefs.deepseekVoice else prefs.openAiVoice
+        return app.yejian.english.ai.TtsModel(r.baseUrl, providerKey(p.id), r.model.ifEmpty { "tts" }, p.id, r.kind, voice, aiBook.concurrencyOf(p.id, r.model.ifEmpty { "tts" }), p.labelOf(r.model))
+    }
+    fun ttsConfigured(): Boolean = aiBook.resolved(app.yejian.english.ai.config.AiUse.TTS).let { it.providerId != null && (it.model.isNotEmpty() || app.yejian.english.ai.TtsRequest.isDeepSeek(it.kind, it.baseUrl)) }
+    fun ttsIsDeepSeek(): Boolean = aiBook.resolved(app.yejian.english.ai.config.AiUse.TTS).let { it.providerId != null && app.yejian.english.ai.TtsRequest.isDeepSeek(it.kind, it.baseUrl) }
+    fun setTtsPrefs(p: app.yejian.english.ai.TtsPrefs) { ttsPrefs.value = p; viewModelScope.launch { repo.putKv("tts:prefs", kotlinx.serialization.json.Json.encodeToString(app.yejian.english.ai.TtsPrefs.serializer(), p)) } }
+
+    /** 所有发音按钮都走这里：再点一次停止当前朗读。 */
+    fun speak(text: String) { viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { ttsSpeaker.speak(text, ttsPrefs.value.speed) } }
+    private fun speakSystemOnly(text: String) { val t = ensureTts()
         if (ttsReady) t.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") else ttsPending = text }
     override fun onCleared() { tts?.shutdown(); super.onCleared() }
     val readProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
@@ -408,7 +461,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val gameImageCache = app.yejian.english.ai.ImageCache(java.io.File(ctx.filesDir, "game-images")) { app.yejian.english.data.GameImageCodec.transcode(it) }
     val game = app.yejian.english.game.GameCenter(viewModelScope, { k, v -> repo.putKv(k, v) },
         app.yejian.english.ai.GameImageService(gameImageCache, { gameImageModel() }, viewModelScope),
-        app.yejian.english.ai.DepictabilityChecker({ kotlinx.coroutines.withContext(app.yejian.english.ai.AiDispatch.io) { gameTextModel() } }))
+        app.yejian.english.ai.DepictabilityChecker({ kotlinx.coroutines.withContext(app.yejian.english.ai.AiDispatch.io) { gameTextModel() } }),
+        imageModel = { gameImageModel() }).also { it.meaningFiller = { w -> fillGameMeanings(w) } }
     /** 只看配置（不读密钥）：有没有选「生图」模型。 */
     fun gameImageConfigured(): Boolean = aiBook.resolved(app.yejian.english.ai.config.AiUse.IMAGE).let { it.providerId != null && it.model.isNotEmpty() }
     fun gameImageLabel(): String { val r = aiBook.resolved(app.yejian.english.ai.config.AiUse.IMAGE); return aiBook.providerById(r.providerId)?.labelOf(r.model) ?: r.model }
@@ -427,7 +481,30 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         return app.yejian.english.ai.CheckModel(app.yejian.english.ai.ConfiguredSenseAi.Target(r.baseUrl, providerKey(p.id), r.model, r.kind, aiBook.reasoningOf(u), false),
             p.id, aiBook.concurrencyOf(p.id, r.model), p.labelOf(r.model))
     }
+    /**
+     * 补中文释义：文章里已存的本句语境义 → 闪卡 / 生词本释义 → 离线词典（连词性）→ 以前检测时模型补的释义。
+     * articleIds：优先用这些文章的语境义；为空时看所有文章。后台线程调用。
+     */
+    fun fillGameMeanings(words: List<app.yejian.english.domain.game.GameWord>, articleIds: List<String> = emptyList()): List<app.yejian.english.domain.game.GameWord> {
+        if (words.none { app.yejian.english.domain.game.GameMeanings.missing(it.zh) }) return words
+        val ctx = HashMap<String, app.yejian.english.domain.game.GameMeanings.Meaning>()
+        val arts = (articleIds.mapNotNull { article(it) } + articles.value.filter { it.id !in articleIds })
+        for (a in arts) for (t in senseTargets(a)) {
+            val r = lookup.cachedSense(t) ?: continue
+            if (r.contextMeaningZh.isBlank()) continue
+            val heads = listOfNotNull(r.headword.takeIf { it.isNotBlank() }, t.local.entry?.headword, t.local.surface).map { it.trim().lowercase() }
+            heads.forEach { h -> ctx.putIfAbsent(h, app.yejian.english.domain.game.GameMeanings.Meaning(r.contextMeaningZh)) }
+        }
+        val cardZh = HashMap<String, app.yejian.english.domain.game.GameMeanings.Meaning>()
+        book.cards.values.filter { !it.excluded && !app.yejian.english.domain.game.GameMeanings.missing(it.senseZh) }.forEach { c -> cardZh.putIfAbsent(c.point.headword.lowercase(), app.yejian.english.domain.game.GameMeanings.Meaning(c.senseZh, c.point.pos)) }
+        return app.yejian.english.domain.game.GameMeanings.fill(words,
+            context = { w -> ctx[w.word.trim().lowercase()] },
+            card = { l -> cardZh[l] },
+            dict = { l -> dict.lookup(l).firstOrNull()?.let { e -> e.senses.firstOrNull()?.zh?.let { app.yejian.english.domain.game.GameMeanings.Meaning(it, e.pos) } } },
+            saved = { l -> game.savedZh(l) })
+    }
     /** 选词来源：某篇文章里还没掌握的词 + 这篇文章的闪卡词（后台线程算）。 */
+
     suspend fun gameWordsFromArticle(articleId: String): List<app.yejian.english.domain.game.GameWord> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
         val a = article(articleId) ?: return@withContext emptyList()
         val lem = cardLemmas(); val mastered = masteredHeadwords()
@@ -437,7 +514,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             app.yejian.english.domain.game.GameWord(c.point.headword, c.senseZh, c.point.pos, c.occurrences.firstOrNull()?.surface?.let(::sentenceOf).orEmpty(), c.point.headword !in mastered, "闪卡") }
         val cands = candidateGen.generate(a.id, a.current).filter { it.senseZh.isNotBlank() && wordBook.effective(it.point.headword, lem) != app.yejian.english.domain.vocab.WordStatus.KNOWN }.map { c ->
             app.yejian.english.domain.game.GameWord(c.point.headword, c.senseZh, c.point.pos, c.occurrences.firstOrNull()?.surface?.let(::sentenceOf).orEmpty(), c.point.headword !in mastered, "文章") }
-        app.yejian.english.domain.game.WordPool.merge(cards, cands)
+        fillGameMeanings(app.yejian.english.domain.game.WordPool.merge(cards, cands), listOf(a.id))
     }
     /** 生词本：标了「不懂 / 学习中」的词 + 全部闪卡词。 */
     suspend fun gameWordsNotebook(): List<app.yejian.english.domain.game.GameWord> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -447,13 +524,13 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             val s = e.senses.firstOrNull() ?: return@mapNotNull null
             app.yejian.english.domain.game.GameWord(e.headword, s.zh, e.pos, s.example, true, "生词本") }
         val cards = book.cards.values.filter { !it.excluded && !it.isDemo }.map { c -> app.yejian.english.domain.game.GameWord(c.point.headword, c.senseZh, c.point.pos, "", c.point.headword !in mastered, "闪卡") }
-        app.yejian.english.domain.game.WordPool.merge(marks, cards)
+        fillGameMeanings(app.yejian.english.domain.game.WordPool.merge(marks, cards))
     }
     /** 考试词表：只抽还没掌握的词。 */
     suspend fun gameWordsExam(bankId: String): List<app.yejian.english.domain.game.GameWord> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
         val b = banks.banks[bankId] ?: return@withContext emptyList(); val mastered = masteredHeadwords(); val lem = cardLemmas()
         b.entries.filter { it.zh.isNotBlank() && it.headword.lowercase() !in mastered && wordBook.effective(it.headword, lem) != app.yejian.english.domain.vocab.WordStatus.KNOWN }
-            .map { app.yejian.english.domain.game.GameWord(it.headword, it.zh, it.pos, it.example, true, b.name.substringBefore(' ')) }
+            .map { app.yejian.english.domain.game.GameWord(it.headword, it.zh, it.pos, it.example, true, b.name.substringBefore(' ')) }.let { fillGameMeanings(it) }
     }
     fun gameBanks(): List<Pair<String, String>> = banks.banks.values.filter { it.entries.isNotEmpty() }.map { it.id to it.name.substringBefore(' ').substringBefore('（') }
     /** 闪卡里 FSRS 已掌握（stability > 21）的词头。 */
@@ -540,6 +617,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         kv.filterKeys { it.startsWith("strategy:bank:") }.forEach { (k, v) -> policy.setSource(app.yejian.english.domain.strategy.LearnSource.BankSrc(k.removePrefix("strategy:bank:")), app.yejian.english.domain.strategy.SourcePolicy(v.split(",").filter { it.isNotEmpty() }.map { CardMode.valueOf(it) }.toSet())) }
         banksVersion.value++
         game.preload(kv.filterKeys { it.startsWith(app.yejian.english.domain.game.GameKv.PREFIX) })
+        kv["tts:prefs"]?.let { s -> runCatching { kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.ai.TtsPrefs.serializer(), s) }.getOrNull()?.let { ttsPrefs.value = it } }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { gameImageCache.load() } }
         loaded.value = true
     }

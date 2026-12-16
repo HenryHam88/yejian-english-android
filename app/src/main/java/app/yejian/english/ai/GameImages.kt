@@ -5,12 +5,15 @@ import app.yejian.english.ai.config.ConnTest
 import app.yejian.english.domain.game.DepictVerdict
 import app.yejian.english.domain.game.Depictability
 import app.yejian.english.domain.game.GameJson
+import app.yejian.english.domain.game.GameMeanings
 import app.yejian.english.domain.game.GameText
 import app.yejian.english.domain.game.GameWord
 import app.yejian.english.domain.game.ImagePrompt
 import app.yejian.english.domain.importer.Hashing
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -25,7 +28,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** 「生图」用途实际用的模型（设置 → AI 模型 → 生图）。key 是密钥：只在后台线程取。 */
 data class ImageModel(val baseUrl: String, val key: String, val model: String, val providerId: String, val concurrency: Int, val label: String = model) {
-    val gateKey: String get() = Concurrency.key(providerId, model)
+    /** 生图专用的并发许可键：加前缀，和通用文本模型（出图检测等）的许可完全分开，即使同一个服务商下模型名相同也不互相占名额。 */
+    val gateKey: String get() = "image|" + Concurrency.key(providerId, model)
 }
 
 /** 画一张图，返回图片原始字节（PNG / JPEG / WebP）。并发与退避由调用方（GameImageService）统一套 ModelGates。 */
@@ -63,10 +67,12 @@ class HttpImageGenerator(private val m: ImageModel, private val client: OkHttpCl
 }
 
 /** 通用文本模型发一次 chat/completions（和翻译批改同一套：思考档位、该模型的并发许可、429 / 5xx 退避）。 */
-class ChatJsonCaller(private val m: CheckModel, private val client: OkHttpClient = ConnTest.defaultClient, private val policy: RetryPolicy = RetryPolicy()) {
+class ChatJsonCaller(private val m: CheckModel, private val client: OkHttpClient = ConnTest.defaultClient, private val policy: RetryPolicy = RetryPolicy(),
+                     /** 覆盖思考档位（出图检测用最低档 / 关闭）；null = 按用户给这个用途选的档位。 */
+                     private val levelOverride: String? = null) {
     suspend fun call(msgs: JsonArray): String {
         val t = m.target
-        val body = ChatRequest.body(t.model, msgs, t.kind, t.level)
+        val body = ChatRequest.body(t.model, msgs, t.kind, levelOverride ?: t.level)
         val text = ModelGates.run(m.gateKey, m.concurrency, policy) { withContext(AiDispatch.io) {
             val rb = Request.Builder().url(ChatRequest.url(t.baseUrl)).post(body.toString().toRequestBody("application/json".toMediaType()))
             if (t.key.isNotBlank()) rb.header("Authorization", "Bearer " + t.key.trim())
@@ -78,37 +84,67 @@ class ChatJsonCaller(private val m: CheckModel, private val client: OkHttpClient
     }
 }
 
+/** 这个模型能选的最低思考档位：有「关闭」（none / minimal）就用它，否则用列表里最低的一档；不认识的模型返回 null（请求不加思考字段，保持原样）。 */
+fun lowestReasoningLevel(kind: String, model: String): String? = app.yejian.english.ai.config.Reasoning.of(kind, model)?.levels?.firstOrNull()?.id
+
 /**
- * 出图前的检测：规则能确定的直接定；其余分批（每批 40 个）问通用文本模型，JSON 输出；结果按词缓存。
- * 模型没配置 / 请求失败时用本地词性规则兜底，并把原因告诉界面（modelError）。
+ * 出图前的检测：规则能确定的直接定；其余每 [Depictability.BATCH] 个词一批问通用文本模型，JSON 输出；结果按词缓存。
+ * 各批同时发，占的是通用文本模型自己的并发许可（ModelGates，键 = 服务商|模型），和生图模型的许可互不相干。
+ * 请求用最低思考档位（简单分类，不用思考）；每批最多等 [timeoutMs]（含排队和重试）。
+ * 模型没配置 / 某批失败 / 超时：这一批用本地词性规则兜底，并把原因告诉界面。
+ * 每批一出结果就回调 onBatch（流式：可以马上把能画的词排进生图队列，不用等全部批次）。
  */
-class DepictabilityChecker(private val model: suspend () -> CheckModel?, private val callerOf: (CheckModel) -> suspend (JsonArray) -> String = { m -> { msgs -> ChatJsonCaller(m).call(msgs) } }) {
+class DepictabilityChecker(private val model: suspend () -> CheckModel?,
+                           private val callerOf: (CheckModel) -> suspend (JsonArray) -> String = { m -> { msgs -> ChatJsonCaller(m, levelOverride = lowestReasoningLevel(m.target.kind, m.target.model)).call(msgs) } },
+                           private val timeoutMs: Long = 30_000) {
     data class Report(val verdicts: List<DepictVerdict>, val usedModel: Boolean, val modelError: String?) {
         val notDepictable: List<DepictVerdict> get() = verdicts.filter { !it.depictable }
     }
-    suspend fun check(words: List<GameWord>, cache: Map<String, DepictVerdict> = emptyMap()): Report {
-        val out = LinkedHashMap<String, DepictVerdict>()
+
+    /** 要检测的词数（显示「检测 x/y」的分母）：规则能直接定的和已缓存的也算。 */
+    fun countToCheck(words: List<GameWord>): Int = words.distinctBy { it.key }.size
+
+    suspend fun check(words: List<GameWord>, cache: Map<String, DepictVerdict> = emptyMap(),
+                      onBatch: suspend (List<DepictVerdict>) -> Unit = {}): Report {
+        val uniq = words.distinctBy { it.key }
+        val out = java.util.concurrent.ConcurrentHashMap<String, DepictVerdict>()
         val ask = ArrayList<GameWord>()
-        words.forEach { w -> val c = cache[w.key]
-            when { c != null && c.byModel -> out[w.key] = c
-                !Depictability.needsModel(w) -> out[w.key] = Depictability.combine(w, null)
+        val local = ArrayList<DepictVerdict>()
+        uniq.forEach { w -> val c = cache[w.key]
+            when { c != null && c.byModel -> { out[w.key] = c; local += c }
+                !Depictability.needsModel(w) && !GameMeanings.missing(w.zh) -> Depictability.combine(w, null).also { out[w.key] = it; local += it }
                 else -> ask += w } }
+        if (local.isNotEmpty()) onBatch(local)
         var err: String? = null; var used = false
         if (ask.isNotEmpty()) {
             val m = runCatching { model() }.getOrNull()
-            if (m == null) { err = "没配置通用文本模型，按词性规则判断"; ask.forEach { out[it.key] = Depictability.combine(it, null) } }
-            else {
+            if (m == null) {
+                err = "没配置通用文本模型，按词性规则判断"
+                val vs = ask.map { Depictability.combine(it, null) }; vs.forEach { out[it.key] = it }; onBatch(vs)
+            } else {
                 val call = callerOf(m)
-                val results = coroutineScope { ask.chunked(Depictability.BATCH).map { batch -> async {
-                    batch to runCatching { Depictability.parse(call(Depictability.messages(batch)), batch) } } }.awaitAll() }
-                results.forEach { (batch, r) ->
-                    val parsed = r.getOrNull()
-                    if (parsed == null) err = (r.exceptionOrNull()?.message ?: "检测失败") + "，这部分按词性规则判断" else used = true
-                    batch.forEachIndexed { i, w -> out[w.key] = Depictability.combine(w, parsed?.get(i)) }
+                val errs = java.util.Collections.synchronizedList(ArrayList<String>())
+                val usedA = java.util.concurrent.atomic.AtomicBoolean(false)
+                coroutineScope {
+                    ask.chunked(Depictability.BATCH).forEach { batch -> launch {
+                        var why: String? = null
+                        val parsed = try {
+                            withTimeout(timeoutMs) { Depictability.parse(call(Depictability.messages(batch)), batch) }.also { if (it.isEmpty()) why = "模型回复看不懂" }
+                        } catch (e: TimeoutCancellationException) { why = "检测超时（" + (timeoutMs / 1000) + " 秒没返回）"; null }
+                        catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { why = e.message ?: "检测失败"; null }
+                        val ok = parsed != null && parsed.isNotEmpty()
+                        if (ok) usedA.set(true) else errs += (why ?: "检测失败")
+                        val vs = batch.mapIndexed { i, w -> Depictability.combine(w, if (ok) parsed?.get(i) else null) }
+                        vs.forEach { out[it.key] = it }
+                        onBatch(vs)
+                    } }
                 }
+                used = usedA.get()
+                if (errs.isNotEmpty()) err = errs.distinct().joinToString("；") + "，这部分按词性规则判断"
             }
         }
-        return Report(words.mapNotNull { out[it.key] }, used, err)
+        return Report(uniq.mapNotNull { out[it.key] }, used, err)
     }
 }
 
@@ -218,4 +254,133 @@ class GameImageService(
             withContext(AiDispatch.io) { cache.put(w, bytes) }; Unit }
     }
     fun keyOf(w: GameWord) = GameText.key(w.word, w.zh)
+}
+
+
+/**
+ * 「检测 + 画图」一条龙，在应用级后台跑（离开页面也继续）。
+ * 检测：每 4 个词一批，各批同时发（受通用文本模型并发限制）；一批结果一回来就缓存，并把这一批里能画、还没图的词马上交给生图。
+ * 生图：另外一组后台任务，受生图模型自己的并发限制（ModelGates 按 服务商|模型 分开，两段互不占对方的名额）。
+ * 「停止」两段一起取消；已经画好的图和已经检测出的结果保留。
+ */
+class GameImagePipeline(
+    private val scope: CoroutineScope,
+    private val depict: DepictabilityChecker,
+    val images: GameImageService,
+    private val depictCache: () -> Map<String, DepictVerdict>,
+    private val remember: (List<DepictVerdict>) -> Unit,
+    private val imageModel: suspend () -> ImageModel?,
+    private val generatorOf: (ImageModel) -> ImageGenerator = { HttpImageGenerator(it) },
+    private val policy: RetryPolicy = RetryPolicy(),
+    private val prompt: (GameWord) -> String = { ImagePrompt.build(it) },
+    /** 补中文释义（语境义 → 闪卡 → 词典 → 以前模型补的）；在检测之前做。 */
+    private val fillMeanings: suspend (List<GameWord>) -> List<GameWord> = { it },
+    /** 保存模型补的释义（单词 → 释义）。 */
+    private val rememberZh: (Map<String, String>) -> Unit = {},
+) {
+    enum class Stage { IDLE, CHECK, DRAW, DONE, STOPPED }
+    data class State(
+        val stage: Stage = Stage.IDLE,
+        val checkDone: Int = 0, val checkTotal: Int = 0,
+        val drawDone: Int = 0, val drawTotal: Int = 0,
+        val notDepictable: List<DepictVerdict> = emptyList(),
+        val verdicts: List<DepictVerdict> = emptyList(),
+        val checkError: String? = null,
+        val failures: List<GameImageService.Failure> = emptyList(),
+        val noModel: Boolean = false,
+        /** 第几次任务（界面区分新旧结果）。 */
+        val run: Long = 0,
+        /** 这次任务的词（已补释义，含模型补的）。 */
+        val words: List<GameWord> = emptyList(),
+    ) {
+        val running: Boolean get() = stage == Stage.CHECK || stage == Stage.DRAW
+        val checking: Boolean get() = stage == Stage.CHECK
+        val checkLabel: String get() = "检测 " + checkDone + "/" + checkTotal
+        val drawLabel: String get() = "已画 " + drawDone + "/" + drawTotal
+    }
+    val state = MutableStateFlow(State())
+    @Volatile private var job: Job? = null
+    private val lock = Any()
+    val running: Boolean get() = job?.isActive == true
+
+    /** 开始一次「检测 + 画图」。已有任务在跑就不动它。force = 不管能不能画都出图（跳过检测）。draw = false 只检测不画。 */
+    fun start(words: List<GameWord>, force: Boolean, draw: Boolean = true): Job {
+        synchronized(lock) {
+            job?.takeIf { it.isActive }?.let { return it }
+            val j = scope.launch { execute(words.distinctBy { it.key }, force, draw) }
+            job = j; return j
+        }
+    }
+    fun cancel() { job?.cancel() }
+    suspend fun awaitDone() { job?.join() }
+
+    private fun upd(f: (State) -> State) { synchronized(lock) { state.value = f(state.value) } }
+
+    private suspend fun execute(input: List<GameWord>, force: Boolean, draw: Boolean) {
+        val runId = state.value.run + 1
+        state.value = State(stage = Stage.CHECK, checkTotal = input.size, run = runId)
+        val words = runCatching { fillMeanings(input) }.getOrDefault(input)
+        val live = java.util.concurrent.ConcurrentHashMap<String, GameWord>().also { m -> words.forEach { m[it.key] = it } }
+        val byKey = words.associateBy { it.key }
+        upd { it.copy(words = words) }
+        val queued = java.util.Collections.synchronizedSet(HashSet<String>())
+        val drawJobs = ArrayList<Deferred<Unit>>()
+        val fails = java.util.Collections.synchronizedList(ArrayList<GameImageService.Failure>())
+        val notDep = java.util.Collections.synchronizedList(ArrayList<DepictVerdict>())
+        val all = java.util.Collections.synchronizedList(ArrayList<DepictVerdict>())
+        var model: ImageModel? = null; var modelLoaded = false
+        val modelLock = kotlinx.coroutines.sync.Mutex()
+        suspend fun modelOnce(): ImageModel? = modelLock.withLock { if (!modelLoaded) { model = withContext(AiDispatch.io) { runCatching { imageModel() }.getOrNull() }; modelLoaded = true }; model }
+
+        try {
+            coroutineScope {
+                val drawScope = this
+                fun offer(list: List<GameWord>) {
+                    if (!draw) return
+                    val todo = synchronized(drawJobs) { list.filter { queued.add(it.key) } }
+                    if (todo.isEmpty()) return
+                    upd { it.copy(drawTotal = it.drawTotal + todo.size) }
+                    todo.forEach { w ->
+                        if (images.cache.has(w.key)) { upd { it.copy(drawDone = it.drawDone + 1) }; return@forEach }
+                        synchronized(drawJobs) { drawJobs += drawScope.async(AiDispatch.io) {
+                            val m = modelOnce()
+                            if (m == null) { fails += GameImageService.Failure(w.key, w.word, "还没配置生图模型"); upd { it.copy(noModel = true, failures = synchronized(fails) { fails.toList() }) }; return@async }
+                            val r = runCatching { ModelGates.run(m.gateKey, m.concurrency, policy) { images.requests.incrementAndGet(); generatorOf(m).generate(prompt(w)) } }
+                            r.onSuccess { bytes -> runCatching { images.cache.put(w, bytes) }
+                                .onSuccess { upd { it.copy(drawDone = it.drawDone + 1) } }
+                                .onFailure { fails += GameImageService.Failure(w.key, w.word, "图片无法解码（" + (it.message ?: "格式不支持") + "）") } }
+                            r.onFailure { e -> if (e is CancellationException) throw e; fails += GameImageService.Failure(w.key, w.word, e.message ?: e.javaClass.simpleName) }
+                            upd { it.copy(failures = synchronized(fails) { fails.toList() }) }
+                        } }
+                    }
+                }
+
+                if (force) {
+                    all += words.map { DepictVerdict(it.key, it.word, true, "已打开「全部出图」") }
+                    upd { it.copy(checkDone = words.size, verdicts = all.toList()) }
+                    offer(words)
+                } else {
+                    depict.check(words, depictCache()) { batch ->
+                        remember(batch)
+                        // 模型补的释义写回这个词（原来没有释义的才补），之后画图、中文卡都用它
+                        val zhNew = HashMap<String, String>()
+                        batch.forEach { v -> val w = byKey[v.key] ?: return@forEach
+                            if (v.zh.isNotBlank() && GameMeanings.missing(w.zh)) { live[v.key] = w.copy(zh = v.zh); zhNew[w.word] = v.zh } }
+                        rememberZh(zhNew)
+                        all += batch
+                        val nd = batch.filter { !it.depictable }
+                        notDep += nd
+                        upd { it.copy(checkDone = (it.checkDone + batch.size).coerceAtMost(it.checkTotal), notDepictable = synchronized(notDep) { notDep.toList() }, verdicts = synchronized(all) { all.toList() }) }
+                        offer(batch.filter { it.depictable }.mapNotNull { live[it.key] })
+                    }.also { rep -> upd { it.copy(checkError = rep.modelError) } }
+                }
+                upd { it.copy(stage = Stage.DRAW, words = words.map { w -> live[w.key] ?: w }) }
+                drawJobs.toList().awaitAll()
+            }
+            upd { it.copy(stage = Stage.DONE) }
+        } catch (e: CancellationException) {
+            upd { it.copy(stage = Stage.STOPPED) }
+            throw e
+        }
+    }
 }

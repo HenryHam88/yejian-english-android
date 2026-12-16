@@ -174,7 +174,7 @@ fun WordPickerScreen(state: AppState, s: GameScreen.Picker) {
         if ("article" in sources) articleSel?.let { parts += state.gameWordsFromArticle(it) }
         if ("notebook" in sources) parts += state.gameWordsNotebook()
         sources.filter { it.startsWith("bank:") }.forEach { parts += state.gameWordsExam(it.removePrefix("bank:")) }
-        val merged = withContext(Dispatchers.Default) { WordPool.merge(*parts.toTypedArray()) }
+        val merged = withContext(Dispatchers.Default) { state.fillGameMeanings(WordPool.merge(*parts.toTypedArray()), listOfNotNull(articleSel.takeIf { "article" in sources })) }
         picker.setAll(merged); if (first) { picker.onlyNew(); first = false }
         loading = false; tick++
     }
@@ -209,7 +209,7 @@ fun WordPickerScreen(state: AppState, s: GameScreen.Picker) {
                             Text(w.word, fontFamily = FontFamily.Serif, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                             if (w.pos.isNotBlank()) Text("  " + w.pos.take(8), color = c.text2, fontSize = 12.sp, maxLines = 1)
                         }
-                        Text(w.zh, color = c.text2, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (GameMeanings.missing(w.zh)) "暂无释义" else w.zh, color = c.text2, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (w.isNew) Pill("生词", Tone.OUTLINE)
                 }
@@ -264,7 +264,10 @@ fun DepictNotice(items: List<DepictVerdict>, modelNote: String?, onUseZh: () -> 
                 Row(verticalAlignment = Alignment.Top) {
                     Text(v.word, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 16.sp, modifier = Modifier.widthIn(min = 72.dp, max = 140.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.width(10.dp))
-                    Text("（" + v.reason + "）", color = c.text2, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Column(Modifier.weight(1f)) {
+                        if (v.zh.isNotBlank()) Text(v.zh, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("（" + v.reason + "）", color = c.text2, style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
         }
@@ -279,51 +282,67 @@ fun DepictNotice(items: List<DepictVerdict>, modelNote: String?, onUseZh: () -> 
     }
 }
 
-/** 预生成图片：后台画（离开页面也继续），显示「已画 x/y」，失败逐词列出；再点一次只画还缺的。 */
+/** 预生成图片：后台「检测 + 画图」（离开页面也继续）。检测每批一出结果就马上开始画这一批能画的词。
+ * 进度分两行：「检测 x/y」「已画 x/y」，各带进度条。进行中按钮是「停止」（两段一起停）。 */
 @Composable
 fun ImagePrepPanel(state: AppState, words: List<GameWord>) {
     val c = LocalYejian.current
-    val prog by state.game.images.progress.collectAsState()
-    val scope = rememberCoroutineScope()
-    var checking by remember { mutableStateOf(false) }
-    var skipped by remember { mutableStateOf<List<DepictVerdict>>(emptyList()) }
+    val st by state.game.prep.state.collectAsState()
     val imgOk = state.gameImageConfigured()
-    val missing = remember(words, prog.done, prog.running) { state.game.images.missing(words).size }
+    val zhOf = remember(words, st.words) { zhLookup(words + st.words) }
+    val missing = remember(words, st.drawDone, st.running) { state.game.images.missing(words).size }
     SettingsGroup("图片卡", "提前把这批词的图画好，开局就不用等。") {
         Column(Modifier.padding(16.dp)) {
             if (!imgOk) { Caption("还没配置生图模型，这一批只出中文卡。"); Spacer(Modifier.height(8.dp))
                 SecondaryButton("去设置生图模型", Modifier.fillMaxWidth()) { state.goAiSettings.value = true }; return@Column }
             Caption("已有图 " + (words.size - missing) + " / " + words.size + " 个词")
-            if (prog.running || prog.total > 0) {
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(prog.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    if (prog.running) Caption("后台进行中")
-                }
-                ThinProgress(if (prog.total == 0) 0f else prog.done.toFloat() / prog.total, Modifier.fillMaxWidth().padding(top = 6.dp), height = 4.dp)
+            if (st.stage != app.yejian.english.ai.GameImagePipeline.Stage.IDLE) {
+                PrepProgressLines(st)
             }
-            if (skipped.isNotEmpty()) Caption("以下 " + skipped.size + " 个词没有具体形象，不出图（用中文卡）：" + skipped.take(12).joinToString("、") { it.word + "（" + it.reason + "）" } + (if (skipped.size > 12) "…" else ""), Modifier.padding(top = 8.dp))
-            if (prog.failures.isNotEmpty()) {
+            val nd = st.notDepictable
+            if (nd.isNotEmpty()) Caption("以下 " + nd.size + " 个词没有具体形象，不出图（用中文卡）：" + nd.take(12).joinToString("、") { it.word + zhOf(it.word, it.key).let { z -> if (z.isBlank()) "" else " " + z } + "（" + it.reason + "）" } + (if (nd.size > 12) "…" else ""), Modifier.padding(top = 8.dp))
+            st.checkError?.let { Caption("检测：" + it, Modifier.padding(top = 6.dp)) }
+            if (st.failures.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
-                Text("没画成 " + prog.failures.size + " 个：", color = c.warn, style = MaterialTheme.typography.bodyMedium)
-                prog.failures.take(8).forEach { f -> Caption(f.word + " — " + f.reason) }
-                if (prog.failures.size > 8) Caption("…还有 " + (prog.failures.size - 8) + " 个")
+                Text("没画成 " + st.failures.size + " 个：", color = c.warn, style = MaterialTheme.typography.bodyMedium)
+                st.failures.take(8).forEach { f -> Caption(f.word + zhOf(f.word, f.key).let { z -> if (z.isBlank()) "" else " " + z } + " — " + f.reason) }
+                if (st.failures.size > 8) Caption("…还有 " + (st.failures.size - 8) + " 个")
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (prog.running) SecondaryButton("停止", Modifier.weight(1f)) { state.game.images.cancel() }
-                else SecondaryButton(if (checking) "检测中…" else if (missing == 0) "都画好了" else "预生成图片（" + missing + "）", Modifier.weight(1f), enabled = !checking && missing > 0) {
-                    checking = true
-                    scope.launch {
-                        val force = state.game.prefs.value.forceImages
-                        val rep = state.game.depict.check(words, state.game.depictCache()); state.game.rememberDepict(rep.verdicts)
-                        skipped = if (force) emptyList() else rep.notDepictable
-                        val ok = if (force) words else rep.verdicts.filter { it.depictable }.mapNotNull { v -> words.firstOrNull { it.key == v.key } }
-                        state.game.images.pregenerate(ok); checking = false
-                    }
+                if (st.running) SecondaryButton("停止", Modifier.weight(1f)) { state.game.prep.cancel() }
+                else SecondaryButton(if (missing == 0 && st.stage == app.yejian.english.ai.GameImagePipeline.Stage.DONE) "都画好了" else "预生成图片（" + missing + "）", Modifier.weight(1f), enabled = missing > 0 || st.stage == app.yejian.english.ai.GameImagePipeline.Stage.IDLE) {
+                    state.game.prep.start(words, state.game.prefs.value.forceImages)
                 }
             }
         }
+    }
+}
+
+/** 单词 → 中文释义（按 key 或单词找）。 */
+fun zhLookup(words: List<GameWord>): (String, String) -> String {
+    val byKey = HashMap<String, String>(); val byWord = HashMap<String, String>()
+    words.forEach { w -> if (!GameMeanings.missing(w.zh)) { byKey[w.key] = GameText.sense(w.zh); byWord.putIfAbsent(GameText.norm(w.word), GameText.sense(w.zh)) } }
+    return { word, key -> byKey[key] ?: byWord[GameText.norm(word)] ?: "" }
+}
+
+/** 「检测 x/y」「已画 x/y」两行进度。 */
+@Composable
+fun PrepProgressLines(st: app.yejian.english.ai.GameImagePipeline.State) {
+    val stopped = st.stage == app.yejian.english.ai.GameImagePipeline.Stage.STOPPED
+    Spacer(Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(st.checkLabel, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        if (st.checking) Caption("后台进行中") else if (stopped) Caption("已停止")
+    }
+    ThinProgress(if (st.checkTotal == 0) 0f else st.checkDone.toFloat() / st.checkTotal, Modifier.fillMaxWidth().padding(top = 6.dp), height = 4.dp)
+    if (st.drawTotal > 0 || !st.checking) {
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(st.drawLabel, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            if (st.stage == app.yejian.english.ai.GameImagePipeline.Stage.DRAW) Caption("后台进行中")
+        }
+        ThinProgress(if (st.drawTotal == 0) 0f else st.drawDone.toFloat() / st.drawTotal, Modifier.fillMaxWidth().padding(top = 6.dp), height = 4.dp)
     }
 }
 

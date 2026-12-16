@@ -32,6 +32,7 @@ class CapabilityTester(private val vault: CredentialVault, private val client: O
             Capability.VISION -> "内置几何图：询问图中目标的颜色和形状（提示词不含答案）"
             Capability.OCR -> "内置两页无隐私图片样本（BLUE HARBOR 17 / GREEN HILL 29）"
             Capability.IMAGE -> "生成一张 256×256 小图（可能计费）"
+            Capability.TTS -> "合成一小段语音（可能计费）"
             Capability.WEB -> "公开词典查询：define \"serendipity\""
         }
         return TestPlan(c, url.toString(), sample, if (c.capability == Capability.IMAGE) "可能按张计费" else "少量 token 费用")

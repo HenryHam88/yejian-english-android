@@ -5,7 +5,8 @@ import kotlinx.serialization.json.*
 
 /** 一个词能不能画成图（以及为什么）。byModel = 是通用文本模型判断的（否则是本地词性规则）。 */
 @Serializable
-data class DepictVerdict(val key: String, val word: String, val depictable: Boolean, val reason: String, val byModel: Boolean = false)
+data class DepictVerdict(val key: String, val word: String, val depictable: Boolean, val reason: String, val byModel: Boolean = false,
+                         /** 模型给的简短中文释义（只在这个词原来没有释义时要求模型给）。 */ val zh: String = "")
 
 /**
  * 出图前先检测：词性规则 + 通用文本模型（分批、JSON 输出）。
@@ -70,13 +71,16 @@ object Depictability {
         return Heur.Likely(true, "按常用义出图")
     }
 
+    /** 显示用的中文释义：词自己的；没有就用模型补的。 */
+    private fun shownZh(w: GameWord, model: ModelItem?): String = if (!GameMeanings.missing(w.zh)) GameText.sense(w.zh) else model?.zh.orEmpty()
+
     /** 合并：肯定不能画 → 不能；否则以模型为准；模型没给结果 → 本地规则（理由里注明）。 */
     fun combine(w: GameWord, model: ModelItem?): DepictVerdict {
         when (val h = heuristic(w)) {
-            is Heur.No -> return DepictVerdict(w.key, w.word, false, h.reason, false)
+            is Heur.No -> return DepictVerdict(w.key, w.word, false, h.reason, false, shownZh(w, model))
             is Heur.Likely -> {
-                if (model != null) return DepictVerdict(w.key, w.word, model.depictable, model.reason.ifBlank { if (model.depictable) "有具体形象" else "没有具体形象" }.take(30), true)
-                return DepictVerdict(w.key, w.word, h.depictable, h.reason, false)
+                if (model != null) return DepictVerdict(w.key, w.word, model.depictable, model.reason.ifBlank { if (model.depictable) "有具体形象" else "没有具体形象" }.take(30), true, shownZh(w, model))
+                return DepictVerdict(w.key, w.word, h.depictable, h.reason, false, shownZh(w, null))
             }
         }
     }
@@ -84,21 +88,23 @@ object Depictability {
     /** 只需要问模型的词（规则已经能确定的不问，省 Token）。 */
     fun needsModel(w: GameWord): Boolean = heuristic(w) !is Heur.No
 
-    data class ModelItem(val word: String, val depictable: Boolean, val reason: String)
+    data class ModelItem(val word: String, val depictable: Boolean, val reason: String, val zh: String = "")
 
-    const val BATCH = 40
+    const val BATCH = 4
 
     val SYSTEM = """You judge whether each English word, in the given Chinese sense, can be shown as ONE simple flat illustration WITHOUT any text, so that a learner who sees only the picture can guess the word.
 Depictable (true): concrete objects, animals, plants, foods, vehicles, buildings, places, body parts, clothing, tools, people roles shown by clear visual cues, clearly visible actions (swim, run, cook).
 NOT depictable (false): abstract ideas (freedom, importance, theory), mental states that need context, function words, most adverbs, most adjectives (except clearly visual ones like round, wet, broken), words that a picture would confuse with a more common synonym, and anything that would need letters or numbers to show.
 Reply with ONLY one JSON object, no markdown, no other text:
 {"items":[{"i":1,"word":"apple","depictable":true,"reason":"具体水果"}]}
-One item per input word, same order, same "i". reason: very short Chinese (at most 12 characters)."""
+One item per input word, same order, same "i". reason: very short Chinese (at most 12 characters).
+If a word is marked "(no Chinese meaning)", also add "zh": a short Simplified Chinese meaning of that word in its most common sense (at most 8 characters), and judge depictable for that sense."""
 
     fun userText(words: List<GameWord>): String = buildString {
         append("WORDS:\n")
         words.forEachIndexed { i, w -> append(i + 1).append(". ").append(w.word.trim()); if (w.pos.isNotBlank()) append(" (").append(w.pos.trim()).append(')')
-            append(" — ").append(GameText.sense(w.zh)).append('\n') }
+            if (GameMeanings.missing(w.zh)) append(" — (no Chinese meaning)") else append(" — ").append(GameText.sense(w.zh))
+            append('\n') }
     }
     fun messages(words: List<GameWord>): JsonArray = buildJsonArray {
         addJsonObject { put("role", "system"); put("content", SYSTEM) }
@@ -123,7 +129,7 @@ One item per input word, same order, same "i". reason: very short Chinese (at mo
             val d = boolOf(o["depictable"] ?: o["ok"] ?: o["concrete"] ?: o["drawable"] ?: o["can_draw"] ?: o["result"]) ?: return
             val idx = str("i", "index", "id")?.trim()?.toIntOrNull()?.minus(1)?.takeIf { it in words.indices }
                 ?: str("word", "w")?.let { byWord[GameText.norm(it)] } ?: pos.takeIf { it in words.indices } ?: return
-            out[idx] = ModelItem(words[idx].word, d, str("reason", "why", "note").orEmpty().trim())
+            out[idx] = ModelItem(words[idx].word, d, str("reason", "why", "note").orEmpty().trim(), str("zh", "meaning", "chinese", "meaning_zh").orEmpty().trim().take(16))
         }
         fun walk(e: JsonElement) {
             val arr: JsonArray? = when (e) { is JsonArray -> e; is JsonObject -> (e["items"] ?: e["results"] ?: e["words"] ?: e["data"]) as? JsonArray; else -> null }

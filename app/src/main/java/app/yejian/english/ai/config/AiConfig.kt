@@ -5,7 +5,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** 五类独立 AI 能力。 */
-enum class Capability(val zh: String) { TEXT("通用文本"), VISION("视觉理解"), OCR("OCR 解析"), IMAGE("生图"), WEB("联网") }
+enum class Capability(val zh: String) { TEXT("通用文本"), VISION("视觉理解"), OCR("OCR 解析"), IMAGE("生图"), WEB("联网"), TTS("语音") }
 enum class EndpointMode { BASE_PLUS_PATH, FULL_ENDPOINT }
 enum class ThinkingMode { FOLLOW, OFF, ON }
 

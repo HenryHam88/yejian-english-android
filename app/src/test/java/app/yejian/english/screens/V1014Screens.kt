@@ -130,7 +130,7 @@ class V1014Screens {
     // ———— 开局前补图 ————
     private fun prep(dark: Boolean) {
         val fails = listOf(GameImageService.Failure("k1", "thunder", "模型拒绝生成（内容审核）"), GameImageService.Failure("k2", "orbit", "HTTP 503：服务繁忙，已重试 4 次"))
-        shoot("game-pregen-progress", dark, padded = false) { PrepScreen(GameImageService.Progress(true, 12, 30, fails, 10), fails, waiting = false, onSkip = {}, onStart = {}, onBack = {}) }
+        shoot("game-pregen-progress", dark, padded = false) { PrepScreen(app.yejian.english.ai.GameImagePipeline.State(app.yejian.english.ai.GameImagePipeline.Stage.DRAW, 30, 30, 12, 30), fails, waiting = false, onSkip = {}, onStart = {}, onBack = {}) }
     }
     @Test fun prepDark() = prep(true)
     @Test fun prepLight() = prep(false)
