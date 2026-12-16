@@ -271,9 +271,12 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
     // 词典加载完成后重新生成（v1.0.7 的 bug：只在词典没加载时算了一次，只剩 hope）
     val base = remember(article.current.versionNo, ready) { state.candidateGen.generate(article.id, article.current) }
     var ranked by remember(article.current.versionNo, ready) { mutableStateOf<List<String>?>(null) }
-    LaunchedEffect(article.current.versionNo, ready) {
-        // 异步 AI 重点排序：不阻塞主线程；离线时降级为本地完整清单
-        ranked = if (!state.online) emptyList() else state.rankFocus(base, article.current.fullText)
+    var regen by remember(article.current.versionNo, ready) { mutableIntStateOf(0) }
+    val focusKey = remember(base) { state.focusKey(article.id, article.current.versionNo, base, article.current.fullText) }
+    LaunchedEffect(article.current.versionNo, ready, regen) {
+        // 异步 AI 重点排序：不阻塞主线程；离线时降级为本地完整清单。按文章缓存：文章没改就不再请求（「重新生成」才再问）
+        if (regen > 0) ranked = null
+        ranked = if (!state.online) emptyList() else state.rankFocus(base, article.current.fullText, focusKey, refresh = regen > 0)
     }
     val cands = remember(base, ranked) { state.candidateGen.overlayAi(base, ranked.orEmpty()) }
     // 默认显示全部候选（整篇文章的词）；「AI 重点」只是筛选
@@ -300,6 +303,11 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
             if (!ready) Caption("词典加载中，加载完成后会自动补全释义…")
             if (ranked == null) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = c.text2); Spacer(Modifier.width(8.dp)); Caption("AI 正在挑重点…") }
             Segmented(listOf(true to "AI 重点", false to "全部"), sel.showAiOnly, { sel.showAiOnly = it; tick++ }, Modifier.fillMaxWidth())
+            if (sel.showAiOnly && state.online && state.aiConfigured()) Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Caption("按文章缓存，不重复请求", Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
+                YButton("重新生成", kind = ButtonKind.SECONDARY, compact = true, enabled = ranked != null) { regen++ }
+            }
             if (sel.showAiOnly && ranked != null && cands.none { it.aiFocus }) Caption(if (state.aiConfigured()) "AI 这次没挑出重点，切到「全部」看整篇的词" else "配置 AI 模型后，AI 会从整篇里挑出重点词", Modifier.padding(top = 6.dp))
             Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 YButton("全选整篇", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { sel.selectAll(vis); tick++ }

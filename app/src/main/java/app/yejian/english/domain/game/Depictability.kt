@@ -7,7 +7,8 @@ import kotlinx.serialization.json.*
 @Serializable
 data class DepictVerdict(val key: String, val word: String, val depictable: Boolean, val reason: String, val byModel: Boolean = false,
                          /** 模型给的简短中文释义（只在这个词原来没有释义时要求模型给）。 */ val zh: String = "",
-                         /** 画面说明（英文）：主体、让人一眼猜到这个义项的关键线索、要避开的其他义项。空 = 没有，画图用旧提示词。 */ val scene: String = "")
+                         /** 画面说明（英文）：主体、让人一眼猜到这个义项的关键线索、要避开的其他义项。空 = 没有，画图用旧提示词。 */ val scene: String = "",
+                         /** 临时结果：模型这次没给（超时 / 失败 / 没配置），先按规则定；下次检测只重发这些词。 */ val provisional: Boolean = false)
 
 /**
  * 出图前先检测：词性规则 + 通用文本模型（分批、JSON 输出）。

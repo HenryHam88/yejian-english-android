@@ -50,8 +50,18 @@ object AiDispatch {
 }
 
 /** 429 / 5xx / 网络抖动时指数退避重试（有 Retry-After 时按它等）。 */
-class RetryPolicy(val maxRetries: Int = 4, val baseDelayMs: Long = 800, val maxDelayMs: Long = 15_000, val sleep: suspend (Long) -> Unit = { delay(it) }) {
-    fun isTransient(e: Throwable): Boolean = when (e) {
+class RetryPolicy(val maxRetries: Int = 4, val baseDelayMs: Long = 800, val maxDelayMs: Long = 15_000, val sleep: suspend (Long) -> Unit = { delay(it) },
+                  /** 自定义「哪些错误可以重试」；null = 默认规则（429 / 5xx / 网络抖动）。 */
+                  val retryIf: ((Throwable) -> Boolean)? = null) {
+    companion object {
+        /**
+         * 生图专用：只有 429 / 503（服务商明确说「忙，稍后再来」，这次没画）才重试，而且最多一次，按 Retry-After 等；
+         * 超时、下载失败、其他错误都不自动重试（服务端可能已经画了、扣了费）。
+         */
+        fun images(sleep: suspend (Long) -> Unit = { delay(it) }): RetryPolicy =
+            RetryPolicy(maxRetries = 1, baseDelayMs = 2_000, maxDelayMs = 15_000, sleep = sleep, retryIf = { e -> e is AiHttpException && (e.code == 429 || e.code == 503) })
+    }
+    fun isTransient(e: Throwable): Boolean = retryIf?.invoke(e) ?: when (e) {
         is AiHttpException -> e.code == 0 || e.code == 408 || e.code == 429 || e.code >= 500
         is IOException, is app.yejian.english.domain.ai.AiOfflineException -> true
         else -> (e.message ?: "").let { m -> Regex("\\b(429|50[0-9])\\b").containsMatchIn(m) || m.contains("请求过快") }

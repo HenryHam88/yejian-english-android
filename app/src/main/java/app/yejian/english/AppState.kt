@@ -25,6 +25,9 @@ import kotlinx.coroutines.launch
 import java.time.ZoneId
 import java.util.UUID
 
+/** 「AI 重点」缓存在 kv 里的前缀。 */
+private const val FOCUS_PREFIX = "focus:"
+
 /** 应用状态容器（阶段 1）：AI 使用明确标注的本地测试替身，尚未接入真实服务。 */
 class AppState(ctx: Application) : AndroidViewModel(ctx) {
     private val db = Room.databaseBuilder(ctx, YejianDb::class.java, "yejian.db").addMigrations(app.yejian.english.data.db.MIGRATION_1_2, app.yejian.english.data.db.MIGRATION_2_3).build()
@@ -382,12 +385,26 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         persist = { k, v -> viewModelScope.launch { repo.putKv(k, v) } })
     val rankAi = FakeRankAi()
     /** 「AI 重点」：配置了通用文本模型时由真实模型挑选；没配置时为空（不再用本地规则冒充 AI）。返回候选 key。 */
-    suspend fun rankFocus(cands: List<Candidate>, text: String): List<String> {
-        val t = textTarget() ?: return emptyList()
-        val picked = runCatching { app.yejian.english.ai.ChatRankAi(t).rank(cands.map { it.point.headword }.distinct(), text) }.getOrDefault(emptyList())
+    /** 「AI 重点」结果缓存：文章 id + 版本 + 正文和候选词的摘要 → 模型挑出的词（v1.0.17：文章没改就不再请求）。 */
+    val focusCache = app.yejian.english.ai.FocusCache { k, v -> viewModelScope.launch { repo.putKv(FOCUS_PREFIX + k, kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v)) } }
+    fun focusKey(articleId: String, versionNo: Int, cands: List<Candidate>, text: String): String =
+        app.yejian.english.ai.FocusCache.key(articleId, versionNo, cands.map { it.point.headword }, text)
+    /** key 不为空时先查缓存；refresh = 「重新生成」（忽略缓存再问一次，成功才覆盖）。请求失败不缓存。 */
+    suspend fun rankFocus(cands: List<Candidate>, text: String, key: String? = null, refresh: Boolean = false): List<String> {
+        val picked = focusCache.get(key, refresh) {
+            val t = textTarget() ?: return@get null
+            runCatching { app.yejian.english.ai.ChatRankAi(t).rank(cands.map { it.point.headword }.distinct(), text) }.getOrNull()
+        }
         return picked.flatMap { h -> cands.filter { it.point.headword == h }.map { it.point.key } }
     }
     var online = true
+    // ===== 请求统计（设置 → 请求统计）：合并 1 秒内的多次计数再写 kv =====
+    @Volatile private var reqStatsPending: String? = null
+    @Volatile private var reqStatsJob: kotlinx.coroutines.Job? = null
+    init {
+        app.yejian.english.ai.RequestStats.persist = { s -> reqStatsPending = s
+            if (reqStatsJob?.isActive != true) reqStatsJob = viewModelScope.launch { kotlinx.coroutines.delay(1_000); reqStatsPending?.let { repo.putKv(app.yejian.english.ai.RequestStats.KV, it) } } }
+    }
     val lookup = LookupCoordinator(viewModelScope, senseAi, isConfigured = { aiConfigured() }, autoFetch = { autoSense.value },
         store = { k, r -> viewModelScope.launch { repo.putKv(SenseCache.kvKey(k), kotlinx.serialization.json.Json.encodeToString(app.yejian.english.domain.ai.AiSenseResult.serializer(), r)) } }) { online }
     // ===== AI 全文翻译（逐段，按文章版本缓存，不重复花 Token） =====
@@ -579,6 +596,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         kv["ui:space"]?.let { selectedSpace.value = it }
         kv["auto_sense"]?.toBooleanStrictOrNull()?.let { autoSense.value = it }
         translations.value = kv.filterKeys { it.startsWith("trans:") }.mapNotNull { (k, v) -> runCatching { k.removePrefix("trans:") to kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v).map { it.ifBlank { null } } }.getOrNull() }.toMap()
+        focusCache.preload(kv.filterKeys { it.startsWith(FOCUS_PREFIX) }.mapNotNull { (k, v) -> if (v.isBlank()) null else runCatching { k.removePrefix(FOCUS_PREFIX) to kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v) }.getOrNull() }.toMap())
+        if (app.yejian.english.ai.RequestStats.counters.value.isEmpty()) app.yejian.english.ai.RequestStats.load(kv[app.yejian.english.ai.RequestStats.KV])
         translationChecker.preload(kv.filterKeys { it.startsWith(app.yejian.english.ai.TranslationChecker.PREFIX) || it.startsWith(app.yejian.english.ai.TranslationChecker.REF_PREFIX) })
         lookup.preload(kv.filterKeys { it.startsWith(SenseCache.PREFIX) }.mapNotNull { (k, v) -> val key = SenseCache.parse(k) ?: return@mapNotNull null
             runCatching { key to kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.domain.ai.AiSenseResult.serializer(), v) }.getOrNull() }.toMap())

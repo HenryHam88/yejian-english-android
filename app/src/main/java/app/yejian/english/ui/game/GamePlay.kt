@@ -92,7 +92,7 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
         val allowed = if (!wantImages) emptySet() else if (force) words.map { it.key }.toSet()
             else state.game.depictCache().let { cache -> words.filter { w -> (cache[w.key] ?: Depictability.combine(w, null)).depictable }.map { it.key }.toSet() }
         val arr = withContext(Dispatchers.IO) { Array(words.size) { i -> val w = words[i]
-            if (w.key !in allowed) null else state.gameImageCache.bytes(w.key)?.let { b -> runCatching { app.yejian.english.data.GameImageCodec.decodeBitmap(b, cardPx) }.getOrNull() } } }
+            if (w.key !in allowed) null else state.gameImageCache.find(w)?.let { k -> state.gameImageCache.bytes(k) }?.let { b -> runCatching { app.yejian.english.data.GameImageCodec.decodeBitmap(b, cardPx) }.getOrNull() } } }
         bitmaps = arr
         engine = req.resume?.let { GameEngine.restore(it) { i -> arr.getOrNull(i) != null } }
             ?: GameEngine(words, req.settings, System.nanoTime(), hasImage = { i -> arr.getOrNull(i) != null })

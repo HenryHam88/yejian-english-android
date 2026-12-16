@@ -57,7 +57,7 @@ fun NavRow(label: String, summary: String? = null, icon: ImageVector? = null, on
     }
 }
 
-private enum class SettingsPage { MAIN, READING, REVIEW, DATA, DEV, AI, OCR, PROMPTS, STATS, VOICE }
+private enum class SettingsPage { MAIN, READING, REVIEW, DATA, DEV, AI, OCR, PROMPTS, STATS, VOICE, REQUESTS }
 
 // ———————————— 设置（Apple 设置式导航行） ————————————
 @Composable
@@ -74,6 +74,7 @@ fun SettingsScreen(state: AppState) {
         SettingsPage.PROMPTS -> { PromptsScreen(state, back); BackHandler(onBack = back); return }
         SettingsPage.STATS -> { StatsScreen(state, back); BackHandler(onBack = back); return }
         SettingsPage.VOICE -> { VoiceCachePage(state, back); BackHandler(onBack = back); return }
+        SettingsPage.REQUESTS -> { RequestStatsPage(back); return }
         SettingsPage.READING -> { ReadingSettingsPage(state, back); return }
         SettingsPage.REVIEW -> { ReviewSettingsPage(state, back); return }
         SettingsPage.DATA -> { SubPage("数据与备份", back, "数据只保存在本机。备份文件用你的口令加密（AES-GCM），不包含 API Key、令牌、服务连接配置、调试日志与缓存。") { BackupSection(state) }; return }
@@ -105,6 +106,9 @@ fun SettingsScreen(state: AppState) {
             NavRow("文档解析 / OCR", when (state.aiBook.ocrProvider) { app.yejian.english.ai.config.OcrProvider.deepseek -> "DeepSeek OCR"; app.yejian.english.ai.config.OcrProvider.kimi -> "Kimi"; app.yejian.english.ai.config.OcrProvider.local -> "本地提取" }, Icons.Default.Search) { page = SettingsPage.OCR }
             GroupDivider()
             NavRow("提示词", null, Icons.Default.Create) { page = SettingsPage.PROMPTS }
+            GroupDivider()
+            val reqs by app.yejian.english.ai.RequestStats.counters.collectAsState()
+            NavRow("请求统计", "今天 " + reqs.sumOf { it.todayOn(app.yejian.english.ai.RequestStats.today()) } + " 次", Icons.Default.Info) { page = SettingsPage.REQUESTS }
             GroupDivider()
             val autoOn by state.autoSense.collectAsState()
             SettingsRow("点词自动查本句语境义", if (autoOn) "配置了 AI 模型时，点词立即给出本句里的意思" else "关闭：点词只显示词典，需要时点「AI 翻译」", Icons.Default.Lock, trailing = { Switch(autoOn, { state.setAutoSense(it) }) })
@@ -215,3 +219,45 @@ private fun VoiceCachePage(state: AppState, onBack: () -> Unit) {
         dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { confirm = false } }, containerColor = c.surface)
 }
 
+
+/** 设置 → 请求统计：按模型数真实发出的 AI 请求（今天 / 累计），和服务商后台对账用。 */
+@Composable
+fun RequestStatsPage(onBack: () -> Unit) {
+    val c = LocalYejian.current
+    val list by app.yejian.english.ai.RequestStats.counters.collectAsState()
+    val d = app.yejian.english.ai.RequestStats.today()
+    var confirm by remember { mutableStateOf(false) }
+    SubPage("请求统计", onBack, "App 每真实发出一次 AI 请求（包括自动重试）就记一次，按模型分开记，可以和服务商后台的用量对账。只记次数，不记内容。") {
+        val sorted = app.yejian.english.ai.RequestStats.sorted(list, d)
+        SettingsGroup("合计") {
+            Row(Modifier.fillMaxWidth().padding(16.dp)) {
+                Column(Modifier.weight(1f)) { Text(sorted.sumOf { it.todayOn(d) }.toString(), style = MaterialTheme.typography.headlineSmall); Caption("今天") }
+                Column(Modifier.weight(1f)) { Text(sorted.sumOf { it.total }.toString(), style = MaterialTheme.typography.headlineSmall); Caption("累计") }
+            }
+        }
+        SettingsGroup("按模型") {
+            if (sorted.isEmpty()) Caption("还没有发出过 AI 请求", Modifier.padding(16.dp))
+            sorted.forEachIndexed { i, x ->
+                if (i > 0) GroupDivider()
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(x.model, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Caption(x.host)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("今天 " + x.todayOn(d), style = MaterialTheme.typography.bodyLarge)
+                        Caption("累计 " + x.total)
+                    }
+                }
+            }
+        }
+        Caption("「今天」按手机上的日期算；同一个模型在不同服务商下分开记。图片链接的下载不算请求。", Modifier.padding(top = 10.dp))
+        Spacer(Modifier.height(12.dp))
+        YButton("清零", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, enabled = sorted.isNotEmpty()) { confirm = true }
+    }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清零请求统计？") },
+        text = { Text("今天和累计的次数都会清零，只影响这里的统计。") },
+        confirmButton = { YButton("清零", kind = ButtonKind.DESTRUCTIVE, compact = true) { app.yejian.english.ai.RequestStats.clear(); confirm = false } },
+        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { confirm = false } }, containerColor = c.surface)
+}

@@ -170,7 +170,20 @@ class GameCenter(
 
     // ———— 出图检测缓存 ————
     fun depictCache(): Map<String, DepictVerdict> = HashMap(depictCache)
-    fun rememberDepict(v: List<DepictVerdict>) { v.filter { it.byModel }.forEach { depictCache[it.key] = it }; write(GameKv.DEPICT, GameKv.encDepict(HashMap(depictCache))) }
+    /**
+     * 存检测结果（v1.0.17：规则定下的、已有图的、临时的都存，下次不再发请求；临时结果不会盖掉正式结果）。
+     * 模型给没有释义的词补了释义：同一份结果再存一份到「单词|新释义」下，下次补完释义后也能直接命中。
+     */
+    fun rememberDepict(v: List<DepictVerdict>) {
+        if (v.isEmpty()) return
+        fun keep(x: DepictVerdict) { val old = depictCache[x.key]
+            if (x.provisional && old != null && !old.provisional) return
+            if (!x.byModel && old != null && old.byModel && x.reason == app.yejian.english.ai.DepictabilityChecker.HAS_IMAGE) return
+            depictCache[x.key] = x }
+        v.forEach { x -> keep(x)
+            if (x.zh.isNotBlank()) { val k2 = GameText.key(x.word, x.zh); if (k2 != x.key) keep(x.copy(key = k2)) } }
+        write(GameKv.DEPICT, GameKv.encDepict(HashMap(depictCache)))
+    }
 
     fun clearHistory() { history.value = emptyList(); write(GameKv.HIST, "") }
 }

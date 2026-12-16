@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 class V1016TestTimeoutsTest {
     @Test fun imageAndTtsClientsHaveLongTimeouts() {
         val img = HttpImageGenerator.imageClient
-        assertEquals(120_000, img.readTimeoutMillis); assertEquals(180_000, img.callTimeoutMillis)
+        assertEquals(180_000, img.readTimeoutMillis); assertEquals(180_000, img.callTimeoutMillis) // v1.0.17：生图最多等 3 分钟
         val tts = HttpTtsSynthesizer.ttsClient
         assertEquals(60_000, tts.readTimeoutMillis); assertEquals(90_000, tts.callTimeoutMillis)
         assertEquals(30_000, ConnTest.defaultClient.callTimeoutMillis)

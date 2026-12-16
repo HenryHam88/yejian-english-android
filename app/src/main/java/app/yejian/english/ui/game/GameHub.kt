@@ -290,12 +290,13 @@ fun ImagePrepPanel(state: AppState, words: List<GameWord>) {
     val st by state.game.prep.state.collectAsState()
     val imgOk = state.gameImageConfigured()
     val zhOf = remember(words, st.words) { zhLookup(words + st.words) }
-    val missing = remember(words, st.drawDone, st.running) { state.game.images.missing(words).size }
+    // 「已有图」按补完释义后的词算（和预生成用的同一套 key），不然会少算、让人以为还要再画
+    val missing by produceState(-1, words, st.drawDone, st.running) { value = withContext(Dispatchers.IO) { state.game.images.missing(state.fillGameMeanings(words)).size } }
     SettingsGroup("图片卡", "提前把这批词的图画好，开局就不用等。") {
         Column(Modifier.padding(16.dp)) {
             if (!imgOk) { Caption("还没配置生图模型，这一批只出中文卡。"); Spacer(Modifier.height(8.dp))
                 SecondaryButton("去设置生图模型", Modifier.fillMaxWidth()) { state.goAiSettings.value = true }; return@Column }
-            Caption("已有图 " + (words.size - missing) + " / " + words.size + " 个词")
+            Caption(if (missing < 0) "正在统计已有图…" else "已有图 " + (words.size - missing) + " / " + words.size + " 个词")
             if (st.stage != app.yejian.english.ai.GameImagePipeline.Stage.IDLE) {
                 PrepProgressLines(st)
             }
@@ -311,7 +312,7 @@ fun ImagePrepPanel(state: AppState, words: List<GameWord>) {
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (st.running) SecondaryButton("停止", Modifier.weight(1f)) { state.game.prep.cancel() }
-                else SecondaryButton(if (missing == 0 && st.stage == app.yejian.english.ai.GameImagePipeline.Stage.DONE) "都画好了" else "预生成图片（" + missing + "）", Modifier.weight(1f), enabled = missing > 0 || st.stage == app.yejian.english.ai.GameImagePipeline.Stage.IDLE) {
+                else SecondaryButton(if (missing == 0 && st.stage == app.yejian.english.ai.GameImagePipeline.Stage.DONE) "都画好了" else if (missing < 0) "预生成图片" else "预生成图片（" + missing + "）", Modifier.weight(1f), enabled = missing != 0 || st.stage == app.yejian.english.ai.GameImagePipeline.Stage.IDLE) {
                     state.game.prep.start(words, state.game.prefs.value.forceImages)
                 }
             }
@@ -343,6 +344,26 @@ fun PrepProgressLines(st: app.yejian.english.ai.GameImagePipeline.State) {
             if (st.stage == app.yejian.english.ai.GameImagePipeline.Stage.DRAW) Caption("后台进行中")
         }
         ThinProgress(if (st.drawTotal == 0) 0f else st.drawDone.toFloat() / st.drawTotal, Modifier.fillMaxWidth().padding(top = 6.dp), height = 4.dp)
+    }
+    if (!st.counts.isEmpty) DrawCountsLine(st.counts, Modifier.padding(top = 8.dp))
+}
+
+/** 这次实际发出的生图请求：请求 / 成功 / 失败 / 重试 / 可能已扣费（和服务商后台对账用）。 */
+@Composable
+fun DrawCountsLine(n: app.yejian.english.ai.GameImageService.DrawCounts, modifier: Modifier = Modifier, title: String = "本次生图请求") {
+    val c = LocalYejian.current
+    Column(modifier.fillMaxWidth()) {
+        Caption(title)
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("请求" to n.requests, "成功" to n.ok, "失败" to n.failed, "重试" to n.retries).forEach { (k, v) ->
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).border(1.dp, c.line, RoundedCornerShape(10.dp)).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(v.toString(), style = MaterialTheme.typography.titleMedium)
+                    Text(k, style = MaterialTheme.typography.labelSmall, color = c.text2)
+                }
+            }
+        }
+        if (n.charged > 0) Text("可能已扣费 " + n.charged + " 张：超时或下载失败，没有自动重画", color = c.warn, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+        else Caption("可能已扣费 0", Modifier.padding(top = 4.dp))
     }
 }
 
@@ -612,6 +633,10 @@ fun GalleryScreen(state: AppState) {
             if (items.isNotEmpty()) YButton("全部清空", kind = ButtonKind.SECONDARY, compact = true) { clearAll = true }
         }
         if (prog.running) Caption(prog.label + " · 后台进行中", Modifier.padding(top = 4.dp))
+        val pst by state.game.prep.state.collectAsState()
+        if (pst.stage != app.yejian.english.ai.GameImagePipeline.Stage.IDLE) {
+            DrawCountsLine(pst.counts, Modifier.padding(top = 8.dp), title = "本次预生成" + when (pst.stage) { app.yejian.english.ai.GameImagePipeline.Stage.DONE -> "（已完成）"; app.yejian.english.ai.GameImagePipeline.Stage.STOPPED -> "（已停止）"; else -> "（进行中）" })
+        }
         val rd by state.game.images.redraw.collectAsState()
         if (items.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
@@ -625,6 +650,7 @@ fun GalleryScreen(state: AppState) {
         if (rd.total > 0) {
             Caption((if (rd.running) "正在用新提示词重画 " else if (rd.stopped) "已停止重画 " else "重画完成 ") + rd.done + "/" + rd.total + " · 已替换 " + rd.replaced + " 张" +
                 (if (rd.failures.isNotEmpty()) " · 没画成 " + rd.failures.size + " 张（旧图保留）" else ""), Modifier.padding(top = 4.dp))
+            if (!rd.counts.isEmpty) Caption("重画请求：" + rd.counts.label)
             rd.failures.take(5).forEach { f -> Caption(f.word + " — " + f.reason) }
         }
         Spacer(Modifier.height(8.dp))
