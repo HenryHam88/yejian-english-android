@@ -327,7 +327,7 @@ fun GameResultsScreen(state: AppState, req: PlayRequest, r: GameResult, onExit: 
     BackHandler(onBack = onExit)
     val list = state.game.list(meta.listId)
     val title = when (meta.mode) { SessionMeta.MODE_CAMPAIGN -> meta.title + " · 第 " + (meta.levelIndex + 1) + " 关"; else -> meta.title }
-    val head = when { r.cleared -> "通关！"; r.outcome == GameEngine.Outcome.TIME_UP.name -> "时间到"; r.outcome == GameEngine.Outcome.QUIT.name && meta.mode == SessionMeta.MODE_FREE && req.settings.levelRule == LevelRule.ENDLESS -> "本局结束"; else -> "再接再厉" }
+    val head = when { r.cleared && r.stars > 0 -> "通关！"; r.cleared -> "差一点"; r.outcome == GameEngine.Outcome.TIME_UP.name -> "时间到"; r.outcome == GameEngine.Outcome.QUIT.name && meta.mode == SessionMeta.MODE_FREE && req.settings.levelRule == LevelRule.ENDLESS -> "本局结束"; else -> "再接再厉" }
     val roll = remember { Animatable(0f) }
     LaunchedEffect(r) { delay(300); roll.animateTo(r.score.toFloat(), tween(1200)) }
     val starAnims = remember { List(3) { Animatable(0f) } }
@@ -360,7 +360,7 @@ fun GameResultsScreen(state: AppState, req: PlayRequest, r: GameResult, onExit: 
             SecondaryButton(added?.let { "已加入闪卡（" + it + " 张）" } ?: "错词加入闪卡", Modifier.fillMaxWidth(), enabled = added == null) { added = state.addGameWordsToCards(r.wrongWords) }
         }
         Spacer(Modifier.height(22.dp))
-        val nextCampaign = meta.mode == SessionMeta.MODE_CAMPAIGN && list != null && r.cleared && meta.levelIndex + 1 < list.levelCount
+        val nextCampaign = meta.mode == SessionMeta.MODE_CAMPAIGN && list != null && r.cleared && r.stars > 0 && meta.levelIndex + 1 < list.levelCount
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SecondaryButton("只练错词", Modifier.weight(1f), enabled = r.wrongWords.isNotEmpty()) {
                 state.game.playing.value = PlayRequest(r.wrongWords, req.settings.copy(levelRule = LevelRule.FIXED, fixedLevels = 1, perRound = 0), SessionMeta(SessionMeta.MODE_WRONG, "错词练习", meta.listId, meta.levelIndex, System.currentTimeMillis())) }

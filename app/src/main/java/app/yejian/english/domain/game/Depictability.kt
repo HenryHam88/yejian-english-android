@@ -146,6 +146,10 @@ One item per input word, same order, same "i". reason: very short Chinese (at mo
             Regex("\"(?:word|w)\"\\s*:\\s*\"([^\"]+)\"[^{}]*?\"(?:depictable|ok|concrete|drawable)\"\\s*:\\s*\"?(true|false|yes|no)\"?(?:[^{}]*?\"reason\"\\s*:\\s*\"([^\"]*)\")?", RegexOption.IGNORE_CASE)
                 .findAll(raw).forEach { m -> val idx = byWord[GameText.norm(m.groupValues[1])] ?: return@forEach
                     out[idx] = ModelItem(words[idx].word, m.groupValues[2].lowercase() in setOf("true", "yes"), m.groupValues[3]) }
+            // 只有序号没有单词：{"i":1,"depictable":true}
+            Regex("\\{[^{}]*?\"(?:i|index|id)\"\\s*:\\s*\"?(\\d+)\"?[^{}]*?\"(?:depictable|ok|concrete|drawable)\"\\s*:\\s*\"?(true|false|yes|no)\"?(?:[^{}]*?\"reason\"\\s*:\\s*\"([^\"]*)\")?", RegexOption.IGNORE_CASE)
+                .findAll(raw).forEach { m -> val idx = (m.groupValues[1].toIntOrNull() ?: return@forEach) - 1
+                    if (idx in words.indices && idx !in out) out[idx] = ModelItem(words[idx].word, m.groupValues[2].lowercase() in setOf("true", "yes"), m.groupValues[3]) }
         }
         return out
     }

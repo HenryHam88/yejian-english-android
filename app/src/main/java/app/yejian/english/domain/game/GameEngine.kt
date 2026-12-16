@@ -288,6 +288,9 @@ class GameEngine(
     private fun end(o: Outcome) { outcome = o; endRealT = realT }
 
     // ———— 粒子 / 飘字（固定容量、交换删除） ————
+    /** 只给性能测试用：在屏幕中间连放 times 次爆裂（每次 BURST 个粒子，总数不超过池子容量）。 */
+    internal fun burstForTest(times: Int) { repeat(times) { burst(width / 2, topPad, ZH_W_DP * density, ZH_H_DP * density, CardKind.ZH) } }
+
     private fun burst(cx: Float, top: Float, w: Float, h: Float, kind: CardKind) {
         val n = min(BURST, MAX_PARTICLES - pN); val d = density
         for (k in 0 until n) { val i = pN++
@@ -371,8 +374,8 @@ class GameEngine(
 }
 
 object GameRules {
-    /** 星级：没通关 0 星；通关后正确率 ≥ 90% 三星、≥ 75% 两星，其余一星。 */
-    fun stars(cleared: Boolean, accuracy: Float): Int = when { !cleared -> 0; accuracy >= 0.9f -> 3; accuracy >= 0.75f -> 2; else -> 1 }
+    /** 星级：没通关 0 星；通关后正确率 ≥ 90% 三星、≥ 75% 两星、≥ 60% 一星，更低 0 星（不解锁下一关）。 */
+    fun stars(cleared: Boolean, accuracy: Float): Int = when { !cleared -> 0; accuracy >= 0.9f -> 3; accuracy >= 0.75f -> 2; accuracy >= 0.6f -> 1; else -> 0 }
 }
 
 @Serializable data class WordOutcome(val key: String, val word: String, val correct: Int, val wrong: Int)

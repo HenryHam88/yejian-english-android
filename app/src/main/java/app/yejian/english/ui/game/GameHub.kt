@@ -460,7 +460,7 @@ fun LevelMapScreen(state: AppState, listId: String) {
     val p = progressAll[l.id] ?: ListProgress(l.id)
     val pal = GamePalette(isDarkGame())
     val cur = p.current(l.levelCount)
-    GameSubPage(l.name, { state.game.go(GameScreen.Hub) }, "每关 " + l.levelSize + " 个词。正确率 ≥ 60% 一星、≥ 80% 两星、≥ 95% 三星；拿到星就解锁下一关。") {
+    GameSubPage(l.name, { state.game.go(GameScreen.Hub) }, "每关 " + l.levelSize + " 个词。通关且正确率 ≥ 60% 一星、≥ 75% 两星、≥ 90% 三星；拿到星就解锁下一关。") {
         LazyColumn(Modifier.weight(1f)) {
             item {
                 val m = state.game.masteredIn(l)
