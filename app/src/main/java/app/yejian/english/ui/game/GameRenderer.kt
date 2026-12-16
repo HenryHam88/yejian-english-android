@@ -87,6 +87,8 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
     private var shownScore = 0f; private var lastT = 0.0
     private var levelLabel = ""; private var levelLabelFor = -1
 
+    companion object { const val GLOW_R = 14f; const val CARD_GLOW_R = 18f }
+
     // ———— 布局（dp → px） ————
     val statsH = 44f * d
     fun lineY(h: Float) = h - 30f * d
@@ -118,7 +120,47 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
         var k = s.length; while (k > 1 && tp.measureText(s, 0, k) + tp.measureText("…") > maxW) k--; return s.substring(0, k) + "…" }
     private fun shortPos(p: String): String = p.trim().split(Regex("[\\s/&,，]+")).firstOrNull { it.isNotBlank() }?.let { if (it.endsWith(".")) it else "$it." }?.take(6).orEmpty()
 
+    /** 开局前预热的帧数：这几帧里游戏时钟不走（见 GamePlayScreen），把所有文字、图形、图片先画一遍（几乎透明）。 */
+    var warmFrames = 0
+    /** 所有词的文字（截断、字母提示、例句）一次算好：不在卡片第一次出现的那一帧做 measureText 循环。 */
+    fun prepareTexts() { for (i in 0 until n) ensureText(i) }
+
+    /**
+     * 预热：把这一局要用到的字形（中文释义、字母提示、数字、连击、漏掉、第 N 关…）、心形 / 星形路径、阴影、每张图片都画一次，
+     * 透明度只有 2/255（画在正常帧上面，肉眼看不到）。字形进字形缓存、位图上传成纹理、阴影遮罩建好，正式开始后就不会在出卡 / 连击 / 漏词那一帧现做。
+     */
+    fun warmUp(c: Canvas, w: Float, h: Float) {
+        prepareTexts()
+        val wa = 2
+        var y = statsH + 30f * d; val x0 = 12f * d
+        for (i in 0 until n) {
+            tp.typeface = sans; tp.textSize = 19f * sp; tp.color = pal.text; tp.alpha = wa; c.drawText(zhText[i]!!, x0, y, tp)
+            tp.typeface = serif; tp.textSize = 11f * sp; tp.alpha = wa; if (posText[i]!!.isNotEmpty()) c.drawText(posText[i]!!, x0, y, tp)
+            tp.textSize = hintSize[i]; tp.alpha = wa; c.drawText(hintText[i]!!, x0, y, tp); c.drawText(hintFirstText[i]!!, x0, y, tp)
+            clozeText[i]?.let { tp.textSize = 10f * sp; tp.alpha = wa; c.drawText(it, x0, y, tp) }
+            images.getOrNull(i)?.let { b -> dst.set(x0, y, x0 + 80f * d, y + 80f * d); bmpPaint.alpha = wa; c.drawBitmap(b, null, dst, bmpPaint) }
+            y += 4f * d; if (y > h - 60f * d) y = statsH + 30f * d
+        }
+        bmpPaint.alpha = 255
+        val glyphs = "+-×0123456789 分连击漏掉危险线第关下落加快继续加油不会输"
+        for ((tf, size) in listOf(serifBold to 20f, serifBold to 16f, serifBold to 18f, sans to 20f, sans to 14f, sans to 44f, Typeface.DEFAULT to 12f, Typeface.DEFAULT to 14f, Typeface.DEFAULT to 10f)) {
+            tp.typeface = tf; tp.textSize = size * sp; tp.color = pal.text; tp.alpha = wa; c.drawText(glyphs, x0, h / 2, tp) }
+        // 连击横幅 / 卡片阴影 / 光晕（固定半径，遮罩建一次就能复用）
+        r.set(x0, h / 2, x0 + 120f * d, h / 2 + 42f * d)
+        fill.color = pal.bannerBg; fill.alpha = wa; fill.setShadowLayer(26f * d, 0f, 0f, Ease.alpha(pal.gold, 0.01f)); c.drawRoundRect(r, 21f * d, 21f * d, fill); fill.clearShadowLayer()
+        shadowPaint.color = pal.card; shadowPaint.alpha = wa; shadowPaint.setShadowLayer(14f * d, 0f, 5f * d, Ease.alpha(pal.shadow, 0.01f)); c.drawRoundRect(r, 15f * d, 15f * d, shadowPaint)
+        stroke.strokeWidth = 1.5f * d; stroke.color = Ease.alpha(pal.text, 0.01f); stroke.setShadowLayer(CARD_GLOW_R * d, 0f, 0f, Ease.alpha(pal.text, 0.01f)); c.drawRoundRect(r, 15f * d, 15f * d, stroke); stroke.clearShadowLayer()
+        linePaint.strokeWidth = 2f * d; linePaint.color = Ease.alpha(pal.red, 0.01f); linePaint.setShadowLayer(GLOW_R * d, 0f, 0f, Ease.alpha(pal.red, 0.01f)); c.drawLine(x0, h / 2, x0 + 40f * d, h / 2, linePaint); linePaint.clearShadowLayer()
+        fill.color = pal.gold; fill.alpha = wa; c.save(); c.translate(x0, h / 2); c.scale(8f * d, 8f * d); c.drawPath(star, fill); c.drawPath(heart, fill); c.restore()
+        fill.alpha = 255
+    }
+
     fun draw(c: Canvas, w: Float, h: Float) {
+        if (warmFrames > 0) { drawFrame(c, w, h); warmUp(c, w, h); warmFrames--; return }
+        drawFrame(c, w, h)
+    }
+
+    private fun drawFrame(c: Canvas, w: Float, h: Float) {
         val ly = lineY(h)
         e.setViewport(w, ly, statsH + 8f * d, d)
         val t = e.realT
@@ -149,7 +191,8 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
         val inten = max(near * pulse, flash)
         linePaint.strokeWidth = (2f + 1.5f * inten) * d
         linePaint.color = if (inten > 0.05f) Ease.mix(pal.lineIdle, pal.red, inten) else pal.lineIdle
-        if (inten > 0.05f) linePaint.setShadowLayer(14f * d * inten, 0f, 0f, Ease.alpha(pal.red, 0.8f * inten)) else linePaint.clearShadowLayer()
+        // v1.0.19：光晕半径固定（半径每帧变 = 每帧重新生成模糊遮罩，会掉帧），只改透明度
+        if (inten > 0.05f) linePaint.setShadowLayer(GLOW_R * d, 0f, 0f, Ease.alpha(pal.red, 0.8f * inten)) else linePaint.clearShadowLayer()
         c.drawLine(10f * d, ly, w - 10f * d, ly, linePaint)
         tp.typeface = Typeface.DEFAULT; tp.textSize = 10f * sp; tp.color = if (inten > 0.3f) pal.red else pal.lineLabel; tp.textAlign = Paint.Align.RIGHT
         c.drawText("危险线", w - 12f * d, ly + 14f * d, tp); tp.textAlign = Paint.Align.LEFT
@@ -174,7 +217,7 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
         r.set(x, top, x + cw, top + ch)
         shadowPaint.color = pal.card; shadowPaint.alpha = a; shadowPaint.setShadowLayer(14f * d, 0f, 5f * d, Ease.alpha(pal.shadow, alpha))
         c.drawRoundRect(r, rad, rad, shadowPaint)
-        if (glow > 0f) { stroke.strokeWidth = 1.5f * d; stroke.color = Ease.alpha(pal.text, 0.7f * glow * alpha); stroke.setShadowLayer(18f * d * glow, 0f, 0f, Ease.alpha(pal.text, 0.55f * glow)); c.drawRoundRect(r, rad, rad, stroke); stroke.clearShadowLayer() }
+        if (glow > 0f) { stroke.strokeWidth = 1.5f * d; stroke.color = Ease.alpha(pal.text, 0.7f * glow * alpha); stroke.setShadowLayer(CARD_GLOW_R * d, 0f, 0f, Ease.alpha(pal.text, 0.55f * glow)); c.drawRoundRect(r, rad, rad, stroke); stroke.clearShadowLayer() }
         r.set(x + 0.5f * d, top + 0.5f * d, x + cw - 0.5f * d, top + ch - 0.5f * d)
         stroke.strokeWidth = if (glow < 0f) (1f - glow) * d else d
         stroke.color = if (glow < 0f) Ease.mix(pal.border, pal.red, -glow * 0.9f) else pal.border; stroke.alpha = a
@@ -193,8 +236,8 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
                 c.drawText(cl, cx, top + 73f * d, tp); tp.textAlign = Paint.Align.LEFT } }
         } else {
             val isz = 80f * d; val ix = cx - isz / 2; val iy = top + 8f * d
-            images.getOrNull(i)?.let { b -> c.save(); clip.reset(); clip.addRoundRect(ix, iy, ix + isz, iy + isz, 11f * d, 11f * d, Path.Direction.CW); c.clipPath(clip)
-                dst.set(ix, iy, ix + isz, iy + isz); bmpPaint.alpha = a; c.drawBitmap(b, null, dst, bmpPaint); c.restore() }
+            // v1.0.19：圆角已经在开局前烤进位图（GameImageCodec.bakeCard），这里不再 clipPath，只画一次位图
+            images.getOrNull(i)?.let { b -> dst.set(ix, iy, ix + isz, iy + isz); bmpPaint.alpha = a; c.drawBitmap(b, null, dst, bmpPaint) }
             if (hint != null) { tp.typeface = serif; tp.textSize = hintSize[i]; tp.color = if (card.hintFirst) pal.soft else pal.mut2; tp.alpha = a; tp.textAlign = Paint.Align.CENTER
                 c.drawText(hint, cx, top + 105f * d, tp); tp.textAlign = Paint.Align.LEFT }
         }
@@ -262,6 +305,9 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
         val clen = num(e.combo); System.arraycopy(buf, 0, buf, 1, clen); buf[0] = '×'
         c.save(); c.translate(cx + 32f * d, y - 5f * d); c.scale(pop, pop); c.drawText(buf, 0, clen + 1, 0f, 5f * d, tp); c.restore()
         // 命
+        if (e.s.infiniteLives) { // 无限红心：一颗心 + ∞
+            heartAt(c, w - 40f * d, y - 5f * d, 1f, 0f, 0)
+            tp.typeface = serifBold; tp.textSize = 17f * sp; tp.color = pal.text; tp.alpha = 255; c.drawText("∞", w - 28f * d, y + 1f * d, tp); return }
         if (e.s.noLose) { tp.typeface = Typeface.DEFAULT; tp.textSize = 12f * sp; tp.color = pal.mut; tp.textAlign = Paint.Align.RIGHT; c.drawText("不会输", w - 14f * d, y - 0.5f * d, tp); tp.textAlign = Paint.Align.LEFT; return }
         val total = e.s.lives
         if (total > 5) { // 命多时：一颗心 + ×N

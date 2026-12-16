@@ -119,7 +119,7 @@ class BundledExamPackage(private val info: BundledBankInfo, private val words: L
     override val licensed = true
     override val bundled = true
     override fun entries(): List<BankEntry> = words.map { w ->
-        val e = dict.lookup(w.lowercase()).firstOrNull()
+        val e = PrimarySense.pick(dict.lookup(w.lowercase())) // v1.0.19：常用义，不是第一行
         val s = e?.senses?.firstOrNull()
         BankEntry(e?.headword ?: w, e?.pos.orEmpty(), s?.zh.orEmpty(), senseId = s?.id)
     }

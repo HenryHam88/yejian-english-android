@@ -18,6 +18,17 @@ data class DepictVerdict(val key: String, val word: String, val depictable: Bool
 object Depictability {
     enum class Pos { N, V, ADJ, ADV, PREP, CONJ, PRON, ART, NUM, INTJ, AUX, OTHER }
 
+    /** v1.0.19 补的虚词（审计用：和 v1.0.18 的规则对比）。 */
+    val EXTRA_FUNCTION_WORDS: Set<String> get() = EXTRA
+    private val EXTRA: Set<String> = (
+        // v1.0.19：else 这类虚词也被画成了图片卡（猜不出来）——补上常见的副词性虚词、不定代词、限定词、连词
+        "else otherwise anyway anyhow instead meanwhile somehow somewhat somewhere anywhere everywhere nowhere elsewhere whenever wherever " +
+        "once twice again ago thereby whereby hereby therefore accordingly besides likewise namely regardless nonetheless " +
+        "someone somebody something anyone anybody anything everyone everybody everything nobody nothing none oneself yourselves " +
+        "several enough various certain own same whichever whatsoever lest provided whilst albeit plus versus " +
+        "beneath underneath throughout amid amidst unto thereafter hereafter forth henceforth thereof whereupon soon later lately afterwards " +
+        "aside apart away forward forwards backward backwards indoors outdoors overhead abroad ahead thus").split(' ').filter { it.isNotBlank() }.toSet()
+
     val FUNCTION_WORDS: Set<String> = ("a an the and or but nor so yet if unless because although though while whereas whether as than that this these those " +
         "of in on at by for from to into onto upon with without within about above below over under between among through during before after " +
         "since until till against toward towards across along around behind beside besides beyond despite except inside outside near per via " +
@@ -26,7 +37,7 @@ object Depictability {
         "be am is are was were been being do does did have has had will would shall should can could may might must ought " +
         "not no yes very too also just only even still already yet ever never always often sometimes usually rarely seldom however therefore moreover " +
         "furthermore nevertheless otherwise thus hence indeed perhaps maybe quite rather really almost nearly here there then now some any each every " +
-        "either neither both all few many much more most less least such other another").split(' ').filter { it.isNotBlank() }.toSet()
+        "either neither both all few many much more most less least such other another").split(' ').filter { it.isNotBlank() }.toSet() + EXTRA_FUNCTION_WORDS
 
     private val ABSTRACT_SUFFIX = listOf("tion", "sion", "ness", "ity", "ism", "ment", "ance", "ence", "dom", "ship", "hood", "acy", "ology", "ure")
     /** 带抽象后缀但其实能画出来的常见名词（防误伤）。 */
@@ -55,9 +66,20 @@ object Depictability {
     sealed interface Heur { data class No(val reason: String) : Heur; data class Likely(val depictable: Boolean, val reason: String) : Heur }
 
     /** 本地词性规则。No = 肯定画不出来（不再问模型）。 */
+    /**
+     * v1.0.19：词典里这个词的全部词性（例如 else → "a adv"）。AppState 加载完 ECDICT 后设置；没有时只看卡片上的词性。
+     * 根因：卡片只带第一行的词性（else 是 a.，along 是 adv.），光看它会把虚词当成形容词交给模型，模型又常说「能画」。
+     */
+    @Volatile var dictPos: ((String) -> String?)? = null
+    private val FUNCTION_POS = setOf(Pos.ADV, Pos.PREP, Pos.CONJ, Pos.PRON, Pos.ART, Pos.AUX, Pos.INTJ)
+
     fun heuristic(w: GameWord): Heur {
         val word = GameText.norm(w.word); val ps = posSet(w.pos)
         if (word in FUNCTION_WORDS) return Heur.No("功能词，没有具体形象")
+        // 词典里的全部词性都是虚词词性（副词、介词、连词、代词、冠词…），没有名词 / 动词 / 形容词 / 数词 → 虚词（along、ever、somewhat…）。
+        // 带形容词的（big、hot、tall）不算：形容词可以画对比图，交给后面的规则和模型。
+        if (' ' !in word) dictPos?.invoke(word)?.let { all -> val ap = posSet(all)
+            if (ap.isNotEmpty() && ap.all { it in FUNCTION_POS }) return Heur.No("虚词，没有具体形象") }
         val content = ps.intersect(setOf(Pos.N, Pos.V, Pos.ADJ, Pos.NUM))
         if (ps.isNotEmpty() && content.isEmpty()) {
             val p = ps.first()
@@ -87,6 +109,15 @@ object Depictability {
         }
     }
 
+    /** 规则就能确定画不出来（功能词、副词、介词、连词、代词…）。v1.0.19：这类词不管缓存里的结论、也不管是不是已经有图，都不做图片卡（除非打开「没有具体形象的词也出图」）。 */
+    fun ruleNo(w: GameWord): Boolean = heuristic(w) is Heur.No
+
+    /** 抽象词：本地规则判成抽象名词，或者检测结论的理由里写着「抽象」。 */
+    fun isAbstract(w: GameWord, cached: DepictVerdict?): Boolean {
+        if (cached != null && !cached.depictable && cached.reason.contains("抽象")) return true
+        return (heuristic(w) as? Heur.Likely)?.let { !it.depictable && it.reason.contains("抽象") } == true
+    }
+
     /** 只需要问模型的词（规则已经能确定的不问，省 Token）。 */
     fun needsModel(w: GameWord): Boolean = heuristic(w) !is Heur.No
 
@@ -111,6 +142,9 @@ Rules by part of speech for the scene:
 - phrases: show the combined meaning of the phrase, not the separate words.
 Never describe any text, letters or numbers in the scene."""
 
+    /** v1.0.19：检测用的系统提示词可以在「提示词 → 出图检测」里自定义（AppState 设置；默认内置 SYSTEM）。 */
+    @Volatile var systemProvider: () -> String = { SYSTEM }
+
     fun userText(words: List<GameWord>): String = buildString {
         append("WORDS:\n")
         words.forEachIndexed { i, w -> append(i + 1).append(". ").append(w.word.trim()); if (w.pos.isNotBlank()) append(" (").append(w.pos.trim()).append(')')
@@ -119,7 +153,7 @@ Never describe any text, letters or numbers in the scene."""
             append('\n') }
     }
     fun messages(words: List<GameWord>): JsonArray = buildJsonArray {
-        addJsonObject { put("role", "system"); put("content", SYSTEM) }
+        addJsonObject { put("role", "system"); put("content", runCatching { systemProvider() }.getOrNull()?.takeIf { it.isNotBlank() } ?: SYSTEM) }
         addJsonObject { put("role", "user"); put("content", userText(words)) }
     }
 
@@ -184,6 +218,10 @@ object ImagePrompt {
         "no gradient background, no frame, no border, no scenery clutter, square 1:1 composition. " +
         "ABSOLUTELY NO text of any kind: no letters, no words, no numbers, no digits, no captions, no labels, no signs, no speech bubbles, no watermark, no logo, no signature anywhere in the image."
 
+    /** v1.0.19：画风可以在「提示词 → 配图画风」里自定义（AppState 设置；默认内置 STYLE）。 */
+    @Volatile var styleProvider: () -> String = { STYLE }
+    fun style(): String = runCatching { styleProvider() }.getOrNull()?.takeIf { it.isNotBlank() } ?: STYLE
+
     /** 按所选义项画：把中文释义和词性一起给模型，用来区分 bat（蝙蝠 / 球棒）这类多义词。 */
     /** 按词性的画法规则（和检测时写画面说明的规则一致）。 */
     fun posRule(w: GameWord): String {
@@ -212,7 +250,7 @@ object ImagePrompt {
             return "An illustration: " + brief + (if (brief.endsWith(".")) " " else ". ") +
                 "It shows the English word \"" + w.word.trim() + "\" in exactly the sense \"" + sense + "\" (Chinese)" + (if (pos.isNotEmpty()) ", part of speech $pos" else "") + ", and not any other sense of the word. " +
                 (if (rule.isNotEmpty()) rule + " " else "") + ABSTRACT_RULE + " " +
-                "Do not write the word or any other text in the picture. " + STYLE
+                "Do not write the word or any other text in the picture. " + style()
         }
         return legacy(w)
     }
@@ -223,6 +261,24 @@ object ImagePrompt {
         return "An illustration that shows the meaning \"" + sense + "\" (Chinese)" + (if (pos.isNotEmpty()) ", part of speech $pos" else "") +
             ", i.e. the English word \"" + w.word.trim() + "\" in exactly this sense and not any other sense of the word. " +
             "Show it as a concrete, instantly recognizable picture" + (if (Depictability.posSet(pos).contains(Depictability.Pos.V)) " of someone or something clearly doing this action" else "") +
-            ". Do not write the word or any other text in the picture. " + STYLE
+            ". Do not write the word or any other text in the picture. " + style()
     }
+}
+
+/**
+ * 这一局哪些词用图片卡。
+ * - 虚词（规则定下画不出来：else、along、介词、代词、连词…）永远不做图片卡，盖过检测缓存、已有的图，也盖过「没有具体形象的词也出图」；
+ * - 「抽象词也配图」关掉时，抽象词（freedom、reason、truth…）也不做图片卡；打开（默认）时和以前一样；
+ * - 其余：打开「没有具体形象的词也出图」全部出图，否则按检测结论。
+ */
+object GameImagePick {
+    fun allowed(w: GameWord, cached: DepictVerdict?, force: Boolean = false, abstractOk: Boolean = true): Boolean {
+        if (Depictability.ruleNo(w)) return false
+        if (!abstractOk && Depictability.isAbstract(w, cached)) return false
+        if (force) return true
+        return (cached ?: Depictability.combine(w, null)).depictable
+    }
+    /** 交给后台画图的词：去掉永远不做图片卡的。 */
+    fun drawable(words: List<GameWord>, cache: Map<String, DepictVerdict>, abstractOk: Boolean): List<GameWord> =
+        words.filter { w -> !Depictability.ruleNo(w) && (abstractOk || !Depictability.isAbstract(w, cache[w.key])) }
 }

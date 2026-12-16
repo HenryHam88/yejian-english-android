@@ -148,55 +148,8 @@ fun StatsScreen(state: AppState, onBack: () -> Unit) {
 }
 
 // ———————————— A38–A40 提示词 ————————————
-@Composable
-fun PromptsScreen(state: AppState, onBack: () -> Unit) {
-    val c = LocalYejian.current
-    var task by remember { mutableStateOf<PromptTask?>(null) }
-    var tick by remember { mutableIntStateOf(0) }
-    Column(Modifier.verticalScroll(rememberScrollState())) {
-        TextButton({ if (task != null) task = null else onBack() }) { Text("← 返回", color = c.text) }
-        val t = task
-        if (t == null) {
-            PageTitle("提示词")
-            ModeHint("内置模板始终可恢复", "自定义模板只允许白名单变量，按纯文本替换，并始终保留防泄题约束；内置模板随时可以一键恢复。")
-            PromptTask.entries.groupBy { it.group }.forEach { (g, ts) -> SectionTitle(g)
-                ts.forEach { x -> Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { task = x }.padding(vertical = 8.dp)) {
-                    Text(x.zh, style = MaterialTheme.typography.bodyLarge); Caption("当前 v" + state.prompts.active(x).version + if (state.prompts.active(x).builtin) "（内置）" else "（自定义）") }; Hairline() } }
-        } else key(tick) {
-            PageTitle(t.zh)
-            var tf by remember(t) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(state.prompts.active(t).text)) }
-            val text = tf.text
-            var note by remember { mutableStateOf<String?>(null) }
-            var style by remember { mutableStateOf(state.prompts.active(t).basic.style) }
-            SectionTitle("基础")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Style.entries.forEach { s -> FilterChip(style == s, { style = s }, { Text(s.zh) }, Modifier.heightIn(min = 48.dp)) } }
-            SectionTitle("高级")
-            ModeHint("点变量插入到光标处", "只能使用白名单变量，如 {sentence}、{word}；发送前按纯文本替换，不会执行任何脚本。")
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                t.vars.forEach { vn -> AssistChip({ val ins = "{{" + vn + "}}"; val st = tf.selection.start; val en = tf.selection.end
-                    tf = androidx.compose.ui.text.input.TextFieldValue(tf.text.substring(0, st) + ins + tf.text.substring(en), androidx.compose.ui.text.TextRange(st + ins.length)) }, { Text("{{" + vn + "}}", fontFamily = FontFamily.Monospace) }, Modifier.heightIn(min = 48.dp)) } }
-            OutlinedTextField(tf, { tf = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp), textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
-            when (val chk = TemplateEngine.check(t, text)) { TemplateCheck.Ok -> Caption("校验通过"); is TemplateCheck.UnknownVars -> Warn("未知变量：" + chk.vars.joinToString()); is TemplateCheck.Invalid -> Warn(chk.reason) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuietButton("保存为新版本") { val (nv, chk) = state.prompts.saveDraft(t, text, BasicOptions(style = style)); note = if (nv != null) "已保存 v" + nv.version + "（待试运行）" else "未保存：" + chk; state.savePrompts(); }
-                QuietButton("恢复内置") { state.prompts.restoreBuiltin(t); state.savePrompts(); tick++ } }
-            val latest = state.prompts.versions(t).maxBy { it.version }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuietButton("预览 v" + latest.version) { note = runCatching { state.prompts.preview(t, latest.version, t.vars.associateWith { "‹" + it + " 示例›" }) }.getOrElse { "预览失败：" + it.message } }
-                QuietButton("试运行（替身）") { state.prompts.markTrialResult(t, latest.version, structureOk = true); note = "v" + latest.version + " 试运行结构合格，可启用"; state.savePrompts() }
-                QuietButton("启用") { note = if (state.prompts.activate(t, latest.version)) "已启用 v" + latest.version + "（缓存按版本隔离）" else "需先试运行通过"; state.savePrompts() } }
-            note?.let { Caption(it) }
-            val diff = remember(text, t, tick) { TemplateEngine.diff(state.prompts.active(t).text, text) }
-            if (diff.isNotEmpty()) { SectionTitle("与当前生效版本的差异")
-                YCard(padding = 12.dp) { diff.take(40).forEach { l -> Text(l, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = if (l.startsWith("-")) c.warn else c.text) } } }
-            SectionTitle("版本历史（只追加，不改写）")
-            state.prompts.versions(t).sortedByDescending { it.version }.forEach { pv -> Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Caption("v" + pv.version + (if (pv.builtin) " 内置" else "") + (if (pv.validated) " · 已验证" else " · 未试运行") + (if (state.prompts.active(t).version == pv.version) " · 当前" else ""), Modifier.weight(1f))
-                TextButton({ if (state.prompts.activate(t, pv.version)) { state.savePrompts(); tick++ } }) { Text("回滚到此", color = c.text2) } }; Hairline() }
-            Spacer(Modifier.height(32.dp))
-        }
-    }
-}
+// v1.0.19：提示词页移到 PromptsScreens.kt（自定义提示词）
+
 
 
 @OptIn(ExperimentalMaterial3Api::class)

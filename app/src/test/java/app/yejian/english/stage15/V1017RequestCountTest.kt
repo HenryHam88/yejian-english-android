@@ -134,9 +134,9 @@ class V1017RequestCountTest {
 
     @Test fun scenarioC_forceDrawsOnceAndCountsAll() = runBlocking {
         val e = standard("C force=true", true, true)
-        assertEquals(85, e.steps[0].img); assertEquals(0, e.steps[0].chat)
+        assertEquals(70, e.steps[0].img); assertEquals(0, e.steps[0].chat)
         e.steps.drop(1).forEach { assertEquals(0, it.img, it.label) }
-        assertEquals(85, e.steps[1].have, "已有图 85/85（以前显示 80/85）")
+        assertEquals(70, e.steps[1].have, "已有图 70/70（v1.0.19：虚词含副词始终不出图）")
         e.close("C force=true (skip detection)")
     }
 
@@ -144,8 +144,8 @@ class V1017RequestCountTest {
         val e = Env(Ctx(true, imgFailFirst = 10).also { it.start() })
         val ws = words()
         val s1 = e.run("1 pregen on map", ws, true)
-        assertEquals(95, s1.img, "前 10 个 503 各重试一次"); assertEquals(85, s1.cached)
-        assertEquals(GameImageService.DrawCounts(requests = 95, ok = 85, failed = 0, retries = 10, charged = 0), e.c.prep.state.value.counts)
+        assertEquals(80, s1.img, "前 10 个 503 各重试一次"); assertEquals(70, s1.cached)
+        assertEquals(GameImageService.DrawCounts(requests = 80, ok = 70, failed = 0, retries = 10, charged = 0), e.c.prep.state.value.counts)
         val s2 = e.run("2 pregen again", ws, true)
         assertEquals(0, s2.img)
         e.close("E force=true, first 10 image calls 503 (retry once)")
@@ -159,9 +159,9 @@ class V1017RequestCountTest {
         e.dictOn.set(true)
         val s2 = e.run("2 pregen after meanings available", ws, true)
         val s3 = e.run("3 pregen again", ws, true)
-        assertEquals(85, e.steps[0].img)
+        assertEquals(70, e.steps[0].img)
         assertEquals(0, s2.img, "补上释义后把旧图挪到新 key，不重画"); assertEquals(0, s3.img)
-        assertEquals(85, s2.cached, "没有重复的图"); assertEquals(85, s2.have)
+        assertEquals(70, s2.cached, "没有重复的图"); assertEquals(70, s2.have)
         assertTrue(e.cache.has("bare1|裸bare1")); assertFalse(e.cache.has("bare1|"))
         e.close("F force=true, meanings become available later")
     }

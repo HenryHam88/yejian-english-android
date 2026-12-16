@@ -57,7 +57,7 @@ fun NavRow(label: String, summary: String? = null, icon: ImageVector? = null, on
     }
 }
 
-private enum class SettingsPage { MAIN, READING, REVIEW, DATA, DEV, AI, OCR, PROMPTS, STATS, VOICE, REQUESTS, DRAW }
+private enum class SettingsPage { MAIN, READING, REVIEW, DATA, DEV, AI, OCR, PROMPTS, STATS, VOICE, REQUESTS, DRAW, BACKUP }
 
 // ———————————— 设置（Apple 设置式导航行） ————————————
 @Composable
@@ -76,6 +76,7 @@ fun SettingsScreen(state: AppState) {
         SettingsPage.VOICE -> { VoiceCachePage(state, back); BackHandler(onBack = back); return }
         SettingsPage.REQUESTS -> { RequestStatsPage(back); return }
         SettingsPage.DRAW -> { DrawMemoryPage(state, back); return }
+        SettingsPage.BACKUP -> { ConfigBackupPage(state, back); return }
         SettingsPage.READING -> { ReadingSettingsPage(state, back); return }
         SettingsPage.REVIEW -> { ReviewSettingsPage(state, back); return }
         SettingsPage.DATA -> { SubPage("数据与备份", back, "数据只保存在本机。备份文件用你的口令加密（AES-GCM），不包含 API Key、令牌、服务连接配置、调试日志与缓存。") { BackupSection(state) }; return }
@@ -118,6 +119,8 @@ fun SettingsScreen(state: AppState) {
             NavRow("随机抽记忆", "可清零重新洗牌", Icons.Default.Refresh) { page = SettingsPage.DRAW }
             GroupDivider()
             NavRow("语音缓存", "AI 朗读过的语音，永久保存在本机", Icons.Default.PlayArrow) { page = SettingsPage.VOICE }
+            GroupDivider()
+            NavRow("配置备份", "导出 / 导入全部 AI 配置", Icons.Default.Share) { page = SettingsPage.BACKUP }
             GroupDivider()
             NavRow("数据与备份", "上次备份：" + (last?.substringBefore(" ·") ?: "从未"), Icons.Default.Lock) { page = SettingsPage.DATA }
             GroupDivider()
@@ -175,7 +178,7 @@ private fun DevSettingsPage(state: AppState, onBack: () -> Unit) {
     SubPage("开发与测试", onBack, "未配置真实 AI 服务时，应用使用本地测试替身。这里可以模拟断网、慢速或异常响应，用来检查各页面的降级表现。") {
         SettingsGroup("性能") {
             val gp by state.game.prefs.collectAsState()
-            SettingsRow("帧率浮层", "屏幕右上角显示实时帧率和掉帧数（检查拼写游戏是否流畅）", trailing = { Switch(gp.fpsOverlay, { v -> state.game.updatePrefs { it.copy(fpsOverlay = v) } }) })
+            SettingsRow("帧率浮层", "屏幕右上角显示实时帧率、掉帧数和最长一帧的毫秒数（检查拼写游戏是否流畅）", trailing = { Switch(gp.fpsOverlay, { v -> state.game.updatePrefs { it.copy(fpsOverlay = v) } }) })
         }
         SettingsGroup("网络") { SettingsRow("模拟断网", "开启后所有 AI 请求按离线处理" + if (tick < 0) "" else "", trailing = { Switch(!state.online, { state.online = !it; tick++ }) }) }
         SettingsGroup("测试替身响应") {

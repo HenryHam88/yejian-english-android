@@ -140,8 +140,11 @@ fun GameHub(state: AppState) {
                     SecondaryButton("去设置", Modifier.fillMaxWidth()) { state.goAiSettings.value = true } }
             }
             GroupDivider()
-            SettingsRow("没有具体形象的词也出图", "默认只给能画出来的词出图；打开后全部出图（抽象词很难猜）", trailing = { Switch(prefs.forceImages, { v -> state.game.updatePrefs { it.copy(forceImages = v) } }) })
+            SettingsRow("没有具体形象的词也出图", "默认只给能画出来的词出图；打开后全部出图（else、along 这类虚词始终不出图）", trailing = { Switch(prefs.forceImages, { v -> state.game.updatePrefs { it.copy(forceImages = v) } }) })
+            GroupDivider()
+            SettingsRow("抽象词也配图", "freedom、reason、truth 这类抽象词用象征画面出图；关掉后抽象词一律用中文卡", trailing = { Switch(prefs.abstractImages, { v -> state.game.updatePrefs { it.copy(abstractImages = v) } }) })
         }
+        SettingsGroup("红心") { StartLivesPicker(prefs.startLives) { v -> state.game.updatePrefs { it.copy(startLives = v) } } }
         SettingsGroup("音效与震动") {
             SettingsRow("音效", "拼对、拼错、升关、通关", trailing = { Switch(prefs.sound, { v -> state.game.updatePrefs { it.copy(sound = v) } }) })
             GroupDivider()
@@ -341,7 +344,7 @@ fun ImagePrepPanel(state: AppState, words: List<GameWord>) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (st.running) SecondaryButton("停止", Modifier.weight(1f)) { state.game.prep.cancel() }
                 else SecondaryButton(if (missing == 0 && st.stage == app.yejian.english.ai.GameImagePipeline.Stage.DONE) "都画好了" else if (missing < 0) "预生成图片" else "预生成图片（" + missing + "）", Modifier.weight(1f), enabled = missing != 0 || st.stage == app.yejian.english.ai.GameImagePipeline.Stage.IDLE) {
-                    state.game.prep.start(words, state.game.prefs.value.forceImages)
+                    state.game.prep.start(words, state.game.prefs.value.forceImages, abstractOk = state.game.prefs.value.abstractImages)
                 }
             }
         }
@@ -760,4 +763,30 @@ fun HistoryScreen(state: AppState) {
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清空历史？") }, text = { Text("只清空对局记录；拼写掌握和闯关进度保留。") },
         confirmButton = { YButton("清空", kind = ButtonKind.DESTRUCTIVE, compact = true) { state.game.clearHistory(); confirm = false } },
         dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { confirm = false } }, containerColor = c.surface)
+}
+
+/** v1.0.19 开局红心：按模式默认 / 1 / 3 / 5 / 10 / 无限 / 自定义（1–99）。只影响新开的局。 */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun StartLivesPicker(value: Int, onChange: (Int) -> Unit) {
+    val custom = value > 0 && value !in StartLives.CHOICES
+    var editing by remember { mutableStateOf(custom) }
+    var text by remember(value) { mutableStateOf(if (value > 0) value.toString() else "") }
+    Column(Modifier.padding(16.dp)) {
+        Text("开局红心", style = MaterialTheme.typography.bodyLarge)
+        Caption("每局开始时有几颗心；漏掉一个词扣一颗。「按模式默认」就是以前的规则（闯关 3 颗，自由模式按预设）。选「无限」顶栏显示 ∞，不会因为扣心结束。")
+        Spacer(Modifier.height(8.dp))
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            YChip("按模式默认", value == StartLives.DEFAULT && !editing) { editing = false; onChange(StartLives.DEFAULT) }
+            StartLives.CHOICES.forEach { n -> YChip(n.toString(), value == n && !editing) { editing = false; onChange(n) } }
+            YChip("无限", value == StartLives.INFINITE && !editing) { editing = false; onChange(StartLives.INFINITE) }
+            YChip(if (custom) "自定义 " + value else "自定义", editing || custom) { editing = true }
+        }
+        if (editing) {
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(text, { t -> val d = t.filter { it.isDigit() }.take(2); text = d; d.toIntOrNull()?.takeIf { it in 1..99 }?.let(onChange) },
+                Modifier.fillMaxWidth(), singleLine = true, label = { Text("红心数（1–99）") },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
+        }
+    }
 }

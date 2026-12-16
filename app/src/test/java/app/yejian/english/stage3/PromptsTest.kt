@@ -44,7 +44,7 @@ class PromptsTest {
     }
     @Test fun a40CacheIsolationAndHistoryUntouched() {
         val pc = PromptCenter(); val k1 = pc.cacheKey(PromptTask.CONTEXT_SENSE, "s1|broke")
-        val (v, _) = pc.saveDraft(PromptTask.CONTEXT_SENSE, "New {{target}}"); pc.markTrialResult(PromptTask.CONTEXT_SENSE, v!!.version, true); pc.activate(PromptTask.CONTEXT_SENSE, v.version)
+        val (v, _) = pc.saveDraft(PromptTask.CONTEXT_SENSE, "New {{target}} in {{sentence}}" /* v1.0.19：启用前要有全部必需变量 */); pc.markTrialResult(PromptTask.CONTEXT_SENSE, v!!.version, true); pc.activate(PromptTask.CONTEXT_SENSE, v.version)
         val k2 = pc.cacheKey(PromptTask.CONTEXT_SENSE, "s1|broke"); assertNotEquals(k1, k2)
         val history = listOf(CritiqueRecord("c1", 1, "旧批改", "我的笔记"))
         pc.restoreBuiltin(PromptTask.CONTEXT_SENSE)

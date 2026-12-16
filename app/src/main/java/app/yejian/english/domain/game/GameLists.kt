@@ -104,7 +104,9 @@ data class HistoryEntry(val id: String, val at: Long, val mode: String, val titl
 @Serializable
 data class GamePrefs(val sound: Boolean = true, val haptics: Boolean = true, val fpsOverlay: Boolean = false, val forceImages: Boolean = false,
                      val masterStreak: Int = 3, val freePresetId: String = "standard", val freeSettings: GameSettings = GamePresets.STANDARD.settings,
-                     val freeCursor: Int = 0)
+                     val freeCursor: Int = 0,
+                     /** v1.0.19「抽象词也配图」：默认开（和以前一样）；关掉后抽象词用中文卡。 */ val abstractImages: Boolean = true,
+                     /** v1.0.19 开局红心：0 = 按模式默认（以前的行为），-1 = 无限，1–99 = 固定条数。 */ val startLives: Int = 0)
 
 /**
  * 游戏的全部持久化数据都存在 kv 表里（键以 game: 开头），进备份。

@@ -79,8 +79,9 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
     var prepFails by remember(req.nonce) { mutableStateOf<List<app.yejian.english.ai.GameImageService.Failure>>(emptyList()) }
     var prepWaiting by remember(req.nonce) { mutableStateOf(false) }
     var skip by remember(req.nonce) { mutableStateOf(false) }
-    val prog by state.game.images.progress.collectAsState()
+    // v1.0.19：这里不再收集图片进度 / 准备进度（后台一直在画图，每画一张都会让整局重组一次 → 卡顿）；准备进度只在准备页里收集
     val cardPx = with(LocalDensity.current) { 80.dp.roundToPx() }
+    val cardRadius = with(LocalDensity.current) { 11.dp.toPx() }
     val scope = rememberCoroutineScope()
     var words by remember(req.nonce) { mutableStateOf(req.resume?.words ?: req.words) }
     var notice by remember(req.nonce) { mutableStateOf<Pair<List<DepictVerdict>, String?>?>(null) }
@@ -89,13 +90,15 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
     suspend fun decodeAndStart() {
         val force = state.game.prefs.value.forceImages
         val wantImages = (req.resume?.settings ?: req.settings).imagePct > 0
-        val allowed = if (!wantImages) emptySet() else if (force) words.map { it.key }.toSet()
-            else state.game.depictCache().let { cache -> words.filter { w -> (cache[w.key] ?: Depictability.combine(w, null)).depictable }.map { it.key }.toSet() }
+        val abstractOk = state.game.prefs.value.abstractImages
+        val allowed = if (!wantImages) emptySet()
+            else state.game.depictCache().let { cache -> words.filter { w -> GameImagePick.allowed(w, cache[w.key], force, abstractOk) }.map { it.key }.toSet() }
+        // 开局前在后台线程：解码 + 缩到卡片尺寸 + 烤圆角 + prepareToDraw（玩的时候不再解码 / 裁剪）
         val arr = withContext(Dispatchers.IO) { Array(words.size) { i -> val w = words[i]
-            if (w.key !in allowed) null else state.gameImageCache.find(w)?.let { k -> state.gameImageCache.bytes(k) }?.let { b -> runCatching { app.yejian.english.data.GameImageCodec.decodeBitmap(b, cardPx) }.getOrNull() } } }
+            if (w.key !in allowed) null else state.gameImageCache.find(w)?.let { k -> state.gameImageCache.bytes(k) }?.let { b -> runCatching { app.yejian.english.data.GameImageCodec.decodeCard(b, cardPx, cardRadius) }.getOrNull() } } }
         bitmaps = arr
         engine = req.resume?.let { GameEngine.restore(it) { i -> arr.getOrNull(i) != null } }
-            ?: GameEngine(words, req.settings, System.nanoTime(), hasImage = { i -> arr.getOrNull(i) != null })
+            ?: GameEngine(words, StartLives.apply(req.settings, state.game.prefs.value.startLives), System.nanoTime(), hasImage = { i -> arr.getOrNull(i) != null })
         phase = "play"
     }
 
@@ -108,7 +111,7 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
             val prep = state.game.prep
             // 应用级后台任务：检测每批一回来就画这一批；这里只是等它，离开页面任务继续
             if (prep.running) prep.awaitDone()
-            prep.start(words, force)
+            prep.start(words, force, abstractOk = state.game.prefs.value.abstractImages)
             while (prep.state.value.checking && prep.running && !skip) delay(80)
             var st = prep.state.value
             words = mergeMeanings(words, st.words)
@@ -129,10 +132,9 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
         decodeAndStart()
     }
 
-    val prepSt by state.game.prep.state.collectAsState()
     notice?.let { (items, note) -> DepictNotice(items, note, onUseZh = { noticeAns = 1 }, onRemove = { noticeAns = 2 }, onBack = onExit); return }
     when (phase) {
-        "prep" -> PrepScreen(prepSt, prepFails, waiting = prepWaiting, onSkip = { skip = true; prepWaiting = false }, onStart = { prepWaiting = false }, onBack = onExit,
+        "prep" -> PrepRoute(state, prepFails, waiting = prepWaiting, onSkip = { skip = true; prepWaiting = false }, onStart = { prepWaiting = false }, onBack = onExit,
             onStop = { state.game.prep.cancel(); skip = true; prepWaiting = false })
         "play" -> engine?.let { e ->
             GamePlayScreen(state, e, bitmaps, req.meta, autoRun = true, onFinished = { r -> result = r; state.game.recordResult(req.meta, r); phase = "result" },
@@ -141,6 +143,13 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
         }
         else -> result?.let { r -> GameResultsScreen(state, req, r, onExit) }
     }
+}
+
+/** 只有准备页收集准备进度：进度变化只重组这一页，不会波及正在玩的那一局。 */
+@Composable
+private fun PrepRoute(state: AppState, fails: List<app.yejian.english.ai.GameImageService.Failure>, waiting: Boolean, onSkip: () -> Unit, onStart: () -> Unit, onBack: () -> Unit, onStop: () -> Unit) {
+    val st by state.game.prep.state.collectAsState()
+    PrepScreen(st, fails, waiting, onSkip, onStart, onBack, onStop)
 }
 
 @Composable
@@ -188,6 +197,7 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
     val c = LocalYejian.current
     val density = LocalDensity.current
     val renderer = remember(e, dark) { GameRenderer(e, pal, density.density, density.fontScale * density.density, bitmaps) }
+    SideEffect { GamePerf.playCompositions++ }
     val frame = remember { mutableLongStateOf(0L) }
     var level by remember(e) { mutableIntStateOf(e.level) }
     var secLeft by remember(e) { mutableIntStateOf(if (e.s.timer == TimerMode.COUNTDOWN) e.timeLeft.toInt() else -1) }
@@ -198,7 +208,11 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
     val sfx = remember { GameSfx() }
     val edit = remember { mutableStateOf<EditText?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(prefs.sound) { if (prefs.sound && autoRun) withContext(Dispatchers.Default) { sfx.prepare() } }
+    LaunchedEffect(prefs.sound) { if (prefs.sound && autoRun) sfx.prepareAsync() }
+    // 开局前预热 WARM_FRAMES 帧：游戏时钟不走，把文字、图片、阴影先画一遍（见 GameRenderer.warmUp）
+    remember(renderer) { if (autoRun) renderer.warmFrames = WARM_FRAMES; 0 }
+    fun hideIme() { edit.value?.let { v -> runCatching { finishComposing(v); v.clearFocus()
+        (v.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0) } } }
     DisposableEffect(Unit) { onDispose { sfx.release() } }
 
     fun pause() { if (e.finished) return; e.paused = true; paused = true; state.game.saveSession(e.snapshot(meta)) }
@@ -211,19 +225,23 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
         var last = -1L; var cCorrect = e.evCorrect; var cWrong = e.evWrong; var cMiss = e.evMiss; var cLevel = e.evLevel; var done = false
         while (isActive && !done) {
             withFrameNanos { t ->
-                if (last >= 0) e.step((t - last) / 1e9)
-                last = t; frame.longValue = t
+                if (renderer.warmFrames > 0) last = -1 // 预热中：只画，不推进
+                else if (last >= 0) e.step((t - last) / 1e9)
+                if (renderer.warmFrames <= 0 || last >= 0) last = t
+                frame.longValue = t
             }
             if (e.evCorrect != cCorrect) { cCorrect = e.evCorrect; if (prefs.sound) sfx.play(GameSfx.Sfx.CORRECT); if (prefs.haptics) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
             if (e.evWrong != cWrong) { cWrong = e.evWrong; if (prefs.sound) sfx.play(GameSfx.Sfx.WRONG)
                 if (prefs.haptics) view.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS)
-                edit.value?.let { v -> v.postDelayed({ if (!e.finished) v.text?.clear() }, 450) } }
+                // 拼错 450ms 后清空：只有这段时间里没再打字才清（已经开始打下一个词就不动）
+                edit.value?.let { v -> val was = v.text?.toString().orEmpty(); v.postDelayed({ clearIfUnchanged(v, was, e.finished) }, 450) } }
             if (e.evMiss != cMiss) { cMiss = e.evMiss; if (prefs.haptics) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
             if (e.evLevel != cLevel) { cLevel = e.evLevel; if (prefs.sound) sfx.play(GameSfx.Sfx.LEVEL) }
             if (e.level != level) level = e.level
             if (secLeft >= 0) { val s = kotlin.math.ceil(e.timeLeft).toInt(); if (s != secLeft) secLeft = s }
             if (e.finished && e.realT - e.endRealT > 0.9) { done = true
                 if (prefs.sound && e.outcome == GameEngine.Outcome.CLEARED) sfx.play(GameSfx.Sfx.CLEAR)
+                hideIme() // 先收起键盘、清掉焦点，结算页不被键盘挡住
                 onFinished(e.result()) }
         }
     }
@@ -280,6 +298,45 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
 @Composable
 private fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier = this.clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onClick)
 
+internal const val WARM_FRAMES = 8
+
+/** 测试用：玩的界面被重组了几次（一局里应该只有开局、升关、计时秒数变化这几次，不能每帧 / 每画一张图就重组）。 */
+internal object GamePerf { @Volatile var playCompositions = 0 }
+
+/**
+ * v1.0.19 输入框设置（根因：中文输入法在中文 / 拼音模式下把字母先放在自己的拼音条里组词，整词上屏前输入框里是空的，
+ * 拼对时 app 又直接清空，组词状态和输入框对不上）：
+ * - IME_FLAG_FORCE_ASCII + 英文 imeHintLocales：要求输入法直接给英文键盘、字母直接上屏；
+ * - VISIBLE_PASSWORD + NO_SUGGESTIONS：不联想、不纠错、不显示候选词（字不遮住）；
+ * - 关掉自动填充、全屏提取界面。
+ */
+internal fun configureGameInput(v: EditText) {
+    v.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+    v.imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_FORCE_ASCII
+    if (android.os.Build.VERSION.SDK_INT >= 24) v.imeHintLocales = android.os.LocaleList(java.util.Locale.ENGLISH, java.util.Locale.US)
+    if (android.os.Build.VERSION.SDK_INT >= 26) v.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+    v.isSingleLine = true
+    v.setRawInputType(v.inputType)
+}
+
+/** 结束输入法的组词状态（去掉组词标记，并让输入法重新同步），然后才能安全地清空 / 收起。 */
+internal fun finishComposing(v: EditText) {
+    val t = v.text ?: return
+    if (android.view.inputmethod.BaseInputConnection.getComposingSpanStart(t) >= 0) {
+        android.view.inputmethod.BaseInputConnection.removeComposingSpans(t)
+        (v.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.restartInput(v)
+    }
+}
+
+/** 拼对后清空：先结束组词，再清空（输入法和输入框状态一致，下一个词的字母立刻显示）。 */
+internal fun clearMatched(v: EditText) { finishComposing(v); v.text?.clear() }
+
+/** 拼错 450ms 后的延迟清空：只有输入框内容和当时一样才清（期间又打了字就不动）。 */
+internal fun clearIfUnchanged(v: EditText, was: String, finished: Boolean) {
+    if (finished) return
+    if (v.text?.toString().orEmpty() == was) { finishComposing(v); v.text?.clear() }
+}
+
 /**
  * 输入框：系统输入法。
  * 选型：TYPE_TEXT_VARIATION_VISIBLE_PASSWORD + TYPE_TEXT_FLAG_NO_SUGGESTIONS。
@@ -299,18 +356,18 @@ private fun InputBox(e: GameEngine, pal: GamePalette, frame: MutableLongState, e
             drawRoundRect(Color(Ease.mix(pal.inputBorder, pal.red, red)), cornerRadius = CornerRadius(14.dp.toPx()), style = Stroke(1.2.dp.toPx())) },
         contentAlignment = Alignment.CenterStart) {
         AndroidView(factory = { ctx -> EditText(ctx).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
-            if (android.os.Build.VERSION.SDK_INT >= 26) importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
-            isSingleLine = true; background = null; setPadding((16 * d).toInt(), 0, (12 * d).toInt(), 0)
+            configureGameInput(this)
+            layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+            gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
+            background = null; setPadding((16 * d).toInt(), 0, (12 * d).toInt(), 0)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f); typeface = android.graphics.Typeface.SERIF
             setTextColor(pal.text); setHintTextColor(pal.mut2); hint = "输入英文单词"
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: Editable?) { if (s != null && s.isNotEmpty() && e.onInput(s.toString())) s.clear() }
+                override fun afterTextChanged(s: Editable?) { if (s != null && s.isNotEmpty() && e.onInput(s.toString())) post { clearMatched(this@apply) } }
             })
-            setOnEditorActionListener { v, _, _ -> val t = text?.toString().orEmpty(); if (e.onSubmit(t)) text?.clear(); true }
+            setOnEditorActionListener { v, _, _ -> val t = text?.toString().orEmpty(); if (e.onSubmit(t)) clearMatched(this); true }
             edit.value = this
         } }, modifier = Modifier.fillMaxSize())
     }
@@ -340,6 +397,9 @@ fun GameResultsScreen(state: AppState, req: PlayRequest, r: GameResult, onExit: 
     val c = LocalYejian.current; val dark = isDarkGame(); val pal = remember(dark) { GamePalette(dark) }
     val meta = req.meta
     BackHandler(onBack = onExit)
+    // 结算页：收起键盘、清掉焦点（键盘会挡住按钮）
+    val resView = LocalView.current; val focus = androidx.compose.ui.platform.LocalFocusManager.current; val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { hideKeyboard(resView, focus, kb) }
     val list = state.game.list(meta.listId)
     val title = when (meta.mode) { SessionMeta.MODE_CAMPAIGN -> meta.title + " · 第 " + (meta.levelIndex + 1) + " 关"; else -> meta.title }
     val head = when { r.cleared && r.stars > 0 -> "通关！"; r.cleared -> "差一点"; r.outcome == GameEngine.Outcome.TIME_UP.name -> "时间到"; r.outcome == GameEngine.Outcome.QUIT.name && meta.mode == SessionMeta.MODE_FREE && req.settings.levelRule == LevelRule.ENDLESS -> "本局结束"; else -> "再接再厉" }
@@ -370,7 +430,8 @@ fun GameResultsScreen(state: AppState, req: PlayRequest, r: GameResult, onExit: 
         }
         if (r.wrongWords.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
-            Text(r.wrongWords.take(12).joinToString("  ·  ") { it.word } + if (r.wrongWords.size > 12) " …" else "", color = c.text2, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+            // v1.0.19：错词连同中文释义一起列出（和卡片上显示的释义一致）
+            WrongWordList(r.wrongWords)
             Spacer(Modifier.height(8.dp))
             SecondaryButton(added?.let { "已加入闪卡（" + it + " 张）" } ?: "错词加入闪卡", Modifier.fillMaxWidth(), enabled = added == null) { added = state.addGameWordsToCards(r.wrongWords) }
         }
@@ -443,4 +504,31 @@ internal fun mergeMeanings(words: List<GameWord>, filled: List<GameWord>): List<
     if (filled.isEmpty()) return words
     val byKey = filled.associateBy { it.key }; val byWord = filled.associateBy { GameText.norm(it.word) }
     return words.map { w -> if (!GameMeanings.missing(w.zh)) w else (byKey[w.key] ?: byWord[GameText.norm(w.word)])?.takeIf { !GameMeanings.missing(it.zh) }?.let { w.copy(zh = it.zh, pos = w.pos.ifBlank { it.pos }) } ?: w }
+}
+
+/** 收起键盘：Compose 焦点、键盘控制器，加上窗口级的 InputMethodManager（游戏输入框是原生 EditText）。 */
+internal fun hideKeyboard(view: android.view.View, focus: androidx.compose.ui.focus.FocusManager?, kb: androidx.compose.ui.platform.SoftwareKeyboardController?) {
+    runCatching { focus?.clearFocus(force = true) }
+    runCatching { kb?.hide() }
+    runCatching { view.findFocus()?.clearFocus()
+        (view.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(view.windowToken, 0) }
+}
+
+/** 结算页错词：每行「英文  中文释义」，释义取卡片上显示的那一条；最多 12 个，其余折叠成「…还有 N 个」。 */
+@Composable
+internal fun WrongWordList(words: List<GameWord>) {
+    val c = LocalYejian.current
+    YCard(Modifier.fillMaxWidth(), padding = 0.dp) {
+        words.take(12).forEachIndexed { i, w ->
+            if (i > 0) GroupDivider()
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(w.word, color = c.text, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 160.dp))
+                Spacer(Modifier.width(12.dp))
+                val zh = GameText.sense(w.zh).ifBlank { w.zh.take(12) }
+                Text(zh, Modifier.weight(1f), color = c.text2, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (words.size > 12) { GroupDivider(); Text("…还有 " + (words.size - 12) + " 个", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), color = c.text2, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center) }
+    }
 }

@@ -1,5 +1,6 @@
 package app.yejian.english.ai
 
+import app.yejian.english.domain.game.GameImagePick
 import app.yejian.english.ai.config.ChatRequest
 import app.yejian.english.ai.config.ConnTest
 import app.yejian.english.domain.game.DepictVerdict
@@ -153,8 +154,9 @@ class DepictabilityChecker(private val model: suspend () -> CheckModel?,
         val local = ArrayList<DepictVerdict>()
         uniq.forEach { w -> val c = cache[w.key]
             when {
-                c != null && !refreshBriefs && (c.byModel || !c.provisional) -> { val cv = if (GameMeanings.missing(c.zh) && !GameMeanings.missing(w.zh)) c.copy(zh = GameText.sense(w.zh)) else c; out[w.key] = cv; local += cv }
-                !refreshBriefs && hasImage(w) -> DepictVerdict(w.key, w.word, true, HAS_IMAGE, false, if (!GameMeanings.missing(w.zh)) GameText.sense(w.zh) else c?.zh.orEmpty()).also { out[w.key] = it; local += it }
+                // v1.0.19：规则定下画不出来的词（else、介词、代词…），缓存里旧的「能画」/「已有图」结论不再算数
+                c != null && !refreshBriefs && (c.byModel || !c.provisional) && !(c.depictable && Depictability.ruleNo(w)) -> { val cv = if (GameMeanings.missing(c.zh) && !GameMeanings.missing(w.zh)) c.copy(zh = GameText.sense(w.zh)) else c; out[w.key] = cv; local += cv }
+                !refreshBriefs && hasImage(w) && !Depictability.ruleNo(w) -> DepictVerdict(w.key, w.word, true, HAS_IMAGE, false, if (!GameMeanings.missing(w.zh)) GameText.sense(w.zh) else c?.zh.orEmpty()).also { out[w.key] = it; local += it }
                 // 规则就能定画不出来的词：已经有释义就不发；没有释义的只发一次，向模型要中文释义（画不画仍按规则），结果连同释义存下来
                 !Depictability.needsModel(w) && (!GameMeanings.missing(w.zh) || !GameMeanings.missing(c?.zh.orEmpty())) ->
                     Depictability.combine(w, null).let { v -> if (GameMeanings.missing(v.zh) && c != null && !GameMeanings.missing(c.zh)) v.copy(zh = c.zh) else v }.also { out[w.key] = it; local += it }
@@ -485,10 +487,10 @@ class GameImagePipeline(
     val running: Boolean get() = job?.isActive == true
 
     /** 开始一次「检测 + 画图」。已有任务在跑就不动它。force = 不管能不能画都出图（跳过检测）。draw = false 只检测不画。 */
-    fun start(words: List<GameWord>, force: Boolean, draw: Boolean = true): Job {
+    fun start(words: List<GameWord>, force: Boolean, draw: Boolean = true, abstractOk: Boolean = true): Job {
         synchronized(lock) {
             job?.takeIf { it.isActive }?.let { return it }
-            val j = scope.launch { execute(words.distinctBy { it.key }, force, draw) }
+            val j = scope.launch { execute(words.distinctBy { it.key }, force, draw, abstractOk) }
             job = j; return j
         }
     }
@@ -497,7 +499,7 @@ class GameImagePipeline(
 
     private fun upd(f: (State) -> State) { synchronized(lock) { state.value = f(state.value) } }
 
-    private suspend fun execute(input: List<GameWord>, force: Boolean, draw: Boolean) {
+    private suspend fun execute(input: List<GameWord>, force: Boolean, draw: Boolean, abstractOk: Boolean = true) {
         val runId = state.value.run + 1
         state.value = State(stage = Stage.CHECK, checkTotal = input.size, run = runId)
         val words = runCatching { fillMeanings(input) }.getOrDefault(input).distinctBy { it.key }
@@ -522,7 +524,7 @@ class GameImagePipeline(
         try {
             coroutineScope {
                 val drawScope = this
-                fun offer(list: List<GameWord>) {
+                fun offer(all0: List<GameWord>) { val list = GameImagePick.drawable(all0, depictCache(), abstractOk) // 虚词永远不画；关掉「抽象词也配图」时抽象词也不画
                     if (!draw) return
                     val todo = synchronized(drawJobs) { list.filter { queued.add(it.key) } }
                     if (todo.isEmpty()) return

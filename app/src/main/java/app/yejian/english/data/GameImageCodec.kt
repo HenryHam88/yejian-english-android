@@ -23,7 +23,30 @@ object GameImageCodec {
 
     fun decodeBitmap(bytes: ByteArray, sizePx: Int): Bitmap? = decodeScaled(bytes, sizePx)
 
+    /** 解码次数（测试用：玩的过程中不应再解码任何图片）。 */
+    val decodes = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /**
+     * v1.0.19 开局前（后台线程）：解码 → 缩到正好卡片尺寸 → 把圆角直接烤进位图（玩的时候不再 clipPath）→ prepareToDraw() 提前上传到 GPU。
+     * 这样图片卡出现的那一帧只是一次 drawBitmap，不解码、不缩放、不裁剪。
+     */
+    fun decodeCard(bytes: ByteArray, sizePx: Int, radiusPx: Float): Bitmap? = decodeScaled(bytes, sizePx)?.let { bakeCard(it, sizePx, radiusPx) }
+
+    /** 把任意位图做成 sizePx×sizePx、带圆角（角外透明）的卡片图，并 prepareToDraw()。src 会被回收（除非就是返回值）。 */
+    fun bakeCard(src: Bitmap, sizePx: Int, radiusPx: Float): Bitmap {
+        val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(out)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+        p.shader = android.graphics.BitmapShader(src, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP).apply {
+            setLocalMatrix(android.graphics.Matrix().apply { setScale(sizePx.toFloat() / src.width, sizePx.toFloat() / src.height) }) }
+        c.drawRoundRect(0f, 0f, sizePx.toFloat(), sizePx.toFloat(), radiusPx, radiusPx, p)
+        if (src !== out) src.recycle()
+        out.prepareToDraw()
+        return out
+    }
+
     private fun decodeScaled(raw: ByteArray, max: Int): Bitmap? {
+        decodes.incrementAndGet()
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(raw, 0, raw.size, o)
         if (o.outWidth <= 0 || o.outHeight <= 0) return null

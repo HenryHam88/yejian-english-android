@@ -71,6 +71,8 @@ data class GameSettings(
     val maxOnScreen: Int = 3,
     val lives: Int = 3,
     val noLose: Boolean = false,
+    /** v1.0.19 无限红心：漏词不扣心，顶栏显示 ♥ ∞。 */
+    val infiniteLives: Boolean = false,
     val timer: TimerMode = TimerMode.NONE,
     val countdownSec: Int = 180,
     val perWordSec: Float = 10f,
@@ -95,7 +97,7 @@ data class GameSettings(
     fun sanitized(): GameSettings = copy(
         levelEvery = levelEvery.coerceIn(1, 1000), fixedLevels = fixedLevels.coerceIn(1, 100), startLevel = startLevel.coerceIn(1, 50),
         fallSec = fallSec.coerceIn(2f, 40f), spawnSec = spawnSec.coerceIn(0.5f, 20f), accelPct = accelPct.coerceIn(0, 50),
-        minFallSec = minFallSec.coerceIn(1.5f, 40f), maxOnScreen = maxOnScreen.coerceIn(1, 8), lives = lives.coerceIn(1, 10),
+        minFallSec = minFallSec.coerceIn(1.5f, 40f), maxOnScreen = maxOnScreen.coerceIn(1, 8), lives = lives.coerceIn(1, 99),
         countdownSec = countdownSec.coerceIn(10, 3600), perWordSec = perWordSec.coerceIn(2f, 60f), imagePct = imagePct.coerceIn(0, 100),
         buyHintCost = buyHintCost.coerceIn(0, 500), repeatWrong = repeatWrong.coerceIn(0, 5), pointsCorrect = pointsCorrect.coerceIn(1, 500),
         penaltyWrong = penaltyWrong.coerceIn(0, 500), perRound = perRound.coerceAtLeast(0))
@@ -129,3 +131,15 @@ object GamePresets {
 enum class CardKind { ZH, IMAGE }
 
 object GameJson { val json = Json { ignoreUnknownKeys = true; encodeDefaults = false; explicitNulls = false } }
+
+/** v1.0.19 开局红心（GamePrefs.startLives）：0 = 按模式默认，-1 = 无限，1–99 = 固定条数。只在开新局时套用，续玩沿用存档里的设置。 */
+object StartLives {
+    const val DEFAULT = 0; const val INFINITE = -1
+    val CHOICES = listOf(1, 3, 5, 10)
+    fun apply(s: GameSettings, v: Int): GameSettings = when {
+        v == DEFAULT -> s
+        v < 0 -> s.copy(infiniteLives = true)
+        else -> s.copy(lives = v.coerceIn(1, 99), infiniteLives = false)
+    }
+    fun label(v: Int): String = when { v == DEFAULT -> "按模式默认"; v < 0 -> "无限"; else -> v.toString() + " 颗" }
+}

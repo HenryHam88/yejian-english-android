@@ -265,7 +265,7 @@ class GameEngine(
         missed++; combo = 0; wordWrong[c.word]++
         missAt = realT; missX = laneX(c.lane) + cardW(c) / 2; missTotalAtEvent = missed; evMiss++
         if (repeatsLeft[c.word] > 0) { repeatsLeft[c.word]--; queue.addLast(c.word) }
-        if (!s.noLose) { lives--; lifeLostAt = realT; lifeLostIndex = lives
+        if (!s.noLose && !s.infiniteLives) { lives--; lifeLostAt = realT; lifeLostIndex = lives
             if (lives <= 0) { lives = 0; end(Outcome.FAILED) } }
     }
 

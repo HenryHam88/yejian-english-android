@@ -1,0 +1,173 @@
+{
+  "format": "ham-ai-config",
+  "schemaVersion": 1,
+  "appVersion": "0.9.40",
+  "platform": "windows",
+  "createdAt": "2026-12-10T08:30:00.000Z",
+  "keys": {
+    "mode": "encrypted",
+    "count": 6,
+    "kdf": {
+      "name": "pbkdf2-sha256",
+      "iterations": 1000,
+      "salt": "E5lWGhbJMLxa1G5r0OrC2w=="
+    },
+    "cipher": "aes-256-gcm",
+    "iv": "SB3pR7KWBtiDgjgl",
+    "tag": "T50Pk4GpuRBJpqe/QikhsQ==",
+    "data": "y8xo6hWETHwmLZiKkon0FSLWqtvQczLKcfK+Pl6DbwCe0YDKnP7CUW6TWV6gnIQe62Cd0fG+8QUm86kV2NGfsTfq8x2IKw5r9vMwLHV6psBD8f0J6qxfP1VxfOVRDagWKT5bQkBiA0zKErPTOrKvilU1o4APvIb1o3I11shRruFzOPZkUJOq1LV+mCBG7z347XeOyXm+UF1KxSEEZ/pXNodvUTvUt3RrlmbDp+3MTVPPolBHQszIlTt7bi7AiZGvAAk="
+  },
+  "config": {
+    "channels.json": {
+      "version": 3,
+      "channels": [
+        {
+          "id": "ch-deepseek01",
+          "name": "DeepSeek",
+          "provider": "deepseek",
+          "baseUrl": "https://api.deepseek.com",
+          "apiKey": "ham-secret:s1",
+          "models": [
+            {
+              "id": "deepseek-flash",
+              "name": "flash",
+              "enabled": true
+            },
+            {
+              "id": "deepseek-v4-pro",
+              "name": "deepseek-v4-pro",
+              "enabled": true
+            },
+            {
+              "id": "old-model",
+              "name": "old",
+              "enabled": false
+            }
+          ],
+          "enabled": true,
+          "createdAt": 1,
+          "updatedAt": 1
+        },
+        {
+          "id": "ch-claude0001",
+          "name": "Claude",
+          "provider": "anthropic",
+          "baseUrl": "https://api.anthropic.com",
+          "apiKey": "ham-secret:s2",
+          "models": [
+            {
+              "id": "claude-x",
+              "name": "claude-x",
+              "enabled": true
+            }
+          ],
+          "enabled": true,
+          "createdAt": 1,
+          "updatedAt": 1
+        },
+        {
+          "id": "ch-qwen000001",
+          "name": "通义",
+          "provider": "qwen",
+          "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+          "apiKey": "ham-secret:s3",
+          "models": [
+            {
+              "id": "qwen-vl-max",
+              "name": "qwen-vl-max",
+              "enabled": true
+            }
+          ],
+          "enabled": true,
+          "createdAt": 1,
+          "updatedAt": 1
+        }
+      ]
+    },
+    "web-services.json": {
+      "search": {
+        "provider": "auto",
+        "services": [
+          {
+            "id": "deepseek-1",
+            "kind": "deepseek",
+            "name": "DeepSeek 搜索",
+            "key": "ham-secret:s4",
+            "enabled": true
+          },
+          {
+            "id": "tavily-1",
+            "kind": "tavily",
+            "enabled": false
+          }
+        ]
+      },
+      "image": {
+        "channels": [
+          {
+            "id": "img-sf000001",
+            "name": "硅基生图",
+            "provider": "siliconflow",
+            "baseUrl": "https://api.siliconflow.cn/v1",
+            "apiKey": "ham-secret:s5",
+            "enabled": true,
+            "models": [
+              {
+                "id": "Kwai-Kolors/Kolors",
+                "name": "Kolors",
+                "enabled": true,
+                "source": "preset"
+              }
+            ],
+            "createdAt": 1
+          },
+          {
+            "id": "img-ds000001",
+            "name": "通义万相",
+            "provider": "dashscope",
+            "baseUrl": "https://dashscope.aliyuncs.com",
+            "apiKey": "ham-secret:s6",
+            "enabled": true,
+            "models": [
+              {
+                "id": "wanx",
+                "name": "wanx",
+                "enabled": true,
+                "source": "preset"
+              }
+            ],
+            "createdAt": 1
+          }
+        ],
+        "defaultModel": {
+          "channelId": "img-sf000001",
+          "modelId": "Kwai-Kolors/Kolors"
+        }
+      }
+    },
+    "subagents.json": {
+      "enabled": true,
+      "maxConcurrency": 8
+    },
+    "settings.json": {
+      "agentChannelId": "ch-deepseek01",
+      "agentModelId": "deepseek-flash",
+      "visionRelay": {
+        "enabled": true,
+        "channelId": "ch-qwen000001",
+        "modelId": "qwen-vl-max"
+      },
+      "englishLearning": {
+        "enabled": true,
+        "channelId": "ch-deepseek01",
+        "modelId": "deepseek-v4-pro"
+      }
+    },
+    "@renderer": {
+      "selectedModel": {
+        "channelId": "ch-deepseek01",
+        "modelId": "deepseek-flash"
+      }
+    }
+  }
+}

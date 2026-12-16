@@ -116,6 +116,36 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun setSearchKey(id: String, key: String) { val s = aiBook.data.searchServices.firstOrNull { it.id == id } ?: return
         if (key.isBlank()) vault.remove("search_key_" + id) else vault.put("search_key_" + id, key.trim(), hostKeyOf(if (s.baseUrl.isNotBlank()) s.baseUrl else "https://" + s.k.site.substringBefore('/')))
         searchTests.remove(id) }
+    // ———— 配置备份（v1.0.19）：导出 / 导入全部 AI 配置 ————
+    /** 本机当前的全部 AI 配置（Key 只在内存里）。 */
+    fun aiSnapshot(): app.yejian.english.ai.config.AiConfigBackup.Snapshot {
+        val refs = aiBook.providers.map { it.keyRef } + aiBook.data.searchServices.map { "search_key_" + it.id } + listOf("ocr_key", "kimi_key")
+        return app.yejian.english.ai.config.AiConfigBackup.Snapshot(aiBook.data, prompts.export(), refs.distinct().mapNotNull { r -> vault.get(r)?.takeIf { it.isNotBlank() }?.let { r to it } }.toMap())
+    }
+    private fun keyHostOf(ref: String, b: app.yejian.english.ai.config.AiBookData): String = when {
+        ref.startsWith("provider_key_") -> hostKeyOf(b.providers.firstOrNull { it.keyRef == ref }?.baseUrl.orEmpty())
+        ref.startsWith("search_key_") -> b.searchServices.firstOrNull { "search_key_" + it.id == ref }?.let { s -> hostKeyOf(if (s.baseUrl.isNotBlank()) s.baseUrl else "https://" + s.k.site.substringBefore('/')) }.orEmpty()
+        ref == "ocr_key" -> hostKeyOf(b.ocr.baseUrl); ref == "kimi_key" -> hostKeyOf(b.ocr.kimiBaseUrl); else -> "" }
+    private fun writeAiSnapshot(s: app.yejian.english.ai.config.AiConfigBackup.Snapshot, old: Map<String, String>, force: Boolean = false) {
+        (old.keys - s.secrets.keys).forEach { vault.remove(it) }
+        s.secrets.forEach { (ref, v) -> if (force || old[ref] != v) vault.put(ref, v, keyHostOf(ref, s.book)) }
+        aiBook.data = s.book.copy(ocr = s.book.ocr.copy(ownKey = !s.secrets["ocr_key"].isNullOrBlank(), kimiOwnKey = !s.secrets["kimi_key"].isNullOrBlank()))
+        prompts.reset(); prompts.import(s.prompts)
+    }
+    /**
+     * 导入：先把本机现有配置备份到 ai:before-import（Key 另存为 before_import:<引用>，仍在 Keystore 里），再整体写入；
+     * 写入中途出错 → 恢复成导入前的样子并抛出（现有配置不变）。
+     */
+    fun applyAiImport(applied: app.yejian.english.ai.config.AiConfigBackup.Applied) {
+        val before = aiSnapshot()
+        val bak = app.yejian.english.ai.config.AiConfigBackup.build(before, null, BuildConfig.VERSION_NAME).text
+        before.secrets.forEach { (r, v) -> runCatching { vault.put("before_import:" + r, v, keyHostOf(r, before.book)) } }
+        try { writeAiSnapshot(applied.snapshot, before.secrets) }
+        catch (e: Exception) { runCatching { writeAiSnapshot(before, applied.snapshot.secrets + before.secrets, force = true) }; throw Exception("写入配置失败，现有配置没有改动：" + (e.message ?: e.javaClass.simpleName)) }
+        providerTests.clear(); searchTests.clear()
+        saveAiBook(); savePrompts()
+        viewModelScope.launch { repo.putKv("ai:before-import", bak); repo.putKv("ai:before-import-at", System.currentTimeMillis().toString()) }
+    }
     fun setSearchServices(list: List<app.yejian.english.ai.web.SearchService>) { aiBook.data = aiBook.data.copy(searchServices = list); saveAiBook() }
     /** 官方 DeepSeek 服务商的密钥（只给官方地址的 DeepSeek 搜索 / 抓取复用）。 */
     fun officialDeepSeekKey(): String = aiBook.providers.filter { it.kind == "deepseek" && app.yejian.english.ai.web.WebTools.isOfficialDeepSeekBase(it.baseUrl.ifBlank { null }) }
@@ -160,7 +190,11 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     suspend fun testFetch(): app.yejian.english.ai.config.ConnResult { val (k, b) = deepseekFetchEndpoint(); return app.yejian.english.ai.web.WebTools.testFetch(k, b) }
     suspend fun testOcr() = app.yejian.english.ai.config.ConnTest.deepseekOcr(aiBook.data.ocr.baseUrl, ocrKey(), aiBook.ocrModes.first())
     suspend fun testKimi() = app.yejian.english.ai.config.ConnTest.kimiFile(aiBook.data.ocr.kimiBaseUrl, kimiKey())
-    val prompts = app.yejian.english.domain.prompts.PromptCenter()
+    val prompts = app.yejian.english.domain.prompts.PromptCenter().also { pc ->
+        // v1.0.19：游戏的「出图检测」「配图画风」也走提示词页（取当前生效的版本，取不到就是内置）
+        app.yejian.english.domain.game.Depictability.systemProvider = { pc.active(app.yejian.english.domain.prompts.PromptTask.GAME_DETECT).text }
+        app.yejian.english.domain.game.ImagePrompt.styleProvider = { pc.active(app.yejian.english.domain.prompts.PromptTask.GAME_IMAGE_STYLE).text }
+    }
     val practiceAi = app.yejian.english.ai.fake.FakePracticeAi()
     val practiceAttempts = MutableStateFlow<List<app.yejian.english.domain.practice.PracticeAttempt>>(emptyList())
     val aiVersion = MutableStateFlow(0)
@@ -300,7 +334,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val retryIssues = MutableStateFlow<List<Triple<app.yejian.english.domain.translation.Issue, String, String>>>(emptyList())
     fun saveAiConfig(c: app.yejian.english.ai.config.ServiceConfig) { aiCenter.upsert(c); aiVersion.value++
         viewModelScope.launch { repo.putKv("ai:cfg:" + c.id, kotlinx.serialization.json.Json.encodeToString(app.yejian.english.ai.config.ServiceConfig.serializer(), c)) } }
-    fun savePrompts() { viewModelScope.launch { repo.putKv("prompt:center", kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), prompts.export())) } }
+    fun savePrompts() { val lines = runCatching { prompts.export() }.getOrElse { return }
+        viewModelScope.launch { runCatching { repo.putKv("prompt:center", kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), lines)) } } }
     fun saveStrategies() { viewModelScope.launch { repo.putKv("strategy:policy", policy.export().joinToString("\n")) } }
     fun addAttempt(a: app.yejian.english.domain.practice.PracticeAttempt) { practiceAttempts.value = practiceAttempts.value + a
         viewModelScope.launch { repo.putKv("pos:attempt:" + a.id, kotlinx.serialization.json.Json.encodeToString(app.yejian.english.domain.practice.PracticeAttempt.serializer(), a)) } }
@@ -331,6 +366,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     /** 测试 / 截图用：直接从任意来源加载（比如 src/main/assets）。 */
     fun installBundled(l: DictAssets.Loaded) {
         dict.full = l.dict
+        val full = l.dict
+        app.yejian.english.domain.game.Depictability.dictPos = { w -> full.definitions(w).takeIf { it.isNotEmpty() }?.joinToString(" ") { it.pos } }
         l.banks.forEach { (p, entries) -> banks.install(object : app.yejian.english.domain.vocab.BankPackage by p { override fun entries() = entries }) }
         dictError.value = l.errors.takeIf { it.isNotEmpty() }?.joinToString("；")
         dictReady.value = true; banksVersion.value++
@@ -516,10 +553,15 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         }
         val cardZh = HashMap<String, app.yejian.english.domain.game.GameMeanings.Meaning>()
         book.cards.values.filter { !it.excluded && !app.yejian.english.domain.game.GameMeanings.missing(it.senseZh) }.forEach { c -> cardZh.putIfAbsent(c.point.headword.lowercase(), app.yejian.english.domain.game.GameMeanings.Meaning(c.senseZh, c.point.pos)) }
-        return app.yejian.english.domain.game.GameMeanings.fill(words,
+        fun meaningOf(e: app.yejian.english.domain.dict.DictEntry?) = e?.senses?.firstOrNull()?.zh?.let { app.yejian.english.domain.game.GameMeanings.Meaning(it, e.pos) }
+        // v1.0.19：存下来的释义就是词典第一行（词典来的，不是语境义 / 自己改的）→ 换成常用义（along：平行地 → 沿着）
+        val fixed = app.yejian.english.domain.game.GameMeanings.preferPrimary(words,
+            first = { l -> meaningOf(dict.lookup(l).firstOrNull()) },
+            primary = { l -> meaningOf(app.yejian.english.domain.dict.PrimarySense.pick(dict.lookup(l))) })
+        return app.yejian.english.domain.game.GameMeanings.fill(fixed,
             context = { w -> ctx[w.word.trim().lowercase()] },
             card = { l -> cardZh[l] },
-            dict = { l -> dict.lookup(l).firstOrNull()?.let { e -> e.senses.firstOrNull()?.zh?.let { app.yejian.english.domain.game.GameMeanings.Meaning(it, e.pos) } } },
+            dict = { l -> meaningOf(app.yejian.english.domain.dict.PrimarySense.pick(dict.lookup(l))) },
             saved = { l -> game.savedZh(l) })
     }
     /** 选词来源：某篇文章里还没掌握的词 + 这篇文章的闪卡词（后台线程算）。 */
@@ -539,7 +581,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     suspend fun gameWordsNotebook(): List<app.yejian.english.domain.game.GameWord> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
         val mastered = masteredHeadwords()
         val marks = wordBook.all().filter { it.status == app.yejian.english.domain.vocab.WordStatus.MARKED_UNKNOWN.name || it.status == app.yejian.english.domain.vocab.WordStatus.LEARNING.name }.mapNotNull { m ->
-            val e = dict.lookup(m.lemma).firstOrNull() ?: return@mapNotNull null
+            val e = app.yejian.english.domain.dict.PrimarySense.pick(dict.lookup(m.lemma)) ?: return@mapNotNull null
             val s = e.senses.firstOrNull() ?: return@mapNotNull null
             app.yejian.english.domain.game.GameWord(e.headword, s.zh, e.pos, s.example, true, "生词本") }
         val cards = book.cards.values.filter { !it.excluded && !it.isDemo }.map { c -> app.yejian.english.domain.game.GameWord(c.point.headword, c.senseZh, c.point.pos, "", c.point.headword !in mastered, "闪卡") }

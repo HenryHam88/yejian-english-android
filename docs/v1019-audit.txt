@@ -1,0 +1,17 @@
+v1.0.19 词表审计（11 套内置词表，去重后 19880 个单词）
+
+一、按词典全部词性改判为「虚词，不做图片卡」：84 个
+backward（adv/a/）、namely（adv）、abroad（adv/a）、accordingly（adv）、again（adv）、ago（adv）、ahead（a/adv）、anybody（pron/n）、anyhow（adv）、anyone（pron）、anything（pron）、anyway（adv）、anywhere（adv）、apart（adv/a）、aside（n/adv）、away（adv）、beneath（prep/adv）、besides（prep/adv）、certain（a/）、else（a/adv）、elsewhere（adv）、enough（n/a/adv/interj）、everybody（pron）、everyone（pron/）、everything（pron）、everywhere（adv）、forth（adv）、forward（a/vt/adv/）、indoors（adv）、instead（adv）、lately（adv）、later（adv）、lest（conj）、likewise（adv）、meanwhile（n/adv）、nobody（n/pron）、none（adv/pron/a）、nothing（n/adv/interj）、nowhere（adv）、once（adv/conj/n/a）、oneself（pron）、otherwise（adv）、outdoors（n/adv）、overhead（n/a/adv/）、own（n/a/vt/vi）、plus（prep/a/n/）、provided（conj）、regardless（a）、somebody（n/pron）、somehow（adv）、somewhat（n/adv）、thereby（adv）、therefore（adv）、throughout（adv/prep/）、thus（adv/）、underneath（adv/prep）、various（a/）、whilst（conj）、whichever（pron）、amid（prep/）、thereof（adv/）、whereby（adv/）、henceforth（adv）、thereafter（adv）、versus（prep/）、nonetheless（conj/adv）、same（a/pron/adv）、several（a/pron）、someone（pron）、something（pron）、somewhere（adv）、soon（adv）、twice（adv）、whenever（conj/adv）、yourselves（pron）、wherever（adv）、afterwards（adv）、albeit（conj）、amidst（prep）、whatsoever（pron）、backwards（adv）、forwards（adv）、hereafter（n/adv）、hereby（adv）
+
+二、释义从第一行换成常用义：11 个
+aboard：adv. 在船上 → prep. 在...之上
+along：adv. 平行地 → prep. 沿着
+as：adv. 同样地 → prep. 做为
+behind：adv. 在后地 → prep. 在...背后
+over：adv. 结束 → prep. 在...之上
+throughout：adv. 到处 → prep. 遍及
+underneath：adv. 在下面 → prep. 在...的下面
+alongside：adv. 在旁边 → prep. 在...旁边
+through：adv. 穿越 → prep. 经过
+notwithstanding：adv. 虽然 → prep. 尽管
+athwart：adv. 横跨着 → prep. 横跨
