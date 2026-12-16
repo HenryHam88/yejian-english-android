@@ -319,7 +319,8 @@ class GameImagePipeline(
     private suspend fun execute(input: List<GameWord>, force: Boolean, draw: Boolean) {
         val runId = state.value.run + 1
         state.value = State(stage = Stage.CHECK, checkTotal = input.size, run = runId)
-        val words = runCatching { fillMeanings(input) }.getOrDefault(input)
+        val words = runCatching { fillMeanings(input) }.getOrDefault(input).distinctBy { it.key }
+        upd { it.copy(checkTotal = words.size, words = words) }
         val live = java.util.concurrent.ConcurrentHashMap<String, GameWord>().also { m -> words.forEach { m[it.key] = it } }
         val byKey = words.associateBy { it.key }
         upd { it.copy(words = words) }

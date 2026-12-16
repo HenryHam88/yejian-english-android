@@ -301,9 +301,12 @@ class V1014GameTest {
         val words = (1..85).map { w("noun" + it, "东西" + it) } + w("quickly", "快地", "adv.")
         val calls = AtomicInteger()
         val model = CheckModel(app.yejian.english.ai.ConfiguredSenseAi.Target("http://x", "k", "m", "openai", null, false), "p", 3)
-        val ck = DepictabilityChecker({ model }, callerOf = { { msgs -> calls.incrementAndGet()
-            val user = msgs.toString(); val n = Regex("noun\\d+").findAll(user).count()
-            "{\"items\":[" + (1..n).joinToString(",") { "{\"i\":" + it + ",\"depictable\":" + (it % 2 == 0) + ",\"reason\":\"r\"}" } + "]}" } } }
+        val ck = DepictabilityChecker({ model }, callerOf = { _ ->
+            { msgs ->
+                calls.incrementAndGet()
+                val user = msgs.toString(); val n = Regex("noun\\d+").findAll(user).count()
+                "{\"items\":[" + (1..n).joinToString(",") { "{\"i\":" + it + ",\"depictable\":" + (it % 2 == 0) + ",\"reason\":\"r\"}" } + "]}"
+            } })
         val rep = ck.check(words)
         assertEquals(22, calls.get(), "85 个要问的词，每批 4 → 22 次；副词不问模型")
         assertTrue(rep.usedModel); assertNull(rep.modelError)
@@ -312,7 +315,7 @@ class V1014GameTest {
         val cache = rep.verdicts.associateBy { it.key }
         val again = ck.check(words, cache); assertEquals(22, calls.get(), "模型结论缓存后不再问"); assertEquals(rep.verdicts, again.verdicts)
 
-        val failing = DepictabilityChecker({ model }, callerOf = { { _ -> throw AiHttpException(500, "服务器错误") } } }).check(dw)
+        val failing = DepictabilityChecker({ model }, callerOf = { { _ -> throw AiHttpException(500, "服务器错误") } }).check(dw)
         assertNotNull(failing.modelError); assertFalse(failing.usedModel); assertEquals(3, failing.verdicts.size)
         val none = DepictabilityChecker({ null }).check(dw)
         assertTrue(none.modelError!!.contains("没配置")); assertTrue(none.verdicts.first { it.word == "apple" }.depictable)

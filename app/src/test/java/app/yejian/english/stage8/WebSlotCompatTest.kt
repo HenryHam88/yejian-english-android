@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 
 class WebSlotCompatTest {
     @Test fun settingsListsOnlyRealModelSlots() {
-        assertEquals(listOf(AiUse.TEXT, AiUse.TRANSLATE_CHECK, AiUse.VISION, AiUse.IMAGE), AiUse.visible)
+        assertEquals(listOf(AiUse.TEXT, AiUse.TRANSLATE_CHECK, AiUse.VISION, AiUse.IMAGE, AiUse.TTS), AiUse.visible)
         assertFalse(AiUse.WEB in AiUse.visible)
     }
     @Test fun oldSavedWebAssignmentStillLoads() {
