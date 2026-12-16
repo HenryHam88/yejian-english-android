@@ -28,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
@@ -224,7 +225,7 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
                 IconActionButton(app.yejian.english.ui.YIcons.Pause, "暂停") { pause() }
             }
             // 游戏区：一块画布
-            Canvas(Modifier.weight(1f).fillMaxWidth()) {
+            Canvas(Modifier.weight(1f).fillMaxWidth().clipToBounds()) { // 原生画布不自动裁剪：不裁的话背景会盖住顶栏
                 frame.longValue // 只在绘制阶段读帧状态：每帧只重画，不重组
                 drawContext.canvas.nativeCanvas.let { renderer.draw(it, size.width, size.height) }
             }
@@ -289,7 +290,7 @@ private fun InputBox(e: GameEngine, pal: GamePalette, frame: MutableLongState, e
             if (android.os.Build.VERSION.SDK_INT >= 26) importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
             isSingleLine = true; background = null; setPadding((16 * d).toInt(), 0, (12 * d).toInt(), 0)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f); typeface = android.graphics.Typeface.SERIF
-            setTextColor(pal.text); setHintTextColor(pal.mut2); hint = "拼出对应的英文单词"
+            setTextColor(pal.text); setHintTextColor(pal.mut2); hint = "输入英文单词"
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}

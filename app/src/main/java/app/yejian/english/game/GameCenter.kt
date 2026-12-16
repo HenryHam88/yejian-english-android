@@ -59,6 +59,8 @@ class GameCenter(
     val screen = MutableStateFlow<GameScreen>(GameScreen.Hub)
     fun go(s: GameScreen) { screen.value = s; subPage.value = s != GameScreen.Hub }
 
+    /** preload 完成后为 true（之前的改动会被存储里的数据覆盖，界面在这之前只读）。 */
+    val loaded = MutableStateFlow(false)
     fun preload(kv: Map<String, String>) {
         prefs.value = GameKv.decPrefs(kv[GameKv.PREFS]); spell.masterStreak = prefs.value.masterStreak
         lists.value = kv.filterKeys { it.startsWith(GameKv.LIST) }.values.filter { it.isNotBlank() }.mapNotNull { GameKv.decList(it) }.sortedByDescending { it.updatedAt }
@@ -68,6 +70,7 @@ class GameCenter(
         session.value = GameKv.decSession(kv[GameKv.SESSION])
         spell.load(kv[GameKv.SPELL]); spellVersion.value++
         depictCache.clear(); depictCache.putAll(GameKv.decDepict(kv[GameKv.DEPICT]))
+        loaded.value = true
     }
 
     // ———— 合并批写 ————
@@ -111,7 +114,7 @@ class GameCenter(
     /** 记结果：历史 + 每个词的拼写记录 + 闯关星星 / 最高分；清掉暂停存档。全部合并批写。 */
     fun recordResult(meta: SessionMeta, r: GameResult, now: Long = System.currentTimeMillis()): HistoryEntry {
         val h = HistoryEntry("h" + now.toString(36) + UUID.randomUUID().toString().take(4), now, meta.mode, meta.title, r.score, r.accuracy, r.durationMs, r.stars, r.cleared,
-            r.correct, r.missed, r.wrongWords.map { it.word }, r.level)
+            r.correct, r.missed, r.wrongWords.map { it.word }, if (meta.mode == SessionMeta.MODE_CAMPAIGN) meta.levelIndex + 1 else r.level)
         history.value = (history.value + h).takeLast(GameKv.HISTORY_CAP); write(GameKv.HIST, GameKv.encHist(history.value))
         if (r.perWord.isNotEmpty()) { spell.apply(r.perWord, now); spellVersion.value++; write(GameKv.SPELL, spell.encode()) }
         if (meta.mode == SessionMeta.MODE_CAMPAIGN && meta.listId != null) {

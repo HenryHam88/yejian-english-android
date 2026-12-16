@@ -383,7 +383,9 @@ private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRan
             Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
             Text(text, color = LocalYejian.current.text2, style = MaterialTheme.typography.bodyMedium)
         }
-        Slider(value, onChange, valueRange = range, steps = steps, colors = SliderDefaults.colors(thumbColor = LocalYejian.current.primary, activeTrackColor = LocalYejian.current.primary, inactiveTrackColor = LocalYejian.current.track))
+        // 不用 steps（刻度点太密很乱）；取整在 onChange 里做
+        Slider(value.coerceIn(range.start, range.endInclusive), { v -> onChange(if (steps > 0) Math.round(v).toFloat() else v) }, valueRange = range,
+            colors = SliderDefaults.colors(thumbColor = LocalYejian.current.primary, activeTrackColor = LocalYejian.current.primary, inactiveTrackColor = LocalYejian.current.line))
     }
 }
 
