@@ -404,6 +404,69 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                 if (n >= 12) return@launch
                 val local = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { wordLookup.lookupAt(seg.text, ti) } ?: continue
                 if (lookup.prefetch(seg.id, versionNo, seg.text, local)) n++ } } }
+    // ===== 单词拼写游戏 =====
+    val gameImageCache = app.yejian.english.ai.ImageCache(java.io.File(ctx.filesDir, "game-images")) { app.yejian.english.data.GameImageCodec.transcode(it) }
+    val game = app.yejian.english.game.GameCenter(viewModelScope, { k, v -> repo.putKv(k, v) },
+        app.yejian.english.ai.GameImageService(gameImageCache, { gameImageModel() }, viewModelScope),
+        app.yejian.english.ai.DepictabilityChecker({ kotlinx.coroutines.withContext(app.yejian.english.ai.AiDispatch.io) { gameTextModel() } }))
+    /** 只看配置（不读密钥）：有没有选「生图」模型。 */
+    fun gameImageConfigured(): Boolean = aiBook.resolved(app.yejian.english.ai.config.AiUse.IMAGE).let { it.providerId != null && it.model.isNotEmpty() }
+    fun gameImageLabel(): String { val r = aiBook.resolved(app.yejian.english.ai.config.AiUse.IMAGE); return aiBook.providerById(r.providerId)?.labelOf(r.model) ?: r.model }
+    /** 「生图」实际用的模型。会取密钥，请在后台线程调用。 */
+    fun gameImageModel(): app.yejian.english.ai.ImageModel? {
+        val r = aiBook.resolved(app.yejian.english.ai.config.AiUse.IMAGE); val p = aiBook.providerById(r.providerId) ?: return null
+        if (r.model.isEmpty()) return null
+        return app.yejian.english.ai.ImageModel(r.baseUrl, providerKey(p.id), r.model, p.id, aiBook.concurrencyOf(p.id, r.model), p.labelOf(r.model))
+    }
+    fun gameTextConfigured(): Boolean = aiBook.resolved(app.yejian.english.ai.config.AiUse.TEXT).let { it.providerId != null && it.model.isNotEmpty() }
+    /** 出图检测用「通用文本」模型（思考档位、并发都按它自己的设置）。会取密钥，请在后台线程调用。 */
+    fun gameTextModel(): app.yejian.english.ai.CheckModel? {
+        val u = app.yejian.english.ai.config.AiUse.TEXT
+        val r = aiBook.resolved(u); val p = aiBook.providerById(r.providerId) ?: return null
+        if (r.model.isEmpty()) return null
+        return app.yejian.english.ai.CheckModel(app.yejian.english.ai.ConfiguredSenseAi.Target(r.baseUrl, providerKey(p.id), r.model, r.kind, aiBook.reasoningOf(u), false),
+            p.id, aiBook.concurrencyOf(p.id, r.model), p.labelOf(r.model))
+    }
+    /** 选词来源：某篇文章里还没掌握的词 + 这篇文章的闪卡词（后台线程算）。 */
+    suspend fun gameWordsFromArticle(articleId: String): List<app.yejian.english.domain.game.GameWord> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        val a = article(articleId) ?: return@withContext emptyList()
+        val lem = cardLemmas(); val mastered = masteredHeadwords()
+        val segs = a.current.segments
+        fun sentenceOf(surface: String) = segs.firstOrNull { it.text.contains(surface) }?.text.orEmpty()
+        val cards = book.cards.values.filter { !it.excluded && it.occurrences.any { o -> o.articleId == a.id } }.map { c ->
+            app.yejian.english.domain.game.GameWord(c.point.headword, c.senseZh, c.point.pos, c.occurrences.firstOrNull()?.surface?.let(::sentenceOf).orEmpty(), c.point.headword !in mastered, "闪卡") }
+        val cands = candidateGen.generate(a.id, a.current).filter { it.senseZh.isNotBlank() && wordBook.effective(it.point.headword, lem) != app.yejian.english.domain.vocab.WordStatus.KNOWN }.map { c ->
+            app.yejian.english.domain.game.GameWord(c.point.headword, c.senseZh, c.point.pos, c.occurrences.firstOrNull()?.surface?.let(::sentenceOf).orEmpty(), c.point.headword !in mastered, "文章") }
+        app.yejian.english.domain.game.WordPool.merge(cards, cands)
+    }
+    /** 生词本：标了「不懂 / 学习中」的词 + 全部闪卡词。 */
+    suspend fun gameWordsNotebook(): List<app.yejian.english.domain.game.GameWord> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        val mastered = masteredHeadwords()
+        val marks = wordBook.all().filter { it.status == app.yejian.english.domain.vocab.WordStatus.MARKED_UNKNOWN.name || it.status == app.yejian.english.domain.vocab.WordStatus.LEARNING.name }.mapNotNull { m ->
+            val e = dict.lookup(m.lemma).firstOrNull() ?: return@mapNotNull null
+            val s = e.senses.firstOrNull() ?: return@mapNotNull null
+            app.yejian.english.domain.game.GameWord(e.headword, s.zh, e.pos, s.example, true, "生词本") }
+        val cards = book.cards.values.filter { !it.excluded && !it.isDemo }.map { c -> app.yejian.english.domain.game.GameWord(c.point.headword, c.senseZh, c.point.pos, "", c.point.headword !in mastered, "闪卡") }
+        app.yejian.english.domain.game.WordPool.merge(marks, cards)
+    }
+    /** 考试词表：只抽还没掌握的词。 */
+    suspend fun gameWordsExam(bankId: String): List<app.yejian.english.domain.game.GameWord> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        val b = banks.banks[bankId] ?: return@withContext emptyList(); val mastered = masteredHeadwords(); val lem = cardLemmas()
+        b.entries.filter { it.zh.isNotBlank() && it.headword.lowercase() !in mastered && wordBook.effective(it.headword, lem) != app.yejian.english.domain.vocab.WordStatus.KNOWN }
+            .map { app.yejian.english.domain.game.GameWord(it.headword, it.zh, it.pos, it.example, true, b.name.substringBefore(' ')) }
+    }
+    fun gameBanks(): List<Pair<String, String>> = banks.banks.values.filter { it.entries.isNotEmpty() }.map { it.id to it.name.substringBefore(' ').substringBefore('（') }
+    /** 闪卡里 FSRS 已掌握（stability > 21）的词头。 */
+    private fun masteredHeadwords(): Set<String> = book.cards.values.groupBy { it.point.headword }.filter { (_, cs) -> cs.all { scheduler.state(it.id).let { s -> !s.isNew && s.stability > 21 } } }.keys
+    /** 错词一键加进闪卡（拼写卡，和考试词表同一个考点编号，已有的只复用不重复建）。返回加入 / 复用的张数。 */
+    fun addGameWordsToCards(words: List<app.yejian.english.domain.game.GameWord>): Int {
+        if (words.isEmpty()) return 0
+        val cands = words.distinctBy { it.key }.map { w -> val pt = app.yejian.english.domain.vocab.BankEntry(w.word.trim().lowercase(), w.pos, w.zh).point
+            Candidate(pt, w.zh, emptyList(), false) }
+        val plan = book.plan(cands, CardMode.SPELL)
+        val r = commitCards("game-" + UUID.randomUUID().toString().take(8), plan, CardMode.SPELL, false)
+        return r.created.size + plan.reuseCount
+    }
     val scheduler = ReviewScheduler()
     var book = CardBook()
     val drafts = DraftStore()
@@ -476,6 +539,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         } }
         kv.filterKeys { it.startsWith("strategy:bank:") }.forEach { (k, v) -> policy.setSource(app.yejian.english.domain.strategy.LearnSource.BankSrc(k.removePrefix("strategy:bank:")), app.yejian.english.domain.strategy.SourcePolicy(v.split(",").filter { it.isNotEmpty() }.map { CardMode.valueOf(it) }.toSet())) }
         banksVersion.value++
+        game.preload(kv.filterKeys { it.startsWith(app.yejian.english.domain.game.GameKv.PREFIX) })
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { gameImageCache.load() } }
         loaded.value = true
     }
 

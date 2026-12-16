@@ -28,6 +28,7 @@ class RoomLocalStore(private val db: YejianDb, private val dataDir: File) : Loca
             strategies = kv.filterKeys { it.startsWith("strategy:") }.map { (k, v) -> k + "\u0000" + v },
             templates = kv.filterKeys { it.startsWith("prompt:") }.map { (k, v) -> k + "\u0000" + v },
             prefs = PrefsFilter.safe(kv),
+            game = kv.filterKeys { it.startsWith(app.yejian.english.domain.game.GameKv.PREFIX) && it != app.yejian.english.domain.game.GameKv.SESSION && kv[it].orEmpty().isNotBlank() }.map { (k, v) -> k + "\u0000" + v },
         )
     }
     override fun replaceAll(p: BackupPayload) = db.runInTransaction {
@@ -41,7 +42,7 @@ class RoomLocalStore(private val db: YejianDb, private val dataDir: File) : Loca
         dao.insertCards(p.cards.map { j -> val c = json.decodeFromString(app.yejian.english.domain.cards.StoredCard.serializer(), j); CardEntity(c.id, j, p.srs[c.id] ?: "{}") })
         dao.insertDrafts(p.drafts.map { (k, v) -> DraftEntity(k, v.drop(1), v.startsWith("1")) })
         dao.insertEvents(p.events.map { j -> val e = json.decodeFromString(app.yejian.english.domain.events.LearningEvent.serializer(), j); EventEntity(e.eventId, j, e.isDemo, e.epochMillis) })
-        val kv = p.prefs + p.readingPositions + (p.banks + p.strategies + p.templates).associate { it.substringBefore("\u0000") to it.substringAfter("\u0000") }
+        val kv = p.prefs + p.readingPositions + (p.banks + p.strategies + p.templates + p.game.filter { it.startsWith(app.yejian.english.domain.game.GameKv.PREFIX) }).associate { it.substringBefore("\u0000") to it.substringAfter("\u0000") }
         dao.insertKv(kv.map { KvEntity(it.key, it.value) })
     }
 }

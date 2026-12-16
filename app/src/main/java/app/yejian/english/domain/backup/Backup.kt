@@ -29,6 +29,7 @@ data class BackupPayload(
     val attachments: Map<String, String> = emptyMap(), // 可选附件（base64）
     val spaces: List<String> = emptyList(),            // 学习空间 JSON；旧备份没有此字段 → 文章回落默认空间
     val words: List<String> = emptyList(),             // 全局词汇掌握 JSON（认识 / 不懂）；旧备份没有此字段 → 视为无标记
+    val game: List<String> = emptyList(),              // 拼写游戏（词单 / 闯关进度 / 拼写记录 / 历史 / 预设 / 偏好），k\u0000v；旧备份没有此字段 → 视为没玩过。配图是可重画的缓存，不进备份
 ) {
     fun counts() = BackupCounts(articles.size, cards.size, events.size, banks.size, attachments.values.sumOf { it.length.toLong() * 3 / 4 })
 }

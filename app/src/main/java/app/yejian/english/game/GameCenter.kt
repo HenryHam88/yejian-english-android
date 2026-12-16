@@ -1,0 +1,134 @@
+package app.yejian.english.game
+
+import app.yejian.english.ai.DepictabilityChecker
+import app.yejian.english.ai.GameImageService
+import app.yejian.english.domain.game.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+/** 从别处跳进游戏（例如文章「练习」页的「拼写游戏」）。 */
+data class GameRequest(val articleId: String? = null, val nonce: Long = System.nanoTime())
+
+/** 正在进行 / 准备开始的一局。 */
+data class PlayRequest(val words: List<GameWord>, val settings: GameSettings, val meta: SessionMeta, val resume: GameSnapshot? = null,
+                       /** 自由模式的整个词池（「再来一局」从这里接着抽下一批）。 */ val pool: List<GameWord> = words, val nonce: Long = System.nanoTime())
+
+/** 游戏页内的二级页面。 */
+sealed interface GameScreen {
+    data object Hub : GameScreen
+    /** 选词：purpose = free（自由模式）/ list（新建或编辑词单）。 */
+    data class Picker(val purpose: String, val articleId: String? = null, val listId: String? = null) : GameScreen
+    data class Setup(val words: List<GameWord>) : GameScreen
+    data class Map(val listId: String) : GameScreen
+    data object Lists : GameScreen
+    data object Gallery : GameScreen
+    data object History : GameScreen
+}
+
+/**
+ * 游戏板块的状态与持久化（词单、闯关进度、拼写记录、历史、预设、偏好、暂停存档、出图检测缓存）。
+ * 所有写入先放进内存待写表，300ms 后在后台线程合并成批写进 kv（玩的时候不碰数据库）。
+ */
+class GameCenter(
+    private val scope: CoroutineScope,
+    private val put: suspend (String, String) -> Unit,
+    val images: GameImageService,
+    val depict: DepictabilityChecker,
+    private val io: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
+    private val flushDelayMs: Long = 300,
+) {
+    val prefs = MutableStateFlow(GamePrefs())
+    val lists = MutableStateFlow<List<SavedList>>(emptyList())
+    val progress = MutableStateFlow<Map<String, ListProgress>>(emptyMap())
+    val history = MutableStateFlow<List<HistoryEntry>>(emptyList())
+    val customPresets = MutableStateFlow<List<GamePreset>>(emptyList())
+    val session = MutableStateFlow<GameSnapshot?>(null)
+    val spell = SpellBook()
+    val spellVersion = MutableStateFlow(0)
+    private val depictCache = java.util.concurrent.ConcurrentHashMap<String, DepictVerdict>()
+
+    /** 界面：外部跳转请求、正在玩的局（全屏，隐藏底部导航）、游戏二级页（隐藏底部导航）。 */
+    val request = MutableStateFlow<GameRequest?>(null)
+    val playing = MutableStateFlow<PlayRequest?>(null)
+    val subPage = MutableStateFlow(false)
+    val screen = MutableStateFlow<GameScreen>(GameScreen.Hub)
+    fun go(s: GameScreen) { screen.value = s; subPage.value = s != GameScreen.Hub }
+
+    fun preload(kv: Map<String, String>) {
+        prefs.value = GameKv.decPrefs(kv[GameKv.PREFS]); spell.masterStreak = prefs.value.masterStreak
+        lists.value = kv.filterKeys { it.startsWith(GameKv.LIST) }.values.filter { it.isNotBlank() }.mapNotNull { GameKv.decList(it) }.sortedByDescending { it.updatedAt }
+        progress.value = kv.filterKeys { it.startsWith(GameKv.PROG) }.values.filter { it.isNotBlank() }.mapNotNull { GameKv.decProg(it) }.associateBy { it.listId }
+        history.value = GameKv.decHist(kv[GameKv.HIST])
+        customPresets.value = GameKv.decPresets(kv[GameKv.PRESETS])
+        session.value = GameKv.decSession(kv[GameKv.SESSION])
+        spell.load(kv[GameKv.SPELL]); spellVersion.value++
+        depictCache.clear(); depictCache.putAll(GameKv.decDepict(kv[GameKv.DEPICT]))
+    }
+
+    // ———— 合并批写 ————
+    private val pending = LinkedHashMap<String, String>()
+    private var flushJob: Job? = null
+    private fun write(k: String, v: String) {
+        synchronized(pending) { pending[k] = v
+            if (flushJob?.isActive != true) flushJob = scope.launch(io) { delay(flushDelayMs); flushNow() } }
+    }
+    suspend fun flushNow() { val batch = synchronized(pending) { LinkedHashMap(pending).also { pending.clear() } }; batch.forEach { (k, v) -> put(k, v) } }
+    /** 测试 / 备份前：当前还没写进去的内容。 */
+    fun pendingCount(): Int = synchronized(pending) { pending.size }
+
+    // ———— 偏好 / 预设 ————
+    fun setPrefs(p: GamePrefs) { prefs.value = p; spell.masterStreak = p.masterStreak; write(GameKv.PREFS, GameKv.encPrefs(p)) }
+    fun updatePrefs(f: (GamePrefs) -> GamePrefs) = setPrefs(f(prefs.value))
+    fun allPresets(): List<GamePreset> = GamePresets.builtins + customPresets.value
+    fun saveCustomPreset(name: String, s: GameSettings): GamePreset {
+        val p = GamePreset("custom-" + UUID.randomUUID().toString().take(8), name.trim().ifBlank { "我的预设" }.take(12), s.sanitized())
+        customPresets.value = customPresets.value + p; write(GameKv.PRESETS, GameKv.encPresets(customPresets.value)); return p
+    }
+    fun deleteCustomPreset(id: String) { customPresets.value = customPresets.value.filter { it.id != id }; write(GameKv.PRESETS, GameKv.encPresets(customPresets.value)) }
+
+    // ———— 词单 ————
+    fun saveList(name: String, words: List<GameWord>, levelSize: Int = 10, now: Long = System.currentTimeMillis(), id: String? = null): SavedList {
+        val old = id?.let { i -> lists.value.firstOrNull { it.id == i } }
+        val l = SavedList(id ?: ("l" + UUID.randomUUID().toString().take(8)), name.trim().ifBlank { "我的词单" }.take(20), words, old?.createdAt ?: now, now, levelSize.coerceIn(3, 50))
+        lists.value = listOf(l) + lists.value.filter { it.id != l.id }; write(GameKv.LIST + l.id, GameKv.encList(l)); return l
+    }
+    fun renameList(id: String, name: String) { lists.value.firstOrNull { it.id == id }?.let { saveList(name, it.words, it.levelSize, id = id) } }
+    fun setLevelSize(id: String, size: Int) { lists.value.firstOrNull { it.id == id }?.let { l ->
+        saveList(l.name, l.words, size, id = id)
+        // 改了每关词数，关卡划分变了：旧星星作废
+        progress.value = progress.value - id; write(GameKv.PROG + id, "") } }
+    fun deleteList(id: String) { lists.value = lists.value.filter { it.id != id }; progress.value = progress.value - id; write(GameKv.LIST + id, ""); write(GameKv.PROG + id, "") }
+    fun list(id: String?): SavedList? = id?.let { i -> lists.value.firstOrNull { it.id == i } }
+    fun progressOf(id: String): ListProgress = progress.value[id] ?: ListProgress(id)
+    fun masteredIn(l: SavedList): Int = spell.masteredCount(l.words)
+
+    // ———— 一局结束 ————
+    /** 记结果：历史 + 每个词的拼写记录 + 闯关星星 / 最高分；清掉暂停存档。全部合并批写。 */
+    fun recordResult(meta: SessionMeta, r: GameResult, now: Long = System.currentTimeMillis()): HistoryEntry {
+        val h = HistoryEntry("h" + now.toString(36) + UUID.randomUUID().toString().take(4), now, meta.mode, meta.title, r.score, r.accuracy, r.durationMs, r.stars, r.cleared,
+            r.correct, r.missed, r.wrongWords.map { it.word }, r.level)
+        history.value = (history.value + h).takeLast(GameKv.HISTORY_CAP); write(GameKv.HIST, GameKv.encHist(history.value))
+        if (r.perWord.isNotEmpty()) { spell.apply(r.perWord, now); spellVersion.value++; write(GameKv.SPELL, spell.encode()) }
+        if (meta.mode == SessionMeta.MODE_CAMPAIGN && meta.listId != null) {
+            val p = progressOf(meta.listId).record(meta.levelIndex, r); progress.value = progress.value + (meta.listId to p); write(GameKv.PROG + meta.listId, GameKv.encProg(p))
+        }
+        if (meta.mode == SessionMeta.MODE_FREE) updatePrefs { it.copy(freeCursor = meta.batchCursor) }
+        clearSession()
+        return h
+    }
+
+    // ———— 暂停存档 ————
+    fun saveSession(s: GameSnapshot) { session.value = s; write(GameKv.SESSION, GameKv.encSession(s)) }
+    fun clearSession() { if (session.value != null || synchronized(pending) { GameKv.SESSION in pending }) { session.value = null; write(GameKv.SESSION, "") } }
+
+    // ———— 出图检测缓存 ————
+    fun depictCache(): Map<String, DepictVerdict> = HashMap(depictCache)
+    fun rememberDepict(v: List<DepictVerdict>) { v.filter { it.byModel }.forEach { depictCache[it.key] = it }; write(GameKv.DEPICT, GameKv.encDepict(HashMap(depictCache))) }
+
+    fun clearHistory() { history.value = emptyList(); write(GameKv.HIST, "") }
+}
