@@ -1,61 +1,153 @@
-# 页间 · 从一篇文章学英语（Android）
+<div align="center">
 
-围绕一篇英文文章完成「阅读 → 闪卡 → 翻译 → 练习」。v1.0 三个阶段全部完成：**阶段 1 · 学完一篇**；**阶段 2 · 使用自己的材料**（PDF/Word/OCR 导入与校对、考试词库框架与自导词表、跨来源策略、整库加密备份恢复）；**阶段 3 · 练习、AI 配置、提示词与统计**（三种题型练习、五能力 AI 配置中心、提示词中心、本地学习小结）。A01–A43 逐项验收见 **docs/ACCEPTANCE-MATRIX.md**，分阶段说明见 docs/STAGE1.md、docs/STAGE2.md。
+# 页间 · 从一篇文章学英语
 
-## 技术栈
-Kotlin 2.5 · Jetpack Compose（Material 3 定制极简素色主题）· Room（KSP）· Coroutines/Flow · OkHttp · Kotlinx Serialization · JUnit 5。
-AGP 9.5.3 / Gradle 9.9.3 / JDK 17 / compileSdk 37.1 / minSdk 26。
+**围绕一篇英文文章，阅读、查词、做闪卡，再用单词游戏复习。**
 
-## 构建
+[![Release](https://img.shields.io/github/v/release/HenryHam88/yejian-english-android?color=8FA68B&label=release)](https://github.com/HenryHam88/yejian-english-android/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/HenryHam88/yejian-english-android/total?color=A3B1BD)](https://github.com/HenryHam88/yejian-english-android/releases)
+[![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-8FA68B)](#下载)
+
+</div>
+
+页间是一个 Android 英语学习应用。导入一篇英文文章后，按「阅读 → 闪卡 → 翻译 → 练习」学完，再用「单词闯关」复习。内置离线词典和考试词表，文章、学习记录和设置都只保存在本机。
+
+## 截图
+
+<table>
+  <tr>
+    <td align="center"><img src="screenshots/articles-light.png" width="190"><br><sub>文章书架</sub></td>
+    <td align="center"><img src="screenshots/reader-popup-light.png" width="190"><br><sub>阅读与查词</sub></td>
+    <td align="center"><img src="screenshots/flashcards-candidates-light.png" width="190"><br><sub>候选词与制卡</sub></td>
+    <td align="center"><img src="screenshots/flashcard-light.png" width="190"><br><sub>闪卡</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="screenshots/translate-mistranslation-light.png" width="190"><br><sub>翻译批改</sub></td>
+    <td align="center"><img src="screenshots/game-play-light.png" width="190"><br><sub>单词闯关</sub></td>
+    <td align="center"><img src="screenshots/vocab-light.png" width="190"><br><sub>词库</sub></td>
+    <td align="center"><img src="screenshots/v1022/voice-top-light.png" width="190"><br><sub>设置 → 语音</sub></td>
+  </tr>
+</table>
+
+## 主要功能
+
+**文章与阅读**
+- 文章按学习空间放在书架上，可以搜索、按状态筛选、排序、置顶，也能长按批量处理
+- 导入方式有粘贴文本、网页链接、PDF、Word 和图片 OCR，入库前可以预览和校对
+- 阅读时点一个词弹出查词面板：本地词典释义、音标、发音，可以标记「认识」「不懂」，也可以加入闪卡
+- 点词可以自动查这个词在本句里的意思（需要配置模型）
+- 阅读筛选有「全部」「隐藏熟词」「只看标记不懂」，标成认识的词在别的文章里也会算作熟词
+- 字号、行距等阅读排版可调
+
+**闪卡与复习**
+- 在「闪卡」页从文章候选词里挑词制卡，可以只看 AI 挑出的重点词，也可以看全部
+- 同一个考点在不同文章里只建一张卡
+- 复习按 FSRS 安排，分为「今天到期」「本文新卡」「本文到期」「自由练习」
+- 目标保留率在「设置 → 复习策略」里改
+
+**翻译与练习**
+- 「翻译」页按句或按段写译文，模型批改后标出误译、漏译的位置，不直接给答案；改译后可以再交一次
+- 「练习」页有三种题型：换句考同义、翻译错因再练、整篇阅读
+
+**单词游戏**
+- 「单词闯关」按每关 10 个词分关，「自由模式」可以自己选词和规则
+- 单词卡片往下落，在危险线之前输入英文单词；部分卡片显示配图
+- 可以花分买「提示」，每按一次多显示一个字母；「读音」朗读当前卡片并短暂高亮
+- 开局红心可选 1 / 3 / 5 / 10 / 无限或自定义
+- 配图可以提前生成，也能导出、导入配图包；被替换或删除的图在回收站保留 7 天
+
+**语音**
+- 「设置 → 语音」分别设置朗读和语音识别，可选系统、DeepSeek 或 OpenAI 兼容的自定义服务
+- 朗读可以选音色、调语速，有「试听一句」、连接测试和语音缓存
+- 文章查词、闪卡和游戏「读音」都用这里的设置；朗读失败时改用系统朗读，并提示原因
+
+**AI 模型与提示词**
+- 「设置 → AI 模型」里添加服务商、填密钥、拉取模型，再给通用文本、翻译批改、视觉理解、生图分别选模型
+- 提示词可以自己改，支持多版本、试运行和启用；生图提示词是一整段可以编辑的模板
+- 「请求统计」按模型统计发出的请求数
+- AI 配置可以加密导出、导入
+
+**数据**
+- 内置 ECDICT 离线词典和 11 套考试词表，也可以导入自己的词表
+- 「数据与备份」导出、导入加密备份
+- 密钥存在本机的 Android Keystore 里，不进备份
+- 外观可选跟随系统、浅色或深色
+
+## 下载
+
+从 [Releases](https://github.com/HenryHam88/yejian-english-android/releases/latest) 下载最新的 APK。
+
+| 安装包 | 适用设备 |
+| --- | --- |
+| `yejian-english-<版本>.apk` | Android 手机和平板 |
+
+需要 Android 8.0 及以上。第一次安装要允许「安装未知来源应用」。新版本可以直接覆盖安装，数据会保留。
+
+<details>
+<summary>签名证书指纹</summary>
+
+```
+SHA-256: 49:c7:7d:c3:7e:f5:54:68:d0:cd:0f:52:9f:97:5f:76:58:80:37:c1:27:3d:32:80:c7:b0:fa:de:59:52:95:fa
+```
+
+用 `apksigner verify --print-certs <apk>` 核对。
+</details>
+
+## 快速开始
+
+1. 准备一个模型服务的 API Key，例如 [DeepSeek 开放平台](https://platform.deepseek.com/)。不配置也能阅读、用本地词典查词和复习。
+2. 打开「设置 → AI 模型」，添加服务商、填写密钥，点「拉取模型」，再给各个用途选模型。
+3. 要用 DeepSeek 朗读或识别，在「设置 → 语音」里填写密钥，也可以从 AI 配置导入。
+4. 在「文章」页点「导入」，加入一篇文章开始学习。
+
+## 隐私与数据
+
+- 文章、卡片和学习记录只存在本机。
+- 密钥存放在 Android Keystore 里，不写进日志，也不进备份。
+- 文章内容只会发给你自己配置的服务商。
+
+## 常见问题
+
+<details>
+<summary>点「试听一句」或游戏里的「读音」没有声音？</summary>
+
+先升级到 v1.0.22，这一版修了 DeepSeek 朗读不出声的问题。如果还是没声音，看看手机的媒体音量是不是 0。
+</details>
+
+<details>
+<summary>「录一句试试」提示「请先选择服务商」？</summary>
+
+在「设置 → 语音」的「语音识别」里选一个服务商。选 DeepSeek 时，如果朗读那边已经配好，会自动沿用。
+</details>
+
+<details>
+<summary>练习题和配置的模型没关系？</summary>
+
+目前练习题还没有使用配置好的模型出题，之后的版本会处理。
+</details>
+
+## 从源码构建
+
+需要 JDK 17 和 Android SDK。
+
 ```bash
-source env.sh            # 本机路径：JDK 17 与 Android SDK
+git clone https://github.com/HenryHam88/yejian-english-android.git
+cd yejian-english-android
+source env.sh              # 本机的 JDK 与 Android SDK 路径，按需修改
 ./gradlew testDebugUnitTest
-./gradlew assembleDebug  # app/build/outputs/apk/debug/app-debug.apk
-# 完整回归：./gradlew clean testDebugUnitTest assembleDebug
-# 发布副本：releases/yejian-english-v1.0-debug.apk（APK 不入 Git）
+./gradlew assembleRelease  # app/build/outputs/apk/release/app-release.apk
 ```
 
-## 结构
-```
-app/src/main/java/app/yejian/english/
-  domain/   纯 Kotlin 领域逻辑（可 JVM 单测）
-    text/        粘贴导入清理（可撤销）、英文分句（Dr. / 3.5% / U.S.）
-    article/     文章版本、稳定句段 ID、合句/拆句/改句、锚点重映射
-    dict/        可扩展本地词典接口 + 内置 ECDICT 离线英汉词典（约 6 万词 + 4.8 万词组）、词形还原、短语优先查词
-    lookup/      点词协调：本地即时 + AI 异步补义、授权、(版本,区间,语境,模型,提示版本) 缓存、防竞态
-    cards/       完整候选清单 + AI 重点叠加、勾选状态、考点/考法分离去重、幂等批次/重试/撤销
-    srs/         本地 FSRS-5 调度（默认 90% 保留率）、四类队列、撤销
-    strategy/    C+D 策略继承链（本次→锁定词项→文章/词库→全局）
-    suggestion/  加练建议确认闸门
-    events/      可去重学习事件表（示例/撤销不计入正式统计）
-    translation/ 分粒度草稿、结构化批改硬校验（防泄题）、两轮对照、质疑不计错
-    layout/      浮层防遮挡定位
-    importer/ vocab/ backup/   阶段 2：文档导入校对、词库、加密备份恢复
-    practice/    阶段 3：换句考同义、翻译错因再练、整篇阅读（覆盖标签、证据回链、报错不计错）
-    prompts/     阶段 3：提示词任务、白名单变量纯文本替换、版本/试运行/回滚、按版本隔离缓存
-    stats/       阶段 3：学习小结（分子和÷分母和、去重、排除、样本不足、证据下钻）
-  ai/       OpenAI 兼容客户端 + ocr/ 独立 OCR 协议 + config/ 五能力配置中心（地址解析、思考映射、分能力测试、错误分类、脱敏诊断、内容数据边界）+ fake/ 明确标注的测试替身
-  data/     Room 数据库与仓库（本地优先）、KeystoreVault（凭据仅存 Android Keystore 加密，不入备份）
-  ui/       Compose 界面：今天 / 文章 / 词库 / 设置；文章内 阅读 / 闪卡 / 翻译 / 练习
-```
+## 文档
 
-## 视觉
-完整设计系统与 AI 配置交互说明见 **docs/UI-DESIGN.md**（参考 ham / proma-android / ai-flashcards 的设置原语、渠道配置与连接测试体验）。
+- [CHANGELOG.md](CHANGELOG.md)：更新日志
+- [docs/UI-DESIGN.md](docs/UI-DESIGN.md)：界面设计说明
+- [docs/](docs/)：早期阶段的验收记录
 
-不使用旧原型绿色。浅色：纸白 #FAF9F6、正文炭黑 #181817、次级 #575652、细线 #E6E4DD、选词米砂 #EFE7D6、警示陶土 #B44C38（始终配图标+文字）。
-深色：炭墨 #131312、浮层 #1C1C1A、正文米白 #EDEDEA。英文正文衬线 21sp / 行高 1.65（可调）。
+## 词典与词表来源
 
-## 说明
-- 内置离线词典与考试词表来自开源项目：ECDICT（MIT）、KyleBing/english-vocabulary（BSD-3-Clause）、mahavivo/english-wordlists（仅取专四/专八词头，释义来自 ECDICT）。详见 app/src/main/assets/dict/LICENSES.md，生成脚本 tools/build_dict.py。
-- 内置考试词表：CET-4 4,544 · CET-6 3,991 · TEM-4 8,376 · TEM-8 12,271 · 考研 5,046 · 雅思 5,040 · 托福 10,366 · GRE 7,504 · SAT 4,462 · 高中 3,743 · 初中 1,987（词）。仍可导入个人词表。
-- AI 协议通过 OkHttp MockWebServer 联调测试验证；尚未与真实 AI 服务、生图、联网服务联调。
-- OCR 按 DeepSeek 官方文档实现：POST https://api.deepseek.com/v1/tools/ocr，multipart 只含 file + purpose，用户只需在「AI 服务 → OCR 解析」粘贴 API Key；按页计费（官方价约 $0.225 / 1000 页）。未填密钥时导入页使用明确标注的本地模拟替身。
-- 密钥、服务配置与云端授权永远不进入备份、日志、诊断或模板插值。
-- 需求文档应放在 `docs/PRD-v1.0.md`（待补，见 docs/README.md）。
+内置词典和考试词表来自开源项目：ECDICT（MIT）、KyleBing/english-vocabulary（BSD-3-Clause）、mahavivo/english-wordlists（只取专四 / 专八词头）。详见 [app/src/main/assets/dict/LICENSES.md](app/src/main/assets/dict/LICENSES.md)。
 
-## 学习空间与导入
-- **学习空间**：文章按空间归类（内置「默认空间」不可删除；自定义空间可新建/重命名/删除，删除时其中的文章自动移回默认空间）。「文章」页顶部为空间标签栏（全部 + 各空间 + 管理空间）；今日 / 词库 / 统计页有紧凑的空间筛选。空间只是整理与视图层：跨文章去重与 FSRS 调度仍是全局的。
-- **导入页**：独立全屏页面（隐藏底栏），选择「存入空间」后用「粘贴文本 / 导入 PDF / 导入 Word / 图片 OCR」四种方式导入，成功后直接进入该文章的学习空间。文章可在工作区菜单或文章卡片菜单中「移动到空间」。
-- 数据库 v1→v2 带迁移（新增 spaces 表与 articles.spaceId，旧数据全部归入默认空间）；备份含 spaces，旧备份可正常恢复。
+## 许可证
 
-- **v3 书架式空间**：文章 Tab 是空间书架（全局搜索、继续学习、空间卡片、全部文章），点空间进入详情页（搜索 / 状态筛选 / 排序 / 置顶 / 长按批量移动、标记、删除）；默认空间更名「收件箱」。全局词汇掌握（认识 / 不懂）跨文章减负，阅读可「隐藏熟词 / 只看标记不懂」。数据库 v2→v3 迁移新增文章置顶/阅读状态/最近打开、空间置顶与 word_mastery 表，备份兼容旧版本。
+本仓库目前没有附带许可证文件。
