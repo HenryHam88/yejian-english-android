@@ -119,9 +119,9 @@ class V1014Screens {
 
     // ———— 画不出来的词 ————
     private fun depict(dark: Boolean) {
-        val v = listOf(DepictVerdict("a", "freedom", false, "抽象概念，难以画出", true), DepictVerdict("b", "quickly", false, "副词，没有具体形象"),
-            DepictVerdict("c", "although", false, "连词，没有具体形象"), DepictVerdict("d", "importance", false, "抽象名词，难以画出"),
-            DepictVerdict("e", "whisper", false, "动作不直观，图上难区分", true))
+        val v = listOf(DepictVerdict("a", "freedom", false, "抽象概念，难以画出", true, "自由"), DepictVerdict("b", "quickly", false, "副词，没有具体形象", false, "快地"),
+            DepictVerdict("c", "although", false, "连词，没有具体形象", false, "虽然"), DepictVerdict("d", "importance", false, "抽象名词，难以画出", false, "重要性"),
+            DepictVerdict("e", "whisper", false, "动作不直观，图上难区分", true, "低语"))
         shoot("game-depict-notice", dark, padded = false) { DepictNotice(v, null, {}, {}, {}) }
     }
     @Test fun depictDark() = depict(true)
@@ -130,7 +130,7 @@ class V1014Screens {
     // ———— 开局前补图 ————
     private fun prep(dark: Boolean) {
         val fails = listOf(GameImageService.Failure("k1", "thunder", "模型拒绝生成（内容审核）"), GameImageService.Failure("k2", "orbit", "HTTP 503：服务繁忙，已重试 4 次"))
-        shoot("game-pregen-progress", dark, padded = false) { PrepScreen(app.yejian.english.ai.GameImagePipeline.State(app.yejian.english.ai.GameImagePipeline.Stage.DRAW, 30, 30, 12, 30), fails, waiting = false, onSkip = {}, onStart = {}, onBack = {}) }
+        shoot("game-pregen-progress", dark, padded = false) { PrepScreen(app.yejian.english.ai.GameImagePipeline.State(app.yejian.english.ai.GameImagePipeline.Stage.DRAW, 30, 30, 12, 30, words = listOf(GameWord("thunder", "雷", "n."), GameWord("orbit", "轨道", "n."))), fails, waiting = false, onSkip = {}, onStart = {}, onBack = {}) }
     }
     @Test fun prepDark() = prep(true)
     @Test fun prepLight() = prep(false)

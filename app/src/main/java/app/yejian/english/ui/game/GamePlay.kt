@@ -100,6 +100,7 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
     }
 
     LaunchedEffect(req.nonce) {
+        var noticeItems: List<DepictVerdict> = emptyList()
         val s = req.resume?.settings ?: req.settings
         words = withContext(Dispatchers.Default) { state.fillGameMeanings(words) }
         if (s.imagePct > 0 && state.gameImageConfigured()) {
@@ -111,9 +112,10 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
             while (prep.state.value.checking && prep.running && !skip) delay(80)
             var st = prep.state.value
             words = mergeMeanings(words, st.words)
+            noticeItems = noticeWithMeanings(st.notDepictable, words)
             // 画不出来的词：逐个列出原因，让用户选「改用中文卡」或「从本局移除」（续玩时不再问）
-            if (!force && req.resume == null && st.notDepictable.isNotEmpty() && !skip) {
-                notice = st.notDepictable to st.checkError
+            if (!force && req.resume == null && noticeItems.isNotEmpty() && !skip) {
+                notice = noticeItems to st.checkError
                 while (noticeAns == 0) delay(100)
                 if (noticeAns == 2) { val drop = st.notDepictable.map { GameText.norm(it.word) }.toHashSet(); val left = words.filter { GameText.norm(it.word) !in drop }; if (left.isNotEmpty()) words = left }
                 notice = null
@@ -431,7 +433,13 @@ fun fmtDuration(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); return
 }
 
 /** 把后台任务补好的释义（含模型补的）合回本局的词：原来没有释义的才补。 */
-private fun mergeMeanings(words: List<GameWord>, filled: List<GameWord>): List<GameWord> {
+/** 提示里每个词旁边显示中文释义：检测结果没带释义时，用这一局的词自己的释义补上。 */
+internal fun noticeWithMeanings(items: List<DepictVerdict>, words: List<GameWord>): List<DepictVerdict> {
+    val zh = zhLookup(words)
+    return items.map { v -> if (v.zh.isNotBlank()) v else zh(v.word, v.key).takeIf { it.isNotBlank() }?.let { v.copy(zh = it) } ?: v }
+}
+
+internal fun mergeMeanings(words: List<GameWord>, filled: List<GameWord>): List<GameWord> {
     if (filled.isEmpty()) return words
     val byKey = filled.associateBy { it.key }; val byWord = filled.associateBy { GameText.norm(it.word) }
     return words.map { w -> if (!GameMeanings.missing(w.zh)) w else (byKey[w.key] ?: byWord[GameText.norm(w.word)])?.takeIf { !GameMeanings.missing(it.zh) }?.let { w.copy(zh = it.zh, pos = w.pos.ifBlank { it.pos }) } ?: w }

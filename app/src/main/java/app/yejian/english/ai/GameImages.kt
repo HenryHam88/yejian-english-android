@@ -111,7 +111,7 @@ class DepictabilityChecker(private val model: suspend () -> CheckModel?,
         val ask = ArrayList<GameWord>()
         val local = ArrayList<DepictVerdict>()
         uniq.forEach { w -> val c = cache[w.key]
-            when { c != null && c.byModel -> { out[w.key] = c; local += c }
+            when { c != null && c.byModel -> { val cv = if (GameMeanings.missing(c.zh) && !GameMeanings.missing(w.zh)) c.copy(zh = GameText.sense(w.zh)) else c; out[w.key] = cv; local += cv }
                 !Depictability.needsModel(w) && !GameMeanings.missing(w.zh) -> Depictability.combine(w, null).also { out[w.key] = it; local += it }
                 else -> ask += w } }
         if (local.isNotEmpty()) onBatch(local)

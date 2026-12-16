@@ -4,6 +4,7 @@ import app.yejian.english.ai.*
 import app.yejian.english.domain.game.*
 import app.yejian.english.game.GameCenter
 import kotlinx.coroutines.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.*
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -274,5 +275,56 @@ class V1015Test {
             TtsSpeaker(cache, { m }, { true }, { _, _ -> }, {}, { _, _ -> }, {}, {}, synthOf = { synth }, policy = RetryPolicy(maxRetries = 0)).speak("text" + i) } }.awaitAll() }
         assertTrue(peak.get() <= 2, "峰值 " + peak.get()); assertEquals(8, cache.count())
         assertTrue(m.gateKey.startsWith("tts|"))
+    }
+
+    // ———————— 复核：已缓存的词计入「检测 x/y」；旧词单 / 旧存档补释义 ————————
+
+    @Test fun cachedVerdictsShowInCheckProgressBeforeRemainingBatchesFinish() = runBlocking {
+        val words = (1..8).map { w("noun" + it) } + w("noun1")
+        val cache = words.take(5).associate { it.key to DepictVerdict(it.key, it.word, false, "抽象", byModel = true) }
+        val gate = CompletableDeferred<Unit>()
+        val asked = CopyOnWriteArrayList<String>()
+        val ck = DepictabilityChecker({ model }, callerOf = { _ -> { msgs -> wordsIn(msgs).also { asked += it }; gate.await(); reply(wordsIn(msgs)) } })
+        val p = GameImagePipeline(CoroutineScope(SupervisorJob() + Dispatchers.Default), ck, GameImageService(ImageCache(tmp()).also { it.load() }, { null }, CoroutineScope(SupervisorJob())),
+            { cache }, {}, { null })
+        p.start(words, force = false)
+        withTimeout(10_000) { while (p.state.value.checkDone < 5) delay(10) }
+        val mid = p.state.value
+        assertTrue(p.running, "剩下的批次还被挡住，检测应该还没结束")
+        assertEquals(8, mid.checkTotal, "重复的词只算一次")
+        assertEquals(5, mid.checkDone, "已缓存的 5 个词要先计入「检测 5/8」")
+        assertEquals("检测 5/8", mid.checkLabel)
+        assertEquals(5, mid.notDepictable.size)
+        assertTrue(mid.notDepictable.all { it.zh.isNotBlank() }, "缓存的结果也要带上释义")
+        gate.complete(Unit); p.awaitDone()
+        assertEquals(3, asked.size)
+        assertEquals(8, p.state.value.checkDone)
+    }
+
+    @Test fun cachedCheckResultsGetWordMeaningWhenTheyHaveNone() = runBlocking {
+        val words = listOf(w("freedom", "自由"))
+        val cache = mapOf(words[0].key to DepictVerdict(words[0].key, "freedom", false, "抽象", byModel = true, zh = ""))
+        val rep = DepictabilityChecker({ null }).check(words, cache)
+        assertEquals("自由", rep.verdicts.single().zh)
+    }
+
+    @Test fun savedListAndResumedSessionGetMeaningsBeforeDetection() = runBlocking {
+        val filler: suspend (List<GameWord>) -> List<GameWord> = { ws -> GameMeanings.fill(ws, { null }, { null },
+            { l -> if (l == "lantern") GameMeanings.Meaning("灯笼", "n.") else null }, { l -> if (l == "kettle") "水壶" else null }) }
+        // 旧词单里的一关：单词没有释义
+        val oldList = listOf(w("lantern", ""), w("apple", "苹果"), w("lantern", ""))
+        val sent = CopyOnWriteArrayList<String>()
+        val ck = DepictabilityChecker({ model }, callerOf = { _ -> { msgs -> sent += msgs[1].jsonObject["content"]!!.jsonPrimitive.content; reply(wordsIn(msgs)) } })
+        val p = GameImagePipeline(CoroutineScope(SupervisorJob() + Dispatchers.Default), ck, GameImageService(ImageCache(tmp()).also { it.load() }, { null }, CoroutineScope(SupervisorJob())),
+            { emptyMap() }, {}, { null }, fillMeanings = filler)
+        p.start(oldList, force = false); p.awaitDone()
+        assertEquals(2, p.state.value.checkTotal, "补释义后重复的词合并")
+        assertEquals("灯笼", p.state.value.words.first { it.word == "lantern" }.zh)
+        assertTrue(sent.isNotEmpty() && sent.any { it.contains("lantern (n.) — 灯笼") }, sent.toString())
+        // 旧存档（续玩）里的词：开局时同样补释义，再并回这一局
+        val resumed = listOf(w("kettle", ""), w("river", "河"))
+        val merged = app.yejian.english.ui.game.mergeMeaningsForTest(resumed, filler(resumed))
+        assertEquals("水壶", merged[0].zh); assertEquals("河", merged[1].zh)
+        assertEquals("水壶", app.yejian.english.ui.game.noticeWithMeanings(listOf(DepictVerdict("k", "kettle", false, "r")), merged)[0].zh)
     }
 }
