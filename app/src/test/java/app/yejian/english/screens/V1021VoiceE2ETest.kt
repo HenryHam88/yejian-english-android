@@ -94,7 +94,7 @@ class V1021VoiceE2ETest {
     private fun save(name: String, dark: Boolean) {
         repeat(3) { Thread.sleep(100); idle() }
         val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
-        val dir = File("../screenshots/v1021").apply { mkdirs() }
+        val dir = File("../screenshots/v1022").apply { mkdirs() }
         File(dir, name + (if (dark) "-dark" else "-light") + ".png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
@@ -106,20 +106,15 @@ class V1021VoiceE2ETest {
         openVoice()
         tap("DeepSeek")
         waitFor("服务选中") { s.ttsPrefs.value.service == "deepseek" }
-        val name = s.aiBook.providerById(pid)!!.name
-        // provider chip
-        val chips = rule.onAllNodesWithText(name)
-        chips[1].performScrollTo(); idle()
-        var k = 0
-        while (chips[1].fetchSemanticsNode().boundsInRoot.isEmpty && k < 12) { rule.onRoot().performTouchInput { swipe(start = androidx.compose.ui.geometry.Offset(centerX, height * 0.7f), end = androidx.compose.ui.geometry.Offset(centerX, height * 0.3f), durationMillis = 300) }; idle(); k++ }
-        chips[1].performClick(); idle()
-        waitFor("分配语音") { s.aiBook.resolved(AiUse.TTS).providerId == pid }
+        importFromAi()
+        rule.onAllNodesWithText("DeepSeek")[1].performClick(); idle()
+        waitFor("导入语音服务") { s.ttsPrefs.value.ttsServiceId.isNotEmpty() }
         tap("Tide（男声）")
         tap("试听一句")
         waitFor("DeepSeek 语音请求") { hits.isNotEmpty() }
         assertTrue(hits[0].path, hits[0].path.endsWith("/v1/tools/tts"))
         assertTrue(hits[0].body, hits[0].body.contains("\"voice_id\":\"tide\""))
-        assertTrue(hits[0].body, hits[0].body.contains("\"format\":\"wav\""))
+        assertTrue(hits[0].body, hits[0].body.contains("\"format\":\"pcm\""))
         waitFor("写入缓存") { s.ttsCache.count() > 0 }
         val n = hits.size
         tap("试听一句")
@@ -136,8 +131,9 @@ class V1021VoiceE2ETest {
         openVoice()
         tap("OpenAI兼容自定义服务")
         waitFor("服务选中") { s.ttsPrefs.value.service == "openai" }
-        tap(s.aiBook.providerById(pid)!!.name)
-        waitFor("分配语音") { s.aiBook.resolved(AiUse.TTS).providerId == pid }
+        importFromAi()
+        tap("自定义")
+        waitFor("导入语音服务") { s.ttsPrefs.value.ttsServiceId.isNotEmpty() }
         tap("试听一句")
         waitFor("OpenAI 语音请求") { hits.isNotEmpty() }
         assertTrue(hits[0].path, hits[0].path.endsWith("/audio/speech"))
@@ -146,7 +142,7 @@ class V1021VoiceE2ETest {
         // 失败：换成返回 503 的服务，换一句 → 回退系统朗读，fallbacks 增加
         val hits2 = CopyOnWriteArrayList<Hit>(); val bad = server(503, hits2)
         val pid2 = addProvider(s, "custom", bad.url("/v1").toString(), "tts-1")
-        rule.runOnIdle { s.aiBook.setAssignment(AiUse.TTS, ModelChoice(pid2, "tts-1")); s.saveAiBook() }
+        rule.runOnIdle { voiceSvc(s, bad.url("/v1").toString(), deepseek = false) }
         val before = s.ttsSpeaker.fallbacks.get()
         s.speak("A different sentence for fallback.")
         waitFor("失败回退") { s.ttsSpeaker.fallbacks.get() > before }
@@ -166,7 +162,7 @@ class V1021VoiceE2ETest {
         chips.onLast().performScrollTo(); idle()
         chips[chips.fetchSemanticsNodes().size - 1].performClick(); idle()
         waitFor("识别服务") { s.ttsPrefs.value.asrService == "deepseek" }
-        rule.runOnIdle { s.setTtsPrefs(s.ttsPrefs.value.copy(asrProviderId = ds)) }
+        rule.runOnIdle { voiceSvc(s, srv.url("/").toString(), asr = true) }
         val wav = AsrRequest.wav(ByteArray(3200))
         val r = runBlocking { s.asrTranscribe(wav) }
         assertEquals("hello world", r.getOrThrow())
@@ -176,7 +172,7 @@ class V1021VoiceE2ETest {
         assertTrue(h.body, h.body.contains("name=\"file\""))
         assertTrue(h.body, h.body.contains("RIFF"))
         assertFalse(h.body, h.body.contains("name=\"model\""))
-        rule.runOnIdle { s.setTtsPrefs(s.ttsPrefs.value.copy(asrService = "openai", asrProviderId = oa, asrModel = "whisper-1")) }
+        rule.runOnIdle { s.setTtsPrefs(s.ttsPrefs.value.copy(asrService = "openai")); voiceSvc(s, srv.url("/v1").toString(), deepseek = false, asr = true); s.setTtsPrefs(s.ttsPrefs.value.copy(asrService = "openai")) }
         val r2 = runBlocking { s.asrTranscribe(wav) }
         assertEquals("hello world", r2.getOrThrow())
         val h2 = hits.last()
@@ -186,7 +182,7 @@ class V1021VoiceE2ETest {
         val bad = server(413, hits)
         rule.runOnIdle { }
         val badDs = addProvider(s, "deepseek", bad.url("/").toString(), "asr")
-        rule.runOnIdle { s.setTtsPrefs(s.ttsPrefs.value.copy(asrService = "deepseek", asrProviderId = badDs)) }
+        rule.runOnIdle { voiceSvc(s, bad.url("/").toString(), asr = true); s.setTtsPrefs(s.ttsPrefs.value.copy(asrService = "deepseek")) }
         val e = runBlocking { s.asrTranscribe(wav) }.exceptionOrNull()
         assertNotNull(e); assertTrue(e!!.message, e.message!!.contains("大"))
         bad.close()
@@ -196,7 +192,8 @@ class V1021VoiceE2ETest {
         val s = state()
         val ds = addProvider(s, "deepseek", "https://api.deepseek.com", "tts")
         s.aiBook.setAssignment(AiUse.TTS, ModelChoice(ds, "tts")); s.saveAiBook()
-        s.setTtsPrefs(s.ttsPrefs.value.copy(service = "deepseek", asrService = "deepseek", asrProviderId = ds))
+        s.setTtsPrefs(s.ttsPrefs.value.copy(service = "deepseek", asrService = "deepseek", asrProviderId = ds, voiceMigrated = false))
+        s.migrateVoiceServices()
         rule.setContent { YejianTheme(dark) { AppRoot(s) } }
         openVoice()
         rule.onNodeWithText("朗读").performScrollTo(); save("voice-page-top", dark)
@@ -205,4 +202,15 @@ class V1021VoiceE2ETest {
     }
     @Test fun voicePageLight() = shot(false)
     @Test fun voicePageDark() = shot(true)
+
+    private fun voiceSvc(s: AppState, base: String, deepseek: Boolean = true, asr: Boolean = false) {
+        val v = app.yejian.english.ai.VoiceService((if (asr) "va_" else "vt_") + System.nanoTime(), if (deepseek) "deepseek" else "openai", if (deepseek) "DeepSeek" else "自定义", base, if (deepseek) "" else "tts-1")
+        s.setVoiceKey(v, "sk-test")
+        val p = s.ttsPrefs.value.copy(voiceMigrated = true)
+        s.setTtsPrefs(if (asr) p.copy(asrServices = p.asrServices + v, asrServiceId = v.id) else p.copy(ttsServices = p.ttsServices + v, ttsServiceId = v.id, service = if (deepseek) "deepseek" else "openai"))
+    }
+    private fun importFromAi() {
+        val b = rule.onAllNodesWithText("从 AI 配置导入")
+        b[0].performScrollTo(); idle(); b[0].performClick(); idle()
+    }
 }

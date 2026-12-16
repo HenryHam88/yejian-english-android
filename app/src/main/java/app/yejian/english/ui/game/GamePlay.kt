@@ -219,7 +219,9 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
     remember(renderer) { if (autoRun) renderer.warmFrames = WARM_FRAMES; 0 }
     fun hideIme() { edit.value?.let { v -> runCatching { finishComposing(v); v.clearFocus()
         (v.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0) } } }
-    DisposableEffect(Unit) { onDispose { sfx.release() } }
+    DisposableEffect(Unit) { onDispose { sfx.release(); state.stopSpeak() } }
+    // v1.0.22：提前合成屏幕上卡片的读音，点「读音」直接从缓存播放
+    LaunchedEffect(e) { if (!autoRun) return@LaunchedEffect; while (true) { kotlinx.coroutines.delay(700); val ws = e.cards.filter { it.active && it.state == GameEngine.CardState.FALLING }.map { e.words[it.word].word }; if (ws.isNotEmpty()) state.prefetchSpeech(ws) } }
 
     fun pause() { if (e.finished) return; e.paused = true; paused = true; state.game.saveSession(e.snapshot(meta)) }
     fun resume() { e.paused = false; paused = false; edit.value?.let { v -> v.requestFocus(); (v.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(v, 0) } }

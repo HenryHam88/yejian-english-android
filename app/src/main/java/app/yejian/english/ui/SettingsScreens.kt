@@ -68,6 +68,8 @@ fun SettingsScreen(state: AppState) {
     LaunchedEffect(page) { state.settingsSubPage.value = page != SettingsPage.MAIN }
     val goAi by state.goAiSettings.collectAsState()
     LaunchedEffect(goAi) { if (goAi) { page = SettingsPage.AI; state.goAiSettings.value = false } }
+    val goVoice by state.goVoiceSettings.collectAsState()
+    LaunchedEffect(goVoice) { if (goVoice) { page = SettingsPage.VOICE; state.goVoiceSettings.value = false } }
     when (page) {
         SettingsPage.AI -> { AiModelsScreen(state, back); return }
         SettingsPage.OCR -> { OcrSettingsScreen(state, back); return }
@@ -188,43 +190,6 @@ private fun DevSettingsPage(state: AppState, onBack: () -> Unit) {
         }
     }
 }
-
-/** 「语音缓存」：AI 朗读过的语音永久保存在本机（不进备份）；这里看占用、调系统发音语速、清空。 */
-@Composable
-private fun VoiceCachePage(state: AppState, onBack: () -> Unit) {
-    val c = LocalYejian.current
-    var ver by remember { mutableIntStateOf(0) }
-    var confirm by remember { mutableStateOf(false) }
-    val count = remember(ver) { state.ttsCache.count() }
-    val bytes = remember(ver) { state.ttsCache.totalBytes() }
-    val prefs by state.ttsPrefs.collectAsState()
-    state.aiVersion.collectAsState().value
-    val configured = state.ttsConfigured(); val ds = state.ttsIsDeepSeek()
-    SubPage("语音缓存", onBack, "AI 朗读过的单词和句子会存下来，下次直接播放，不再请求。语音文件不进备份。") {
-        SettingsGroup("语音") {
-            SettingsRow("AI 语音", if (configured) "已配置「语音」模型；失败或没网时自动改用系统发音" else "还没配置，朗读用手机系统的发音", onClick = { state.goAiSettings.value = true })
-        }
-        SettingsGroup("语速") {
-            Column(Modifier.padding(16.dp)) {
-                if (configured && ds) Caption("当前用的是 DeepSeek 语音，不支持调语速。下面的语速只在改用系统发音时生效。")
-                Row { Text("系统发音语速", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f)); Text("%.1f×".format(prefs.speed), color = c.text2) }
-                Slider(prefs.speed, { state.setTtsPrefs(prefs.copy(speed = (it * 10).toInt() / 10f)) }, valueRange = 0.5f..2f, colors = SliderDefaults.colors(thumbColor = c.text, activeTrackColor = c.text, inactiveTrackColor = c.line))
-            }
-        }
-        SettingsGroup("缓存") {
-            SettingsRow("已缓存", count.toString() + " 段 · 占用 " + app.yejian.english.ui.game.fmtBytes(bytes))
-            GroupDivider()
-            Column(Modifier.padding(16.dp)) { SecondaryButton("清空语音缓存", Modifier.fillMaxWidth(), enabled = count > 0) { confirm = true } }
-        }
-        Spacer(Modifier.height(10.dp))
-        SecondaryButton("试听一句", Modifier.fillMaxWidth()) { state.speak("Hello! This is a short test of the voice.") }
-        Spacer(Modifier.height(32.dp))
-    }
-    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清空语音缓存？") }, text = { Text("删掉 " + count + " 段语音。以后朗读会重新合成。") },
-        confirmButton = { YButton("清空", kind = ButtonKind.DESTRUCTIVE, compact = true) { state.ttsCache.clear(); ver++; confirm = false } },
-        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { confirm = false } }, containerColor = c.surface)
-}
-
 
 /** 设置 → 请求统计：按模型数真实发出的 AI 请求（今天 / 累计），和服务商后台对账用。 */
 @Composable

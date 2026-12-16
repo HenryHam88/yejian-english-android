@@ -106,6 +106,7 @@ class V1021GameE2ETest {
         val p = s.aiBook.addPreset(ProviderPreset.all.first { it.kind == "deepseek" }, baseUrl = srv.url("/").toString())
         s.aiBook.applyFetched(p.id, listOf("tts" to null)); s.setProviderKey(p.id, "sk-test")
         s.aiBook.setAssignment(AiUse.TTS, ModelChoice(p.id, "tts")); s.saveAiBook()
+        voiceSvc(s, srv.url("/").toString())
         val e = GameEngine(words, GameSettings(accelerate = false, fallSec = 60f, spawnSec = 0.3f, maxOnScreen = 3, hintFirst = true, imagePct = 0), 3L)
         e.setViewport(720f, 1000f, 88f, 2f); repeat(120) { e.step(1.0 / 60) }
         rule.setContent { YejianTheme(false) { app.yejian.english.ui.game.GamePlayScreen(s, e, arrayOfNulls(words.size), SessionMeta(SessionMeta.MODE_FREE, "自由模式"), autoRun = false) } }
@@ -121,4 +122,12 @@ class V1021GameE2ETest {
     }
     @Test fun speakUsesConfiguredService() = speakCase(false)
     @Test fun speakFallsBackWhenServiceFails() = speakCase(true)
+
+    /** v1.0.22：语音页自己的服务列表 */
+    private fun voiceSvc(s: AppState, base: String, deepseek: Boolean = true, asr: Boolean = false) {
+        val v = app.yejian.english.ai.VoiceService((if (asr) "va_" else "vt_") + System.nanoTime(), if (deepseek) "deepseek" else "openai", if (deepseek) "DeepSeek" else "自定义", base, if (deepseek) "" else "tts-1")
+        s.setVoiceKey(v, "sk-test")
+        val p = s.ttsPrefs.value.copy(voiceMigrated = true)
+        s.setTtsPrefs(if (asr) p.copy(asrServices = p.asrServices + v, asrServiceId = v.id) else p.copy(ttsServices = p.ttsServices + v, ttsServiceId = v.id, service = if (deepseek) "deepseek" else "openai"))
+    }
 }

@@ -39,7 +39,7 @@ object TtsRequest {
     fun url(m: TtsModel) = if (m.deepseek) deepseekUrl(m.baseUrl) else openAiUrl(m.baseUrl)
 
     fun body(m: TtsModel, text: String): String = buildJsonObject {
-        if (m.deepseek) { put("text", text); put("voice_id", if (m.voiceId in listOf("stella", "tide")) m.voiceId else "stella"); put("format", "wav") }
+        if (m.deepseek) { put("text", text); put("voice_id", if (m.voiceId in listOf("stella", "tide")) m.voiceId else "stella"); put("format", "pcm") }
         else { put("model", m.model.trim()); put("input", text); put("voice", m.voiceId); put("response_format", "wav") }
     }.toString()
 
@@ -102,8 +102,9 @@ class TtsCache(val dir: File) {
         return d.joinToString("") { "%02x".format(it) }.take(40) + ".aud"
     }
     fun file(text: String, m: TtsModel) = File(dir, name(text, m))
-    fun get(text: String, m: TtsModel): File? = file(text, m).takeIf { it.isFile && it.length() > 0 }
-    fun put(text: String, m: TtsModel, bytes: ByteArray): File { dir.mkdirs(); val f = file(text, m); val tmp = File(dir, f.name + ".tmp"); tmp.writeBytes(bytes); if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }; return f }
+    /** v1.0.22：取出时修正旧缓存里长度字段是占位值的 WAV。 */
+    fun get(text: String, m: TtsModel): File? = file(text, m).takeIf { it.isFile && it.length() > 0 }?.let { WavAudio.repairFile(it) }
+    fun put(text: String, m: TtsModel, raw: ByteArray): File { val bytes = normalizeAudio(raw); dir.mkdirs(); val f = file(text, m); val tmp = File(dir, f.name + ".tmp"); tmp.writeBytes(bytes); if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }; return f }
     fun count(): Int = dir.listFiles()?.count { it.name.endsWith(".aud") } ?: 0
     fun totalBytes(): Long = dir.listFiles()?.filter { it.name.endsWith(".aud") }?.sumOf { it.length() } ?: 0
     fun clear() { dir.listFiles()?.forEach { it.delete() } }
@@ -135,25 +136,45 @@ class TtsSpeaker(
     val requests = java.util.concurrent.atomic.AtomicInteger()
     val fallbacks = java.util.concurrent.atomic.AtomicInteger()
 
-    private fun tellOnce(reason: String) { if (told.add(reason)) notify(reason) }
+    /** v1.0.22：是否已经真正开始出声（加载中再点一次不算停止）。 */
+    @Volatile var audible = false; private set
+    fun markAudible() { audible = true }
+    private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    /** 用户主动点的朗读每次都提示；同一原因 1.5 秒内只提示一次（避免重复）。 */
+    @Volatile private var lastTold = ""; @Volatile private var lastToldAt = 0L
+    private fun tellOnce(reason: String) {
+        val now = System.currentTimeMillis()
+        if (reason == lastTold && now - lastToldAt < 1500) return
+        lastTold = reason; lastToldAt = now; notify(reason)
+    }
 
-    fun stop() { gen.incrementAndGet(); currentText = null; speaking = false; stopFile(); systemStop() }
+    fun stop() { gen.incrementAndGet(); currentText = null; speaking = false; audible = false; stopFile(); systemStop() }
 
     /** 点朗读：正在读同一段 → 停止；否则开始读。speed 只对系统发音有效。 */
     suspend fun speak(text: String, speed: Float = 1f) {
         val t = text.trim(); if (t.isEmpty()) return
-        if (speaking && currentText == t) { stop(); return }
+        if (speaking && currentText == t) { if (audible) stop(); return }
         stop()
+        audible = false
         val my = gen.incrementAndGet(); currentText = t; speaking = true
         val m = withContext(AiDispatch.io) { runCatching { model() }.getOrNull() }
         if (m == null) { fallback(my, t, speed, missingReason()); return }
         val cached = withContext(AiDispatch.io) { cache.get(t, m) }
-        if (cached != null) { if (my == gen.get()) playFile(cached) { if (my == gen.get()) speaking = false }; return }
+        if (cached != null) { if (my == gen.get()) playFile(cached) { if (my == gen.get()) { speaking = false; audible = false } }; return }
         if (!online()) { fallback(my, t, speed, "没有网络，改用系统发音"); return }
         val r = runCatching { ModelGates.run(m.gateKey, m.concurrency, policy) { requests.incrementAndGet(); synthOf(m).synthesize(t) } }
         if (my != gen.get()) return
-        r.onSuccess { bytes -> val f = withContext(AiDispatch.io) { cache.put(t, m, bytes) }; if (my == gen.get()) playFile(f) { if (my == gen.get()) speaking = false } }
+        r.onSuccess { bytes -> val f = withContext(AiDispatch.io) { cache.put(t, m, bytes) }; if (my == gen.get()) playFile(f) { if (my == gen.get()) { speaking = false; audible = false } } }
         r.onFailure { e -> if (e is kotlinx.coroutines.CancellationException) throw e; fallback(my, t, speed, "AI 语音失败（" + (e.message ?: "未知错误") + "），改用系统发音") }
+    }
+
+    /** v1.0.22：预取：只合成并写入缓存，不播放（游戏里屏幕上的卡提前准备好，点「读音」立刻出声）。 */
+    suspend fun prefetch(text: String) {
+        val t = text.trim(); if (t.isEmpty()) return
+        val m = withContext(AiDispatch.io) { runCatching { model() }.getOrNull() } ?: return
+        if (withContext(AiDispatch.io) { cache.get(t, m) } != null || !online()) return
+        runCatching { ModelGates.run(m.gateKey, m.concurrency, policy) { requests.incrementAndGet(); synthOf(m).synthesize(t) } }
+            .onSuccess { bytes -> withContext(AiDispatch.io) { cache.put(t, m, bytes) } }
     }
 
     private fun fallback(my: Long, t: String, speed: Float, reason: String?) {

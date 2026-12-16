@@ -97,7 +97,7 @@ class V1015Screens {
         s.aiBook.setAssignment(AiUse.TTS, ModelChoice(ds.id, "deepseek-v4-flash")); s.saveAiBook()
         shoot("v1015-voice-config", dark) { SettingsScreen(s) }
         rule.onNodeWithText("AI 模型").performClick(); rule.waitForIdle()
-        rule.onAllNodesWithText("测试语音").onLast().performScrollTo(); save("v1015-voice-config", dark)
+        rule.onNodeWithText("朗读与识别", substring = true).performScrollTo(); save("v1015-voice-config", dark)
     }
     @Test fun voiceDark() = voice(true)
     @Test fun voiceLight() = voice(false)

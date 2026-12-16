@@ -53,6 +53,8 @@ fun ArticleScreen(state: AppState, article: Article, onBack: () -> Unit) {
     val c = LocalYejian.current
     var tab by rememberSaveable(article.id) { mutableIntStateOf(state.openTab.also { state.openTab = 0 }) }
     LaunchedEffect(article.id) { state.markOpened(article.id) }
+    // v1.0.22：离开文章时停止朗读
+    DisposableEffect(Unit) { onDispose { state.stopSpeak() } }
     var showPrefs by rememberSaveable { mutableStateOf(false) }
     val readerList = rememberLazyListState()
     val readFrac by remember(article.id) { derivedStateOf { val n = article.current.paragraphs.size.coerceAtLeast(1); val info = readerList.layoutInfo
@@ -163,6 +165,8 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
 @Composable
 fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClose: () -> Unit) {
     val c = LocalYejian.current
+    // v1.0.22：关闭查词浮层时停止朗读
+    DisposableEffect(Unit) { onDispose { state.stopSpeak() } }
     var added by remember(p.requestId) { mutableStateOf(false) }
     var picked by remember(p.requestId) { mutableStateOf<String?>(null) }
     Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState())) {
@@ -378,6 +382,8 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
 @Composable
 fun StudyView(state: AppState, article: Article, articleCardIds: Set<String>, edge: androidx.compose.ui.unit.Dp, onExit: () -> Unit) {
     val c = LocalYejian.current
+    // v1.0.22：离开闪卡学习时停止朗读
+    DisposableEffect(Unit) { onDispose { state.stopSpeak() } }
     var kindIdx by rememberSaveable { mutableIntStateOf(1) }
     val kind = QueueKind.entries[kindIdx]
     val now = System.currentTimeMillis()

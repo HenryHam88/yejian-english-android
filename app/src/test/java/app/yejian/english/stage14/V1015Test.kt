@@ -199,7 +199,7 @@ class V1015Test {
         assertEquals("https://api.deepseek.com/v1/tools/tts", TtsRequest.url(d))
         assertEquals("https://api.deepseek.com/v1/tools/tts", TtsRequest.deepseekUrl("https://api.deepseek.com/v1"))
         val db = Json.parseToJsonElement(TtsRequest.body(d, "hello")).jsonObject
-        assertEquals("hello", db["text"]!!.jsonPrimitive.content); assertEquals("tide", db["voice_id"]!!.jsonPrimitive.content); assertEquals("wav", db["format"]!!.jsonPrimitive.content)
+        assertEquals("hello", db["text"]!!.jsonPrimitive.content); assertEquals("tide", db["voice_id"]!!.jsonPrimitive.content); assertEquals("pcm", db["format"]!!.jsonPrimitive.content)
         assertEquals("stella", Json.parseToJsonElement(TtsRequest.body(tts(true), "x")).jsonObject["voice_id"]!!.jsonPrimitive.content)
         val o = tts(false, "nova").copy(baseUrl = "https://api.openai.com/v1")
         assertEquals("https://api.openai.com/v1/audio/speech", TtsRequest.url(o))
@@ -261,6 +261,8 @@ class V1015Test {
     @Test fun tappingAgainStopsCurrentAudio() = runBlocking {
         val h = Harness(TtsCache(tmp()), tts(true), TtsSynthesizer { wav(10) })
         h.speaker.speak("apple"); assertTrue(h.speaker.speaking)
+        h.speaker.speak("apple"); assertTrue(h.speaker.speaking)
+        h.speaker.markAudible() // 已经出声
         val before = h.stops
         h.speaker.speak("apple")
         assertFalse(h.speaker.speaking); assertTrue(h.stops > before); assertEquals(1, h.played.size)

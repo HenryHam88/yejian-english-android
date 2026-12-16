@@ -80,6 +80,7 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
         Spacer(Modifier.height(20.dp))
 
         AiUse.visible.forEach { u ->
+            if (u == AiUse.TTS) { VoiceSummaryRow(state); return@forEach }
             UseRow(state, u, v, onPick = { picking = u })
             if (u == AiUse.TEXT) {
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -633,3 +634,15 @@ private fun TtsVoicePicker(state: AppState, kind: String, baseUrl: String) {
     }
 }
 
+
+/** v1.0.22：语音只在「设置 → 语音」里设置；这里只显示当前选择并跳转过去。 */
+@Composable
+private fun VoiceSummaryRow(state: AppState) {
+    val prefs by state.ttsPrefs.collectAsState()
+    val sel = prefs.ttsServices.firstOrNull { it.id == prefs.ttsServiceId }
+    val summary = if (prefs.service == "system" || sel == null) "系统朗读" else sel.name + (if (sel.deepseek) " · " + (if (prefs.deepseekVoice == "tide") "Tide" else "Stella") else " · " + sel.model)
+    Spacer(Modifier.height(12.dp))
+    SettingsGroup("语音") {
+        SettingsRow("朗读与识别", summary + " · 在「设置 → 语音」里设置", onClick = { state.goVoiceSettings.value = true })
+    }
+}
