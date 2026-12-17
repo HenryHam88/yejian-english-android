@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.io.File
 
-/** v1.0.18 选词「随机抽」：不重复、抽完整副重新洗牌、重启后保留、复习 / 新词比例、优先已有配图、搜索筛选。 */
+/** v1.0.18 选词「随机抽」：不重复、抽完确认洗牌、重启后保留、复习 / 新词比例、优先已有配图、搜索筛选。 */
 class V1018DrawTest {
     private val t0 = 1_800_000_000_000L
     private fun words(n: Int, prefix: String = "w") = (1..n).map { GameWord(prefix + it, "义" + it, "n.") }
@@ -31,20 +31,48 @@ class V1018DrawTest {
         assertEquals(50 to 50, WordDraw.progress(d))
     }
 
-    @Test fun reshufflesWhenSourceExhausted() {
-        val ws = words(25)
-        var d = deck(ws)
-        val a = draw(d, ws, 20, review = 0); d = a.deck
-        val b = draw(d, ws, 10, review = 0); d = b.deck
-        assertEquals(10, b.picked.size)
-        assertTrue(b.reshuffled, "剩 5 个不够 10 个：抽完整副后重新洗牌补足")
-        assertEquals(1, d.cycle)
-        val first = a.picked.map { WordDraw.id(it) }.toSet()
-        assertTrue(b.picked.map { WordDraw.id(it) }.containsAll(ws.map { WordDraw.id(it) }.toSet() - first), "先把剩下的 5 个抽完")
-        assertEquals(5, d.drawn.size, "新一轮已抽 = 补的 5 个")
-        // 之后继续不重复
-        val c = draw(d, ws, 20, review = 0)
-        assertEquals(20, c.picked.size); assertFalse(c.reshuffled)
+    @Test fun stopUntilExplicitRestart() {
+        val ws = words(15)
+        val a = draw(deck(ws), ws, 10, review = 0)
+        val b = draw(a.deck, ws, 10, review = 0)
+        assertEquals(5, b.picked.size)
+        assertEquals(15, (a.picked + b.picked).distinct().size)
+        assertTrue(draw(b.deck, ws, 1, review = 0).picked.isEmpty())
+        val reset = WordDraw.restart(b.deck, setOf("w1"), t0)
+        assertEquals(listOf(ws.first()), draw(reset, ws, 10, review = 0).picked)
+    }
+
+    @Test fun switchSourcesSaveReloadAndUndo() {
+        val junior = words(100)
+        val senior = junior.take(80) + words(100, "high")
+        val old = deck(junior).copy(drawn = junior.map { it.answer }.toSet())
+        val before = WordDraw.shared(listOf(old, old.copy(source = "bank:x+notebook")))
+        assertEquals(80, senior.count { it.answer in before.drawn })
+        val pool = junior + senior
+        val union = WordDraw.extend(before, pool.map { it.answer }.toSet(), t0)
+        assertEquals(100 to 200, WordDraw.progress(union))
+        for (images in listOf(true, false)) {
+            val result = draw(union, pool, 110, 0, images, hasImage = { it in junior })
+            assertEquals(100, result.picked.size)
+            assertTrue(result.picked.none { it in junior })
+            val loaded = WordDraw.shared(listOf(old, WordDraw.decode(WordDraw.encode(result.deck))!!))
+            assertEquals(200 to 200, WordDraw.progress(loaded))
+            val undone = WordDraw.shared(listOf(old, WordDraw.decode(WordDraw.encode(before))!!))
+            assertEquals(100, undone.drawn.size)
+        }
+    }
+
+    @Test fun selectedSavedAndDifferentSenses() {
+        val ws = listOf(GameWord("Book", "书"), GameWord("book", "预订"), GameWord("pen", "笔"))
+        val d = deck(ws)
+        assertEquals(2, draw(d, ws, 10, 0).picked.size)
+        assertEquals(listOf(ws.last()), draw(d, ws, 10, 0, selected = setOf(ws[1].key)).picked)
+        val r = WordDraw.draw(d, ws, emptySet(), 10, 0, true, emptyMap(), { it == ws[1] }, t0, setOf("pen"))
+        assertEquals(listOf(ws[1]), r.picked)
+        val again = WordDraw.draw(r.deck, ws, emptySet(), 1, 0, true, emptyMap(), { it != ws.last() }, t0, allowRepeat = true)
+        assertEquals(listOf(ws.last()), again.picked)
+        val repeat = WordDraw.draw(again.deck, ws, emptySet(), 3, 0, false, emptyMap(), { false }, t0, allowRepeat = true)
+        assertEquals(2, repeat.reused)
     }
 
     @Test fun persistedAcrossRestart() = runBlocking {
@@ -90,10 +118,11 @@ class V1018DrawTest {
         // 过了间隔（连续 4 次 → 14 天）后重新出现在复习里
         val later = draw(deck(ws), ws, 30, review = 100, stats = stats, now = t0 + 15 * WordDraw.DAY_MS)
         assertTrue(later.picked.any { WordDraw.id(it) in masteredIds }, "到了复习时间会重新出现")
-        // 复习词不够：用新词补
+        // 复习不足不挪用新词
         val few = HashMap<String, SpellStat>().also { it[ws[0].key] = SpellStat(ws[0].word, wrong = 1, updatedAt = t0) }
         val r2 = draw(deck(ws), ws, 10, review = 50, stats = few)
-        assertEquals(10, r2.picked.size); assertEquals(1, r2.review)
+        assertEquals(6, r2.picked.size); assertEquals(1, r2.review)
+        assertEquals(1, draw(deck(ws), ws, 10, review = 100, stats = few).picked.size)
         // 占比可调
         val r3 = draw(deck(ws), ws, 20, review = 50, stats = stats)
         assertEquals(10, r3.picked.count { WordDraw.id(it) in reviewIds })
@@ -121,9 +150,9 @@ class V1018DrawTest {
         val b = draw(d, apples, 10, review = 0); d = b.deck
         assertTrue(b.picked.none { it in a.picked })
         assertTrue((a.picked + b.picked).all { it.word.startsWith("apple") }, "只从搜索结果里抽")
-        // 搜索结果里的 apple 都抽完了，但整个来源没抽完：不重洗整副，才从已抽过的里补
+        // 搜索结果里的 apple 都抽完了，但整个来源没抽完：不重洗整副，也不补已抽词
         val c = draw(d, apples, 15, review = 0); d = c.deck
-        assertEquals(15, c.picked.size); assertFalse(c.reshuffled); assertEquals(5, c.reused)
+        assertEquals(10, c.picked.size); assertFalse(c.reshuffled); assertEquals(0, c.reused)
         assertEquals(0, d.cycle)
         // 已勾选的词不会再抽
         val sel = ws.filter { it.word.startsWith("pear") }.take(25).map { it.key }.toSet()

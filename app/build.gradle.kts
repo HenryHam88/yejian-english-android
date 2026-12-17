@@ -19,7 +19,14 @@ android {
         versionName = "1.0.23"
     }
 
+    val wordDrawPreview = providers.gradleProperty("wordDrawPreview").orNull == "true"
     buildTypes {
+        if (wordDrawPreview) {
+            getByName("debug") {
+                applicationIdSuffix = ".drawpreview"
+                versionNameSuffix = "-draw-preview"
+            }
+        }
         release {
             // R8：Compose 在未优化的 APK 里有大量 lambda / 内联开销，开启后滚动与启动明显更流畅、体积更小。
             // 不混淆（-dontobfuscate，见 proguard-rules.pro），只做代码优化与裁剪，降低反射 / 序列化风险。

@@ -280,11 +280,18 @@ fun WordPickerScreen(state: AppState, s: GameScreen.Picker) {
     val picker = remember(s) { WordPicker(editing?.words.orEmpty()).also { p -> editing?.words?.forEach { p.selected += it.key } } }
     var tick by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(false) }
-    var first by remember(s) { mutableStateOf(editing == null) }
     var naming by remember { mutableStateOf<String?>(null) }
     var drawOpen by remember { mutableStateOf(false) }
     var drawNote by remember { mutableStateOf<String?>(null) }
     val drawVer by state.game.drawVersion.collectAsState()
+    val shared = remember(drawVer) { WordDraw.shared(state.game.decks()) }
+    val lists by state.game.lists.collectAsState()
+    val saved = remember(lists) { lists.flatMap { it.words }.mapTo(hashSetOf(), WordDraw::id) }
+    val pictures = remember(s, drawVer) { state.gameImageCache.all() }
+    val imageKeys = remember(pictures) { pictures.mapTo(hashSetOf()) { it.key } }
+    val provisional = remember(pictures) { pictures.filter { it.provisional }.mapTo(hashSetOf()) { GameText.norm(it.word) } }
+    fun pictured(w: GameWord) = w.key in imageKeys || WordDraw.id(w) in provisional
+    var undo by remember(s) { mutableStateOf<Pair<DrawDeck, Set<String>>?>(null) }
     LaunchedEffect(sources, articleSel) {
         loading = true
         val parts = ArrayList<List<GameWord>>()
@@ -293,13 +300,16 @@ fun WordPickerScreen(state: AppState, s: GameScreen.Picker) {
         if ("notebook" in sources) parts += state.gameWordsNotebook()
         sources.filter { it.startsWith("bank:") }.forEach { parts += state.gameWordsExam(it.removePrefix("bank:")) }
         val merged = withContext(Dispatchers.Default) { state.fillGameMeanings(WordPool.merge(*parts.toTypedArray()), listOfNotNull(articleSel.takeIf { "article" in sources })) }
-        picker.setAll(merged); if (first) { picker.onlyNew(); first = false }
+        picker.setAll(merged)
+        drawNote = null
         loading = false; tick++
     }
     fun toggleSrc(k: String) { sources = if (k in sources) sources - k else sources + k }
     fun srcLabel(k: String) = when (k) { "article" -> "文章生词"; "notebook" -> "生词本"; else -> banks.firstOrNull { "bank:" + it.first == k }?.second ?: k }
-    val srcKey = sources.sorted().joinToString("+") { if (it == "article") "article:" + (articleSel ?: "") else it } + (if (editing != null) "+list:" + editing.id else "")
     val srcLabel = (sources.sorted().map { srcLabel(it) } + listOfNotNull(editing?.name)).joinToString(" + ").ifBlank { "词单" }
+    val currentWords = picker.all.also { tick }
+    val allIds = remember(currentWords) { picker.all.mapTo(hashSetOf(), WordDraw::id) }
+    val done = remember(allIds, shared) { allIds.count { it in shared.drawn } }
     val back = { state.game.go(if (editing != null) GameScreen.Lists else GameScreen.Hub) }
     GameSubPage(if (editing != null) "编辑词单" else if (s.purpose == "list") "新建词单 · 选词" else "自由模式 · 选词", back,
         "来源可以多选：文章里还没掌握的词和这篇的闪卡词、生词本（标了不懂 / 学习中的词和全部闪卡词）、考试词表（只出还没掌握的词）。") {
@@ -321,9 +331,20 @@ fun WordPickerScreen(state: AppState, s: GameScreen.Picker) {
             YButton("只选生词", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { picker.onlyNew(); tick++ }
             YButton("随机抽", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true, enabled = !loading && picker.all.isNotEmpty()) { drawOpen = true }
         }
-        drawNote?.let { Caption(it, Modifier.padding(top = 6.dp)) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Caption(drawNote ?: "本轮已抽 $done / ${allIds.size} · 按拼写去重", Modifier.weight(1f))
+            undo?.let { (before, added) ->
+                TextButton(onClick = {
+                    state.game.saveDeck(before)
+                    picker.selected.removeAll(added)
+                    undo = null
+                    drawNote = null
+                    tick++
+                }) { Text("撤销上次抽取", color = c.text, fontWeight = FontWeight.SemiBold) }
+            }
+        }
         val vis = remember(tick) { picker.visible() }
-        Caption((if (loading) "加载中… · " else "") + "已选 " + picker.count.also { tick } + " / 共 " + picker.all.size + " 个", Modifier.padding(vertical = 6.dp))
+        Caption((if (loading) "加载中… · " else "") + "已选 " + picker.count.also { tick } + " / 共 " + picker.all.size + " 个义项", Modifier.padding(vertical = 6.dp))
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
             items(vis, key = { it.key }) { w ->
                 val on = picker.isSelected(w.key).also { tick }
@@ -340,7 +361,15 @@ fun WordPickerScreen(state: AppState, s: GameScreen.Picker) {
                         }
                         Text(if (GameMeanings.missing(w.zh)) "暂无释义" else w.zh, color = c.text2, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (w.isNew) Pill("生词", Tone.ACCENT)
+                    val id = WordDraw.id(w)
+                    Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 8.dp).widthIn(max = 114.dp)) {
+                        Caption(if (id in shared.drawn) "已抽" else "未抽")
+                        val tags = listOfNotNull(
+                            if (id in saved) "已入词单" else null,
+                            if (pictured(w)) "有图" else null,
+                            if (state.game.spell.isMastered(w.key)) "已掌握" else if (w.isNew) "生词" else null)
+                        if (tags.isNotEmpty()) Text(tags.joinToString(" · "), textAlign = androidx.compose.ui.text.style.TextAlign.End, color = c.text2, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
@@ -353,21 +382,36 @@ fun WordPickerScreen(state: AppState, s: GameScreen.Picker) {
         }
     }
     if (drawOpen) {
-        val pool = picker.visible().also { tick }
-        DrawDialog(state, listOf(srcKey to srcLabel), pool.size, sourceSize = picker.all.size, onDismiss = { drawOpen = false }) { n, review, images ->
-            drawOpen = false
-            val now = System.currentTimeMillis()
-            val all = picker.all
-            val deck = WordDraw.sync(state.game.deck(srcKey), srcKey, srcLabel, all.map { WordDraw.id(it) }, seed = now, now = now)
-            val stats = state.game.spell.stats.toMap()
-            val r = WordDraw.draw(deck, pool, picker.selected.toSet(), n, review, images, stats, hasImage = { w -> state.gameImageCache.hasFor(w) }, now = now)
-            state.game.saveDeck(r.deck)
-            state.game.setDrawPrefs(state.game.drawPrefs.value.copy(reviewPct = review, preferImages = images, lastCount = n))
-            r.picked.forEach { picker.selected += it.key }
-            val (done, total) = WordDraw.progress(r.deck)
-            drawNote = "随机抽：加入 " + r.picked.size + " 个（复习 " + r.review + " · 新词 " + r.fresh + (if (r.reused > 0) " · 补 " + r.reused else "") + "）" +
-                (if (r.picked.size < n) "，可选的词不够 " + n + " 个" else "") + (if (r.reshuffled) " · 这一轮抽完，已重新洗牌" else "") + " · " + srcLabel + " 已抽 " + done + "/" + total
-            tick++
+        val pool = remember(tick) { picker.visible() }
+        val picturedCount = remember(picker.all, pictures) {
+            picker.all.filter { pictured(it) }.mapTo(hashSetOf(), WordDraw::id).size
+        }
+        val visibleCount = remember(pool) { pool.mapTo(hashSetOf(), WordDraw::id).size }
+        val selected = remember(tick) { picker.selected.toSet() }
+        val stats = remember { state.game.spell.stats.toMap() }
+        val now = remember { System.currentTimeMillis() }
+        DrawDialog(state, srcLabel, allIds.size, done, picturedCount, visibleCount,
+            onDismiss = { drawOpen = false },
+            preview = { options, restart ->
+                val deck = WordDraw.extend(shared, allIds, now)
+                WordDraw.draw(if (restart) WordDraw.restart(deck, allIds, now) else deck,
+                    pool, selected, options.lastCount, options.reviewPct, options.preferImages,
+                    stats, { pictured(it) }, now, if (options.excludeSaved) saved else emptySet(),
+                    options.allowRepeat)
+            }) { options, result ->
+            if (drawOpen && result.picked.isNotEmpty()) {
+                drawOpen = false
+                state.game.setDrawPrefs(options)
+                val added = result.picked.mapTo(hashSetOf()) { it.key }
+                undo = shared to added
+                state.game.saveDeck(result.deck)
+                picker.selected.addAll(added)
+                tick++
+                val short = options.lastCount - added.size
+                drawNote = "复习 ${result.review} · 新词 ${result.fresh}" +
+                    (if (result.reused > 0) " · 重抽 ${result.reused}" else "") +
+                    (if (short > 0) " · 少抽 $short 个" else "")
+            }
         }
     }
     naming?.let { init -> NameDialog(if (editing != null) "词单名称" else "给词单起个名字", init.ifBlank { defaultListName(state, sources, articleSel) }, onDismiss = { naming = null }) { name ->

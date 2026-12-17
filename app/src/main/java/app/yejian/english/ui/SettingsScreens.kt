@@ -237,22 +237,22 @@ fun RequestStatsPage(onBack: () -> Unit) {
         dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { confirm = false } }, containerColor = c.surface)
 }
 
-/** 设置 → 随机抽记忆：每个来源这一轮已抽多少，可按来源或全部清零重新洗牌。只存在本机。 */
+/** 设置 → 随机抽记忆：显示共享进度，可全部清零重新洗牌。只存在本机。 */
 @Composable
 fun DrawMemoryPage(state: AppState, onBack: () -> Unit) {
     val c = LocalYejian.current
     val ver by state.game.drawVersion.collectAsState()
     val prefs by state.game.drawPrefs.collectAsState()
-    val decks = remember(ver) { state.game.decks() }
+    val decks = remember(ver) { listOf(app.yejian.english.domain.game.WordDraw.shared(state.game.decks())).filter { it.order.isNotEmpty() } }
     var confirm by remember { mutableStateOf<Pair<String?, String>?>(null) }
-    SubPage("随机抽记忆", onBack, "选词页「随机抽」会记住每个来源洗好的顺序和已抽过的词，下一轮接着抽，不会重复；整副抽完自动重新洗牌。清零后下次抽时重新洗牌。这些记录只存在本机。") {
+    SubPage("随机抽记忆", onBack, "单选和多选词库共享已抽记录。总数按曾参与抽取的来源去重计算。清零会同时重置所有来源，保留词单和拼写记录。") {
         SettingsGroup("当前偏好") {
             SettingsRow("复习占比", prefs.reviewPct.toString() + "% 复习 · " + (100 - prefs.reviewPct) + "% 新词（在「随机抽」里调整）", Icons.Default.Refresh)
             GroupDivider()
             SettingsRow("优先选已有配图的词", if (prefs.preferImages) "开" else "关", Icons.Default.Star)
         }
-        SettingsGroup("各来源") {
-            if (decks.isEmpty()) EmptyState(Icons.Default.Search, "还没有抽过词", "在选词页用「随机抽」后，这里会记每个来源的进度。")
+        SettingsGroup("全局进度") {
+            if (decks.isEmpty()) EmptyState(Icons.Default.Search, "还没有抽过词", "在选词页用「随机抽」后，这里会显示共享进度。")
             decks.forEachIndexed { i, d ->
                 if (i > 0) GroupDivider()
                 val (done, total) = app.yejian.english.domain.game.WordDraw.progress(d)
@@ -263,8 +263,6 @@ fun DrawMemoryPage(state: AppState, onBack: () -> Unit) {
                         Spacer(Modifier.height(8.dp))
                         ThinProgress(if (total > 0) done.toFloat() / total else 0f)
                     }
-                    Spacer(Modifier.width(8.dp))
-                    YButton("清零", kind = ButtonKind.SECONDARY, compact = true) { confirm = d.source to d.label.ifBlank { d.source } }
                 }
             }
         }

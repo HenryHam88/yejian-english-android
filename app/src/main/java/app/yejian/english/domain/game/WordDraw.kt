@@ -4,18 +4,15 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.random.Random
 
-/**
- * 选词页「随机抽」的记忆（v1.0.18）：每个词来源一副洗好的牌。
- * order：这副牌的顺序（按单词小写记，释义后来补上也不变）；drawn：这一轮已经抽过的单词；cycle：洗了第几轮。
- * 每次抽都取还没抽过的词，整副抽完才重新洗牌，所以一轮之内不会重复。全部存在本机，不联网。
- */
+/** 全部来源共享本轮抽取记录，按规范化英文拼写去重。 */
 @Serializable
 data class DrawDeck(val source: String, val label: String = "", val order: List<String> = emptyList(), val drawn: Set<String> = emptySet(),
                     val cycle: Int = 0, val seed: Long = 0, val updatedAt: Long = 0)
 
 /** 随机抽的偏好：复习占比、是否优先已有配图的词、上次抽的个数。 */
 @Serializable
-data class DrawPrefs(val reviewPct: Int = 30, val preferImages: Boolean = false, val lastCount: Int = 20)
+data class DrawPrefs(val reviewPct: Int = 30, val preferImages: Boolean = false, val lastCount: Int = 20,
+                     val excludeSaved: Boolean = true, val allowRepeat: Boolean = false)
 
 object WordDraw {
     const val DAY_MS = 86_400_000L
@@ -71,66 +68,67 @@ object WordDraw {
         return deck.copy(order = head + tail, drawn = drawn, label = label, updatedAt = now)
     }
 
-    data class Result(val picked: List<GameWord>, val deck: DrawDeck, val review: Int, val fresh: Int, val reshuffled: Boolean,
-                      /** 候选不够时从已选 / 本轮已抽过的词里补的个数。 */ val reused: Int = 0)
+    const val SHARED = "shared-v2"
 
-    /**
-     * 抽 [count] 个词。
-     * [pool]：当前来源（搜索 / 筛选之后）的词；[sourceIds]：这个来源的全部单词（进度按它算）。
-     * 候选 = pool 里还没勾选的词。先按复习占比取到期复习的词，其余取牌堆里还没抽过的新词；复习词不够就用新词补。
-     * [preferImages]：有配图的词排前面（复习、新词各自内部）。
-     * 牌堆里的新词用完（整个来源抽完）就自动重新洗牌；搜索后的候选不够时，才从本轮已抽过的词里补。
-     */
-    fun draw(deck: DrawDeck, pool: List<GameWord>, selected: Set<String>, count: Int, reviewPct: Int, preferImages: Boolean,
-             stats: Map<String, SpellStat>, hasImage: (GameWord) -> Boolean, now: Long, seed: Long = now): Result {
-        val n = count.coerceAtLeast(0)
-        var d = deck
-        var reshuffled = false
-        val cands = pool.distinctBy { id(it) }.filter { it.key !in selected }
-        if (n == 0 || cands.isEmpty()) return Result(emptyList(), d, 0, 0, false)
-        val pos = HashMap<String, Int>().also { m -> d.order.forEachIndexed { i, x -> m[x] = i } }
-        fun deckOrder(list: List<GameWord>) = list.sortedBy { pos[id(it)] ?: Int.MAX_VALUE }
-        fun imgFirst(list: List<GameWord>) = if (!preferImages) list else list.filter(hasImage) + list.filterNot(hasImage)
-        val picked = ArrayList<GameWord>()
-        val pickedIds = HashSet<String>()
-
-        val reviewAll = cands.filter { isReview(statOf(it, stats), now) }
-        val reviewWant = Math.round(n * reviewPct.coerceIn(0, 100) / 100.0).toInt()
-        // 复习词：优先本轮还没抽过的，其次错得多的
-        val reviewSorted = imgFirst(reviewAll.sortedWith(compareBy<GameWord> { id(it) in d.drawn }.thenByDescending { statOf(it, stats)?.wrong ?: 0 }.thenBy { pos[id(it)] ?: Int.MAX_VALUE }))
-        val reviewPick = reviewSorted.take(minOf(reviewWant, n))
-        reviewPick.forEach { picked += it; pickedIds += id(it) }
-        val reviewCount = reviewPick.size
-
-        var reused = 0
-        val drawnNow = HashSet(d.drawn)
-        /** 中途重新洗牌之前抽出的词：属于上一轮，不计入新一轮的已抽。 */
-        val prevCycle = HashSet<String>()
-        fun isNewWord(w: GameWord) = statOf(w, stats).let { it == null || it.correct + it.wrong == 0 }
-        // 新词：按牌堆顺序取还没抽过的；整副牌抽完就自动重新洗牌，接着抽
-        while (picked.size < n) {
-            val fresh = imgFirst(deckOrder(cands.filter { id(it) !in drawnNow && id(it) !in pickedIds && isNewWord(it) }))
-            for (w in fresh) { if (picked.size >= n) break; if (pickedIds.add(id(w))) { picked += w; drawnNow += id(w) } }
-            if (picked.size >= n) break
-            val sourceDone = d.order.isNotEmpty() && d.order.all { it in drawnNow }
-            if (!sourceDone) break
-            val ns = seed + d.cycle + 1
-            d = d.copy(order = d.order.shuffled(Random(ns)), drawn = emptySet(), cycle = d.cycle + 1, seed = ns, updatedAt = now)
-            drawnNow.clear(); prevCycle += pickedIds
-            reshuffled = true
-        }
-        // 还不够（例如搜索后剩下的都抽过了）：用没到期的已玩词、本轮抽过的词补，尽量不重复
-        if (picked.size < n) {
-            val rest = imgFirst(deckOrder(cands.filter { id(it) !in pickedIds }).sortedBy { id(it) in drawnNow })
-            for (w in rest) { if (picked.size >= n) break; if (pickedIds.add(id(w))) { picked += w; drawnNow += id(w); reused++ } }
-        }
-        drawnNow += pickedIds - prevCycle
-        d = d.copy(drawn = drawnNow, updatedAt = now)
-        return Result(picked, d, reviewCount, picked.size - reviewCount - reused, reshuffled, reused)
+    // 旧版每种组合有自己的记录。写入新版快照后只读快照，避免撤销或洗牌复活旧记录。
+    fun shared(decks: Collection<DrawDeck>): DrawDeck {
+        decks.firstOrNull { it.source == SHARED }?.let { return it }
+        val seen = decks.flatMap { it.drawn }.map(GameText::norm).toSet()
+        val order = (decks.flatMap { it.order }.map(GameText::norm) + seen).distinct()
+        return DrawDeck(SHARED, "全部来源", order, seen)
     }
 
-    /** 进度：这个来源这一轮已抽 / 总数。 */
-    fun progress(deck: DrawDeck?): Pair<Int, Int> = if (deck == null) 0 to 0 else deck.drawn.count { it in deck.order.toHashSet() } to deck.order.size
+    fun extend(deck: DrawDeck, ids: Set<String>, now: Long): DrawDeck =
+        sync(deck, SHARED, "全部来源", deck.order + ids, now, now)
+
+    fun restart(deck: DrawDeck, ids: Set<String>, now: Long): DrawDeck =
+        deck.copy(order = deck.order.shuffled(Random(now)), drawn = deck.drawn - ids,
+            seed = now, updatedAt = now)
+
+    data class Result(val picked: List<GameWord>, val deck: DrawDeck, val review: Int, val fresh: Int,
+                      val reshuffled: Boolean = false, val reused: Int = 0)
+
+    /** 先按拼写排除已选和已有词单。复习只取到期词，未达到的配额不挪给另一组。 */
+    fun draw(deck: DrawDeck, pool: List<GameWord>, selected: Set<String>, count: Int, reviewPct: Int, preferImages: Boolean,
+             stats: Map<String, SpellStat>, hasImage: (GameWord) -> Boolean, now: Long,
+             saved: Set<String> = emptySet(), allowRepeat: Boolean = false): Result {
+        val n = count.coerceAtLeast(0)
+        val wanted = Math.round(n * (reviewPct.coerceIn(0, 100) / 100.0)).toInt()
+        val blocked = selected.mapTo(hashSetOf()) { GameText.norm(it.substringBefore('|')) }
+        blocked.addAll(saved)
+        val candidates = linkedMapOf<String, GameWord>()
+        for (word in pool) {
+            val key = id(word)
+            if (key in blocked) continue
+            val old = candidates[key]
+            if (old == null || (preferImages && !hasImage(old) && hasImage(word))) candidates[key] = word
+        }
+        val played = hashMapOf<String, SpellStat>()
+        for (stat in stats.values) {
+            val key = GameText.norm(stat.word)
+            if (stat.correct + stat.wrong > 0 && (played[key]?.updatedAt ?: Long.MIN_VALUE) <= stat.updatedAt)
+                played[key] = stat
+        }
+        val ordered = deck.order.mapNotNull { candidates[it] }
+        fun ranked(words: List<GameWord>) = words.sortedWith(
+            compareBy<GameWord> { id(it) in deck.drawn }
+                .thenBy { preferImages && !hasImage(it) }
+                .thenByDescending { played[id(it)]?.wrong ?: 0 })
+        val review = ranked(ordered.filter { isReview(played[id(it)], now) }).take(wanted)
+        val fresh = ranked(ordered.filter {
+            id(it) !in played && (allowRepeat || id(it) !in deck.drawn)
+        }).take(n - wanted)
+        val picked = review + fresh
+        val next = deck.copy(drawn = deck.drawn + picked.map(::id), updatedAt = now)
+        val reused = fresh.count { id(it) in deck.drawn }
+        return Result(picked, next, review.size, fresh.size - reused, reused = reused)
+    }
+
+    fun progress(deck: DrawDeck?): Pair<Int, Int> {
+        if (deck == null) return 0 to 0
+        val ids = deck.order.toHashSet()
+        return deck.drawn.count { it in ids } to ids.size
+    }
 }
 
 /** 随机抽记忆在 kv 里的键前缀（game: 开头，随游戏数据一起读写）。 */
