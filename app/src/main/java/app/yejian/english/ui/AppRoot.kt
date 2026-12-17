@@ -1,5 +1,6 @@
 package app.yejian.english.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +57,7 @@ private fun AppRootContent(state: AppState) {
     var openArticle by rememberSaveable { mutableStateOf<String?>(null) }
     var importing by rememberSaveable { mutableStateOf(false) }
     var importTarget by rememberSaveable { mutableStateOf(app.yejian.english.domain.space.DEFAULT_SPACE_ID) }
+    val shelfState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var openSpace by rememberSaveable { mutableStateOf<String?>(null) }
     val c = LocalYejian.current
     val goAi by state.goAiSettings.collectAsState()
@@ -77,7 +79,7 @@ private fun AppRootContent(state: AppState) {
     // 导入成功：直达文章工作区；返回时回到该文章所在空间
     if (importing) { ImportScreen(state, importTarget, onCancel = { importing = false }) { id -> importing = false; top = Top.ARTICLES; openSpace = state.article(id)?.spaceId ?: importTarget; openArticle = id }; return }
     val sp = openSpace
-    if (top == Top.ARTICLES && sp != null) { SpaceDetailScreen(state, sp, onBack = { openSpace = null }, onImport = { t -> importTarget = t; importing = true }, onOpen = { openArticle = it }); return }
+    if (top == Top.ARTICLES && sp != null) { shelfState.SaveableStateProvider("space:" + sp) { SpaceDetailScreen(state, sp, onBack = { openSpace = null }, onImport = { t -> importTarget = t; importing = true }, onOpen = { openArticle = it }) }; return }
     val importInbox = { importTarget = app.yejian.english.domain.space.DEFAULT_SPACE_ID; importing = true }
     val settingsSub by state.settingsSubPage.collectAsState()
     val gameSub by state.game.subPage.collectAsState()
@@ -117,7 +119,15 @@ private fun AppRootContent(state: AppState) {
             Box(Modifier.fillMaxSize().padding(horizontal = edge).let { if (wide) it.widthIn(max = 760.dp).align(Alignment.TopCenter) else it }) {
                 when (top) {
                     Top.TODAY -> TodayScreen(state, onImport = importInbox, onOpen = { openArticle = it })
-                    Top.ARTICLES -> ShelfHome(state, onImport = importInbox, onOpenSpace = { openSpace = it }, onOpen = { openArticle = it })
+                    Top.ARTICLES -> shelfState.SaveableStateProvider("shelf") {
+                        var spaces by rememberSaveable { mutableStateOf(false) }
+                        if (spaces) {
+                            BackHandler { spaces = false }
+                            ShelfHome(state, onImport = importInbox, onOpenSpace = { openSpace = it }, onOpen = { openArticle = it })
+                        } else SpaceDetailScreen(state, app.yejian.english.domain.space.ALL_SPACES,
+                            onBack = { top = Top.TODAY }, onImport = { importInbox() },
+                            onOpen = { openArticle = it }, manageSpaces = { spaces = true })
+                    }
                     Top.VOCAB -> BanksScreen(state)
                     Top.GAME -> app.yejian.english.ui.game.GameTab(state)
                     Top.SETTINGS -> SettingsScreen(state)

@@ -57,7 +57,7 @@ object Shelf {
         val q = query.trim(); if (q.isEmpty()) return emptyList()
         return list.mapNotNull { a ->
             val text = a.current.fullText.replace(Regex("\\s+"), " ")
-            val inTitle = a.title.contains(q, ignoreCase = true)
+            val inTitle = a.title.contains(q, ignoreCase = true) || a.tags.any { it.contains(q, true) }
             val i = text.indexOf(q, ignoreCase = true)
             if (!inTitle && i < 0) null else {
                 val snip = if (i < 0) text.take(snippetRadius * 2) else {

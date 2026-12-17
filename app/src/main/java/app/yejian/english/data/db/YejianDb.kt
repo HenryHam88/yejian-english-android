@@ -47,6 +47,8 @@ data class ArticleEntity(@PrimaryKey val id: String, val title: String, val isDe
     @Insert fun insertSpaces(a: List<SpaceEntity>)
     @Query("DELETE FROM articles") fun clearArticles()
     @Query("DELETE FROM cards") fun clearCards()
+    @Query("DELETE FROM drafts WHERE `key` = :key") suspend fun deleteDraftKey(key: String)
+    @Query("DELETE FROM kv WHERE k = :key") suspend fun removeEntry(key: String)
     @Query("DELETE FROM drafts") fun clearDrafts()
     @Query("DELETE FROM events") fun clearEvents()
     @Query("DELETE FROM kv") fun clearKv()

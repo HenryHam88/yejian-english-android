@@ -1,0 +1,105 @@
+package app.yejian.english.screens
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.os.Looper
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import app.yejian.english.AppState
+import app.yejian.english.ai.config.*
+import app.yejian.english.domain.game.*
+import app.yejian.english.domain.prompts.*
+import app.yejian.english.game.GameScreen
+import app.yejian.english.ui.*
+import app.yejian.english.ui.game.*
+import app.yejian.english.ui.theme.LocalYejian
+import app.yejian.english.ui.theme.YejianTheme
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/** 复习、帮助和资料整理的窄屏验收。 */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w360dp-h800dp-xhdpi")
+class Review26Screens {
+    @get:Rule val rule = createComposeRule()
+
+    private val words = listOf(GameWord("apple", "苹果"), GameWord("apply", "申请"), GameWord("develop", "发展"), GameWord("book", "书"), GameWord("banana", "香蕉"), GameWord("internationalization", "国际化"))
+
+    private fun state(): AppState {
+        val s = AppState(ApplicationProvider.getApplicationContext<Application>())
+        val f = AppState::class.java.getDeclaredField("vault"); f.isAccessible = true; f.set(s, InMemoryVault())
+        val t0 = System.currentTimeMillis()
+        while (s.spaces.value.isEmpty() || !s.game.loaded.value) { shadowOf(Looper.getMainLooper()).idle(); if (System.currentTimeMillis() - t0 > 90_000) fail("timeout"); Thread.sleep(50) }
+        return s
+    }
+    private fun save(name: String) {
+        rule.waitForIdle()
+        val bmp = rule.onRoot().captureToImage().asAndroidBitmap()
+        File("../screenshots").apply { mkdirs() }
+        File("../screenshots", name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+    private fun settle(ms: Long = 400) { val t0 = System.currentTimeMillis(); while (System.currentTimeMillis() - t0 < ms) { Thread.sleep(50); shadowOf(Looper.getMainLooper()).idle(); rule.waitForIdle() } }
+
+    private fun render(dark: Boolean, content: @androidx.compose.runtime.Composable () -> Unit) {
+        rule.setContent { YejianTheme(dark) {
+            androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = LocalYejian.current.bg, contentColor = LocalYejian.current.text) {
+                Box(Modifier.padding(horizontal = 20.dp)) { content() }
+            }
+        } }
+        settle()
+    }
+
+    private fun article(s: AppState, title: String) = s.importArticle(app.yejian.english.domain.text.PasteImporter.prepare("The river bank is green. We are happy.", title)!!)
+    @Test fun helpOffline() {
+        val s = state()
+        render(false) { TodayScreen(s, {}, {}) }
+        save("review26-home.png")
+        rule.onNodeWithText("帮助").performClick()
+        rule.onNodeWithText("问 AI").performClick()
+        rule.onNodeWithText("你想了解什么？").performTextInput("怎么导入？")
+        rule.onNodeWithText("发送问题").assertIsNotEnabled()
+        rule.onNode(isDialog()).captureToImage().asAndroidBitmap().let { bmp ->
+            File("../screenshots/review26-help.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+    @Test fun organize() {
+        val s = state()
+        val a = article(s, "River")
+        article(s, "Trees")
+        render(false) { SpaceDetailScreen(s, app.yejian.english.domain.space.ALL_SPACES, {}, {}, {}, {}) }
+        save("review26-shelf.png")
+        rule.onNodeWithText("批量").performClick()
+        rule.onNodeWithText("River").performClick()
+        rule.onNodeWithText("已选 1 篇").assertExists()
+        rule.onNodeWithText("搜标题、正文、标签或空间").performTextInput("Trees")
+        settle()
+        rule.onNodeWithText("已选 0 篇").assertExists()
+        rule.runOnIdle {
+            s.revise(setOf(a.id)) { it.copy(favorite = true, tags = listOf("河流"), archived = true) }
+            s.deleteArticles(setOf(a.id))
+            assertNull(s.article(a.id))
+            s.recover(setOf(a.id))
+            assertTrue(s.article(a.id)!!.archived && s.article(a.id)!!.favorite)
+            assertEquals(listOf("河流"), s.article(a.id)!!.tags)
+        }
+    }
+    @Test fun reader() {
+        val s = state()
+        val a = article(s, "A day at the bank")
+        render(false) { ArticleScreen(s, a) {} }
+        save("review26-reader.png")
+    }
+}

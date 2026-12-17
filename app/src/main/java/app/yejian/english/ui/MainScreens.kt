@@ -67,7 +67,7 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
     val retry by state.retryIssues.collectAsState()
     var sugTick by remember { mutableIntStateOf(0) }
     val selSp by state.selectedSpace.collectAsState()
-    val real = SpaceScope.articlesIn(articles, selSp).filter { !it.isDemo }
+    val real = SpaceScope.articlesIn(articles, selSp).filter { !it.isDemo && !it.archived }
     val scopeIds = remember(selSp, articles) { SpaceScope.articleIds(articles, selSp) }
     var reviewing by remember(selSp) { mutableStateOf<List<String>?>(null) }
     var today by remember { mutableStateOf(LocalDate.now()) }
@@ -104,7 +104,7 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
             Spacer(Modifier.height(32.dp))
             return@Column
         }
-        val cont = real.firstOrNull { it.id == last } ?: real.first()
+        val cont = real.firstOrNull { it.id == last && it.status != ReadingStatus.COMPLETED } ?: real.firstOrNull { it.status != ReadingStatus.COMPLETED } ?: real.first()
         val p = progress[cont.id] ?: 0f
         val heroShape = RoundedCornerShape(28.dp)
         Box(Modifier.fillMaxWidth().shadow(10.dp, heroShape).clip(heroShape).background(c.hero).clickable { state.openTab = 0; onOpen(cont.id) }) {
@@ -113,7 +113,7 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
             Box(Modifier.align(Alignment.TopEnd).offset(x = 96.dp, y = (-96).dp).size(190.dp).clip(RoundedCornerShape(999.dp)).border(1.dp, c.onHero.copy(alpha = 0.10f), RoundedCornerShape(999.dp)))
             Column(Modifier.fillMaxWidth().padding(22.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("继续上次", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = Color(0xFF2E4238),
+                    Text(if (cont.status == ReadingStatus.COMPLETED) "回顾已完成文章" else if (cont.lastOpenedAt == 0L) "开始阅读" else "继续上次", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = Color(0xFF2E4238),
                         modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFF3E7C8)).padding(horizontal = 14.dp, vertical = 7.dp))
                     Spacer(Modifier.width(12.dp))
                     Text("已读 " + (p * 100).toInt() + "%", style = MaterialTheme.typography.bodyMedium, color = c.heroMuted)

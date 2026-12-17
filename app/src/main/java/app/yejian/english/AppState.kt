@@ -1,6 +1,8 @@
 package app.yejian.english
 
 import android.app.Application
+import androidx.room.withTransaction
+import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -367,18 +369,71 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     // —— 书架 / 批量管理 ——
     fun shelf(): List<app.yejian.english.domain.space.ShelfSummary> { val now = System.currentTimeMillis()
         val due = scheduler.queue(QueueKind.DUE_TODAY, book.cards.values.filter { !it.isDemo && !it.excluded }.map { it.id }, emptySet(), now, endOfToday(now)).toSet()
-        return app.yejian.english.domain.space.Shelf.summaries(spaceBook, articles.value, due, book.cards.values.filter { !it.isDemo && !it.excluded }) }
+        return app.yejian.english.domain.space.Shelf.summaries(spaceBook, articles.value.filterNot { it.archived }, due, book.cards.values.filter { !it.isDemo && !it.excluded }) }
     fun dueCount(articleIds: Set<String>?): Int { val now = System.currentTimeMillis()
         return scheduler.queue(QueueKind.DUE_TODAY, app.yejian.english.domain.space.SpaceScope.cardsIn(book.cards.values.filter { !it.isDemo && !it.excluded }, articleIds).map { it.id }, emptySet(), now, endOfToday(now)).size }
+    val trash = MutableStateFlow<List<Article>>(emptyList())
+    val storageWarning = MutableStateFlow<String?>(null)
+    private val articleLock = kotlinx.coroutines.sync.Mutex()
+    private fun commitArticles(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            articleLock.withLock {
+                try { db.withTransaction { block() } }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) {
+                    val saved = repo.loadArticles()
+                    articles.value = saved.filter { it.trashedAt == null }
+                    trash.value = saved.filter { it.trashedAt != null }
+                    spaceBook.load(repo.loadSpaces()); refreshSpaces()
+                    storageWarning.value = "写入失败，已重新读取本机文章，请检查存储空间。"
+                }
+            }
+        }
+    }
+    fun revise(ids: Set<String>, edit: (Article) -> Article) {
+        writeArticles(articles.value.filter { it.id in ids }.map(edit))
+    }
+    fun recover(ids: Set<String>) {
+        val restored = trash.value.filter { it.id in ids }.map { it.copy(spaceId = spaceBook.resolve(it.spaceId), trashedAt = null) }
+        trash.value = trash.value.filterNot { it.id in ids }
+        articles.value = restored + articles.value
+        commitArticles { restored.forEach { repo.saveArticle(it) } }
+    }
+    fun purge(id: String) {
+        if (trash.value.none { it.id == id }) return
+        trash.value = trash.value.filterNot { it.id == id }
+        val keys = drafts.drafts.keys.filter { it.articleId == id }
+        val cards = book.cards.values.filter { c -> c.occurrences.any { it.articleId == id } }
+            .map { c -> c.copy(occurrences = c.occurrences.filterNot { it.articleId == id }) }
+        cards.forEach { book.cards[it.id] = it }
+        cardsVersion.value++
+        keys.forEach { drafts.drafts.remove(it); drafts.completed.remove(it) }
+        readProgress.value -= id
+        readerPositions.keys.removeAll { it.startsWith(id + ":") }
+        translations.value = translations.value.filterKeys { !it.startsWith(id + ":") }
+        commitArticles {
+            repo.deleteArticle(id)
+            keys.forEach { db.dao().deleteDraftKey(kotlinx.serialization.json.Json.encodeToString(DraftKey.serializer(), it)) }
+            cards.forEach { repo.saveCard(it, scheduler.state(it.id)) }
+            repo.kv().filter { (k,v) -> k == "pos:read:$id" || k.startsWith("pos:anchor:$id:") ||
+                k.startsWith("trans:$id:") || (k == "pos:last" && v == id) }.keys.forEach { db.dao().removeEntry(it) }
+        }
+    }
     private fun writeArticles(changed: List<Article>) { if (changed.isEmpty()) return; val m = changed.associateBy { it.id }
-        articles.value = articles.value.map { m[it.id] ?: it }; viewModelScope.launch { changed.forEach { repo.saveArticle(it) } } }
+        articles.value = articles.value.map { m[it.id] ?: it }; commitArticles { changed.forEach { repo.saveArticle(it) } } }
     fun setStatus(ids: Set<String>, s: app.yejian.english.domain.space.ReadingStatus) = writeArticles(app.yejian.english.domain.space.Shelf.setStatus(articles.value, ids, s))
     fun toggleArticlePin(id: String) { article(id)?.let { writeArticles(listOf(app.yejian.english.domain.space.Shelf.togglePin(it))) } }
     fun moveArticles(ids: Set<String>, to: String): Int { val ch = spaceBook.moveAll(articles.value, ids, to); writeArticles(ch); refreshSpaces(); return ch.size }
     /** 批量删除文章（闪卡与复习记录是全局的，保留）。 */
-    fun deleteArticles(ids: Set<String>): Int { val (keep, gone) = app.yejian.english.domain.space.Shelf.remove(articles.value, ids); articles.value = keep
-        readProgress.value = readProgress.value - gone; if (lastOpened.value in gone) lastOpened.value = null
-        viewModelScope.launch { gone.forEach { repo.deleteArticle(it) } }; refreshSpaces(); return gone.size }
+    fun deleteArticles(ids: Set<String>): Int {
+        val now = System.currentTimeMillis()
+        val gone = articles.value.filter { it.id in ids }.map { it.copy(trashedAt = now) }
+        articles.value = articles.value.filterNot { it.id in ids }
+        trash.value = gone + trash.value
+        if (lastOpened.value in ids) lastOpened.value = null
+        commitArticles { gone.forEach { repo.saveArticle(it) } }
+        return gone.size
+    }
     fun toggleSpacePin(id: String) { spaceBook.togglePin(id, System.currentTimeMillis())?.let { s -> viewModelScope.launch { repo.saveSpace(s) }; refreshSpaces() } }
     fun describeSpace(id: String, d: String): app.yejian.english.domain.space.SpaceResult { val r = spaceBook.describe(id, d, System.currentTimeMillis())
         if (r is app.yejian.english.domain.space.SpaceResult.Ok) { viewModelScope.launch { repo.saveSpace(r.space) }; refreshSpaces() }; return r }
@@ -408,7 +463,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun deleteSpace(id: String): app.yejian.english.domain.space.SpaceResult? {
         val (err, moved) = spaceBook.delete(id, articles.value, System.currentTimeMillis()); if (err != null) return err
         val ids = moved.map { it.id }.toSet(); articles.value = articles.value.map { a -> moved.firstOrNull { it.id == a.id } ?: a }
-        viewModelScope.launch { moved.forEach { repo.saveArticle(it) }; repo.deleteSpace(id) }; refreshSpaces(); return null }
+        commitArticles { moved.forEach { repo.saveArticle(it) }; repo.deleteSpace(id) }; refreshSpaces(); return null }
     fun moveArticle(articleId: String, toSpace: String) { val a = article(articleId) ?: return; val n = spaceBook.move(a, toSpace) ?: return; updateArticle(n); refreshSpaces() }
     fun spaceSummaries(): List<app.yejian.english.domain.space.SpaceSummary> { val now = System.currentTimeMillis()
         val due = scheduler.queue(QueueKind.DUE_TODAY, book.cards.values.filter { !it.isDemo && !it.excluded }.map { it.id }, emptySet(), now, endOfToday(now)).toSet()
@@ -717,7 +772,9 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     suspend fun loadAll() {
         spaceBook.load(repo.loadSpaces()); spaceBook.ensureDefault(System.currentTimeMillis())?.let { repo.saveSpace(it) }
         spaceBook.migrateDefaultName(System.currentTimeMillis())?.let { repo.saveSpace(it) } // 收件箱 → 默认书架（id 不变）
-        val rawArticles = repo.loadArticles(); articles.value = spaceBook.sanitize(rawArticles)
+        val rawArticles = repo.loadArticles()
+        trash.value = rawArticles.filter { it.trashedAt != null }
+        articles.value = spaceBook.sanitize(rawArticles.filter { it.trashedAt == null })
         articles.value.filter { a -> rawArticles.first { it.id == a.id }.spaceId != a.spaceId }.forEach { repo.saveArticle(it) }
         wordBook.load(repo.loadWords())
         val cs = repo.loadCards()
@@ -799,17 +856,26 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
 
     fun article(id: String) = articles.value.firstOrNull { it.id == id }
 
+    suspend fun importDocument(d: ImportDraft, target: String): Article = articleLock.withLock {
+        val a = ArticleFactory.create(UUID.randomUUID().toString(), d.title, d.paragraphs, false, System.currentTimeMillis(), spaceBook.resolve(target))
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            repo.saveArticle(a)
+            articles.value = listOf(a) + articles.value
+        }
+        a
+    }
     fun importArticle(d: ImportDraft, isDemo: Boolean = false, spaceId: String = app.yejian.english.domain.space.DEFAULT_SPACE_ID): Article {
         val a = ArticleFactory.create(UUID.randomUUID().toString(), d.title, d.paragraphs, isDemo, System.currentTimeMillis(), spaceBook.resolve(spaceId))
         articles.value = listOf(a) + articles.value
-        viewModelScope.launch { repo.saveArticle(a) }
+        commitArticles { repo.saveArticle(a) }
         return a
     }
     fun openDemo(): Article = articles.value.firstOrNull { it.isDemo } ?: run {
+        if (trash.value.any { it.id == "demo" }) { recover(setOf("demo")); return article("demo")!! }
         val a = ArticleFactory.create("demo", DemoArticle.TITLE, DemoArticle.PARAGRAPHS, true, System.currentTimeMillis())
-        articles.value = articles.value + a; viewModelScope.launch { repo.saveArticle(a) }; a
+        articles.value = articles.value + a; commitArticles { repo.saveArticle(a) }; a
     }
-    fun updateArticle(a: Article) { articles.value = articles.value.map { if (it.id == a.id) a else it }; viewModelScope.launch { repo.saveArticle(a) } }
+    fun updateArticle(a: Article) { if (article(a.id) == null) return; articles.value = articles.value.map { if (it.id == a.id) a else it }; commitArticles { repo.saveArticle(a) } }
 
     fun commitCards(batchId: String, plan: DedupPlan, mode: CardMode, isDemo: Boolean): BatchResult {
         val r = book.commit(batchId, plan, mode)

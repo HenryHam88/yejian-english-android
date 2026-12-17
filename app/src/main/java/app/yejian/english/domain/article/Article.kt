@@ -21,6 +21,16 @@ data class ArticleVersion(val versionNo: Int, val paragraphs: List<Paragraph>, v
 }
 
 @Serializable
+data class Correction(
+    val key: app.yejian.english.domain.translation.DraftKey,
+    val issue: app.yejian.english.domain.translation.Issue,
+    val source: String,
+    val draft: String,
+    val retry: Boolean = false,
+    val fixed: Boolean = false
+)
+
+@Serializable
 data class Article(
     val id: String,
     val title: String,
@@ -34,6 +44,11 @@ data class Article(
     val readingStatus: String = "UNREAD",
     /** 最近一次打开的时间（毫秒）；0 表示从未打开。 */
     val lastOpenedAt: Long = 0L,
+    val favorite: Boolean = false,
+    val archived: Boolean = false,
+    val tags: List<String> = emptyList(),
+    val trashedAt: Long? = null,
+    val corrections: List<Correction> = emptyList(),
 ) {
     val current: ArticleVersion get() = versions.maxBy { it.versionNo }
 }
