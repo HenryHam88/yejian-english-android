@@ -1,0 +1,36 @@
+name: Level review preview
+on:
+  push:
+    branches: [feature/gallery-level-review]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-37.1 build-tools;37.0.0'
+      - name: Label the isolated test app
+        run: sed -i 's/>页间</>页间·闯关体验</' app/src/main/res/values/strings.xml
+      - run: bash gradlew --no-daemon -PlevelReviewPreview=true :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yejian-level-review-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - run: rm -f screenshots/review25*.png
+      - run: bash gradlew --no-daemon :app:testDebugUnitTest --tests '*V1018DrawTest' --tests '*V1018Screens' --tests '*Review25*' --tests '*V1019GameTest'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: level-review-checks
+          path: |
+            screenshots/review25*.png
+            app/build/test-results/testDebugUnitTest/*.xml

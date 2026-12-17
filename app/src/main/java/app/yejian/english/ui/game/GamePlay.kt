@@ -99,7 +99,7 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
             if (w.key !in allowed) null else state.gameImageCache.find(w)?.let { k -> state.gameImageCache.bytes(k) }?.let { b -> runCatching { app.yejian.english.data.GameImageCodec.decodeCard(b, cardPx, cardRadius) }.getOrNull() } } }
         bitmaps = arr
         engine = req.resume?.let { GameEngine.restore(it) { i -> arr.getOrNull(i) != null } }
-            ?: GameEngine(words, StartLives.apply(req.settings, state.game.prefs.value.startLives), System.nanoTime(), hasImage = { i -> arr.getOrNull(i) != null })
+            ?: GameEngine(words, if (req.meta.mode == SessionMeta.MODE_FREE) StartLives.apply(req.settings, state.game.prefs.value.startLives) else req.settings, System.nanoTime(), hasImage = { i -> arr.getOrNull(i) != null })
         phase = "play"
     }
 
@@ -142,7 +142,7 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
                 onQuitSave = { state.game.saveSession(e.snapshot(req.meta)); onExit() },
                 onRestart = { state.game.clearSession(); state.game.playing.value = req.copy(resume = null, words = words, settings = req.resume?.settings ?: req.settings, nonce = System.nanoTime()) })
         }
-        else -> result?.let { r -> GameResultsScreen(state, req, r, onExit) }
+        else -> result?.let { r -> GameResultsScreen(state, req.copy(words = words), r, onExit) }
     }
 }
 
@@ -434,6 +434,10 @@ fun GameResultsScreen(state: AppState, req: PlayRequest, r: GameResult, onExit: 
     // 结算页：收起键盘、清掉焦点（键盘会挡住按钮）
     val resView = LocalView.current; val focus = androidx.compose.ui.platform.LocalFocusManager.current; val kb = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { hideKeyboard(resView, focus, kb) }
+    if (meta.mode != SessionMeta.MODE_FREE) {
+        CampaignResults(state, req, r, onExit)
+        return
+    }
     val list = state.game.list(meta.listId)
     val title = when (meta.mode) { SessionMeta.MODE_CAMPAIGN -> meta.title + " · 第 " + (meta.levelIndex + 1) + " 关"; else -> meta.title }
     val head = when { r.cleared && r.stars > 0 -> "通关！"; r.cleared -> "差一点"; r.outcome == GameEngine.Outcome.TIME_UP.name -> "时间到"; r.outcome == GameEngine.Outcome.QUIT.name && meta.mode == SessionMeta.MODE_FREE && req.settings.levelRule == LevelRule.ENDLESS -> "本局结束"; else -> "再接再厉" }
@@ -473,7 +477,7 @@ fun GameResultsScreen(state: AppState, req: PlayRequest, r: GameResult, onExit: 
         val nextCampaign = meta.mode == SessionMeta.MODE_CAMPAIGN && list != null && r.cleared && r.stars > 0 && meta.levelIndex + 1 < list.levelCount
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SecondaryButton("只练错词", Modifier.weight(1f), enabled = r.wrongWords.isNotEmpty()) {
-                state.game.playing.value = PlayRequest(r.wrongWords, req.settings.copy(levelRule = LevelRule.FIXED, fixedLevels = 1, perRound = 0), SessionMeta(SessionMeta.MODE_WRONG, "错词练习", meta.listId, meta.levelIndex, System.currentTimeMillis())) }
+                state.game.playing.value = PlayRequest(r.wrongWords, mistakeSettings(req.settings), SessionMeta(SessionMeta.MODE_WRONG, "错词练习", meta.listId, meta.levelIndex, System.currentTimeMillis())) }
             when {
                 nextCampaign -> PrimaryButton("下一关", Modifier.weight(1f)) { startCampaignLevel(state, list!!, meta.levelIndex + 1) }
                 meta.mode == SessionMeta.MODE_CAMPAIGN && list != null -> PrimaryButton(if (r.cleared) "再玩一次" else "再试一次", Modifier.weight(1f)) { startCampaignLevel(state, list, meta.levelIndex) }
@@ -494,7 +498,7 @@ fun GameResultsScreen(state: AppState, req: PlayRequest, r: GameResult, onExit: 
 
 fun startCampaignLevel(state: AppState, l: SavedList, idx: Int) {
     val words = Rounds.level(l.words, l.levelSize, idx); if (words.isEmpty()) return
-    state.game.playing.value = PlayRequest(words, GamePresets.campaign(idx + 1, l.levelSize), SessionMeta(SessionMeta.MODE_CAMPAIGN, "词单闯关", l.id, idx, System.currentTimeMillis()))
+    state.game.playing.value = PlayRequest(words, state.game.prefs.value.levelRules(idx, words.size), SessionMeta(SessionMeta.MODE_CAMPAIGN, "词单闯关", l.id, idx, System.currentTimeMillis()))
 }
 
 fun fmtDuration(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); return (s / 60).toString() + ":" + (s % 60).toString().padStart(2, '0') }

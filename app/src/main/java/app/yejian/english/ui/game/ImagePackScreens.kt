@@ -79,7 +79,7 @@ private enum class ExportScope(val zh: String) { ALL("全部配图"), LIST("一�
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PackExportScreen(state: AppState) {
+fun PackExportScreen(state: AppState, initial: Set<String> = emptySet(), onClose: (() -> Unit)? = null) {
     val c = LocalYejian.current
     val packs = state.imagePacks
     val ctx = LocalContext.current
@@ -87,9 +87,9 @@ fun PackExportScreen(state: AppState) {
     val lists by state.game.lists.collectAsState()
     val ver by packs.version.collectAsState()
     val all = remember(ver) { state.gameImageCache.all() }
-    var sc by remember { mutableStateOf(ExportScope.ALL) }
+    var sc by remember { mutableStateOf(if (initial.isEmpty()) ExportScope.ALL else ExportScope.WORDS) }
     var listId by remember { mutableStateOf<String?>(null) }
-    val picked = remember { mutableStateMapOf<String, Boolean>() }
+    val picked = remember { mutableStateMapOf<String, Boolean>().apply { initial.forEach { put(it, true) } } }
     var query by remember { mutableStateOf("") }
     var onlyNew by remember { mutableStateOf(false) }
     var quality by remember { mutableStateOf(PackQuality.COMPRESSED) }
@@ -148,7 +148,7 @@ fun PackExportScreen(state: AppState) {
             made.forEach { runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, it) } } }
     }
 
-    GameSubPage("导出配图包", { if (!running) state.game.go(GameScreen.Gallery) }, "把本机已经画好的配图打包成一个 .zip（图片 + manifest.json），可以发给别人或放到 GitHub 上。只导出有图的词；压缩只作用于导出的副本，本机原图不变。") {
+    GameSubPage("导出配图包", { if (!running) onClose?.invoke() ?: state.game.go(GameScreen.Gallery) }, "把本机已经画好的配图打包成一个 .zip（图片 + manifest.json），可以发给别人或放到 GitHub 上。只导出有图的词；压缩只作用于导出的副本，本机原图不变。") {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             SectionHeader("范围")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -340,12 +340,12 @@ fun ImportPreviewCard(p: ImportPreview, mode: ConflictMode, onMode: (ConflictMod
 // ———————————— 对比 ————————————
 
 @Composable
-fun PackCompareScreen(state: AppState) {
+fun PackCompareScreen(state: AppState, onClose: (() -> Unit)? = null) {
     val c = LocalYejian.current
     val packs = state.imagePacks
     val scope = rememberCoroutineScope()
     val session by packs.compare.collectAsState()
-    val back: () -> Unit = { state.game.go(state.game.compareBack.value) }
+    val back: () -> Unit = onClose ?: { state.game.go(state.game.compareBack.value) }
     val s = session
     if (s == null || s.pairs.isEmpty()) { GameSubPage("对比配图", back) { Caption("没有要对比的图。") }; return }
     val n = s.pairs.size
@@ -487,7 +487,7 @@ fun RecycleScreen(state: AppState) {
 // ———————————— 单张图的操作（单词配图页点一张图） ————————————
 
 @Composable
-fun ImageActionSheet(state: AppState, im: CachedImage, onDismiss: () -> Unit, onChanged: () -> Unit) {
+fun ImageActionSheet(state: AppState, im: CachedImage, onDismiss: () -> Unit, onChanged: () -> Unit, inlineCompare: (() -> Unit)? = null) {
     val c = LocalYejian.current
     val packs = state.imagePacks
     val ctx = LocalContext.current
@@ -498,6 +498,7 @@ fun ImageActionSheet(state: AppState, im: CachedImage, onDismiss: () -> Unit, on
     val alts by produceState(emptyList<AltImage>(), im.key, ver) { value = withContext(Dispatchers.IO) { packs.alts.of(im.key) } }
     fun toCompare(data: ByteArray, word: GameWord, reason: String, after: () -> Unit = {}) {
         packs.compare.value = packs.singleSession(im, word, data, reason, after)
+        if (inlineCompare != null) { onDismiss(); inlineCompare(); return }
         state.game.compareBack.value = GameScreen.Gallery
         onDismiss(); state.game.go(GameScreen.PackCompare)
     }
@@ -555,7 +556,9 @@ fun ImageActionSheet(state: AppState, im: CachedImage, onDismiss: () -> Unit, on
             }
             Spacer(Modifier.height(8.dp))
             SecondaryButton("删除（放进回收站）", Modifier.fillMaxWidth(), enabled = busy == null, icon = Icons.Default.Delete) {
-                scope.launch { withContext(Dispatchers.IO) { packs.recycle.add(im, state.gameImageCache.file(im.key), "在单词配图页删除"); state.gameImageCache.delete(im.key) }
+                scope.launch { withContext(Dispatchers.IO) { if (packs.recycle.add(im, state.gameImageCache.file(im.key), "在单词配图页删除") != null) {
+                        state.gameImageCache.delete(im.key); true
+                    } else false }.also { ok -> if (!ok) { err = "无法加入回收站，原图已保留"; return@launch } }
                     packs.changed(); onChanged(); onDismiss() }
             }
             Spacer(Modifier.height(8.dp))

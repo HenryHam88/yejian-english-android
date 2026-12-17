@@ -21,6 +21,12 @@ android {
 
     val wordDrawPreview = providers.gradleProperty("wordDrawPreview").orNull == "true"
     buildTypes {
+        if (providers.gradleProperty("levelReviewPreview").orNull == "true") {
+            getByName("debug") {
+                applicationIdSuffix = ".levelpreview"
+                versionNameSuffix = "-level-preview"
+            }
+        }
         if (wordDrawPreview) {
             getByName("debug") {
                 applicationIdSuffix = ".drawpreview"

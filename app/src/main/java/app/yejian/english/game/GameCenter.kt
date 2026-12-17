@@ -25,6 +25,7 @@ sealed interface GameScreen {
     data class Picker(val purpose: String, val articleId: String? = null, val listId: String? = null) : GameScreen
     data class Setup(val words: List<GameWord>) : GameScreen
     data class Map(val listId: String) : GameScreen
+    data class Preview(val listId: String, val index: Int) : GameScreen
     data object Lists : GameScreen
     data object Gallery : GameScreen
     data object History : GameScreen

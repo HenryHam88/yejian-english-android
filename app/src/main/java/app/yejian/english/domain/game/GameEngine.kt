@@ -86,6 +86,7 @@ class GameEngine(
     private val repeatsLeft = IntArray(words.size) { s.repeatWrong }
     val wordCorrect = IntArray(words.size)
     val wordWrong = IntArray(words.size)
+    private val mistakes = mutableMapOf<Int, Mistake>()
     private var nextSpawnAt = 0.0
     private var seqNo = 0L
     private var rng = if (seed == 0L) 0x9E3779B97F4A7C15uL.toLong() else seed
@@ -235,6 +236,15 @@ class GameEngine(
         if (onInput(text)) return true
         if (GameText.norm(text).isEmpty()) return false
         wrongSubmits++; combo = 0
+        val typed = GameText.norm(text).take(64)
+        val target = spellingTarget(typed, answers.keys)
+        val slot = target?.let { answers[it] }
+        if (slot != null) {
+            val index = cards[slot].word
+            val previous = mistakes[index] ?: Mistake()
+            mistakes[index] = Mistake(typed, previous.count + 1)
+            wordWrong[index]++
+        }
         val pen = min(score, s.penaltyWrong); score -= pen; lastPenalty = pen
         wrongAt = realT; evWrong++
         return false
@@ -344,6 +354,8 @@ class GameEngine(
     fun result(durationMs: Long = (realT * 1000).toLong()): GameResult = GameResult(
         score = score, correct = correct, missed = missed, wrongSubmits = wrongSubmits, accuracy = accuracy, durationMs = durationMs,
         stars = stars(), cleared = outcome == Outcome.CLEARED, outcome = (outcome ?: Outcome.QUIT).name, maxCombo = maxCombo, level = level,
+        mistakes = mistakes.mapKeys { words[it.key].key },
+        timedOut = if (outcome == Outcome.TIME_UP) cards.filter { it.active && it.state == CardState.FALLING }.map { words[it.word].key } else emptyList(),
         wrongWords = wrongWordIdx().map { words[it] },
         perWord = words.indices.filter { wordCorrect[it] > 0 || wordWrong[it] > 0 }.map { WordOutcome(words[it].key, words[it].word, wordCorrect[it], wordWrong[it]) })
 
@@ -351,7 +363,7 @@ class GameEngine(
     fun snapshot(meta: SessionMeta): GameSnapshot = GameSnapshot(
         meta = meta, words = words, settings = s, rng = rng, simT = simT, realT = realT, score = score, combo = combo, maxCombo = maxCombo, lives = lives,
         level = level, correctInLevel = correctInLevel, correct = correct, missed = missed, wrongSubmits = wrongSubmits, hintsBought = hintsBought,
-        queue = queue.toList(), repeatsLeft = repeatsLeft.toList(), wordCorrect = wordCorrect.toList(), wordWrong = wordWrong.toList(),
+        mistakes = mistakes.toMap(), queue = queue.toList(), repeatsLeft = repeatsLeft.toList(), wordCorrect = wordCorrect.toList(), wordWrong = wordWrong.toList(),
         nextSpawnIn = max(0.0, nextSpawnAt - simT), seq = seqNo,
         cards = cards.filter { it.active && it.state == CardState.FALLING }.sortedBy { it.seq }.map { CardSnap(it.word, it.kind.name, progress(it), it.fall, it.lane, it.hintFirst, it.hintShown) })
 
@@ -384,6 +396,7 @@ class GameEngine(
             e.queue.clear(); snap.queue.filter { it in snap.words.indices }.forEach { e.queue.addLast(it) }
             snap.repeatsLeft.forEachIndexed { i, v -> if (i < e.repeatsLeft.size) e.repeatsLeft[i] = v }
             snap.wordCorrect.forEachIndexed { i, v -> if (i < e.wordCorrect.size) e.wordCorrect[i] = v }
+            e.mistakes.putAll(snap.mistakes)
             snap.wordWrong.forEachIndexed { i, v -> if (i < e.wordWrong.size) e.wordWrong[i] = v }
             e.nextSpawnAt = e.simT + snap.nextSpawnIn
             snap.cards.take(MAX_SLOTS).forEachIndexed { i, cs -> if (cs.word !in snap.words.indices) return@forEachIndexed
@@ -408,6 +421,7 @@ data class GameResult(
     val score: Int, val correct: Int, val missed: Int, val wrongSubmits: Int, val accuracy: Float, val durationMs: Long,
     val stars: Int, val cleared: Boolean, val outcome: String, val maxCombo: Int, val level: Int,
     val wrongWords: List<GameWord>, val perWord: List<WordOutcome>,
+    val mistakes: Map<String, Mistake> = emptyMap(), val timedOut: List<String> = emptyList(),
 )
 
 /** 这一局是怎么开的（用来「继续」「重新开始」「下一关」）。 */
@@ -425,5 +439,5 @@ data class GameSnapshot(
     val score: Int, val combo: Int, val maxCombo: Int, val lives: Int, val level: Int, val correctInLevel: Int,
     val correct: Int, val missed: Int, val wrongSubmits: Int, val hintsBought: Int = 0,
     val queue: List<Int>, val repeatsLeft: List<Int>, val wordCorrect: List<Int>, val wordWrong: List<Int>,
-    val nextSpawnIn: Double, val seq: Long = 0, val cards: List<CardSnap>,
+    val nextSpawnIn: Double, val seq: Long = 0, val cards: List<CardSnap>, val mistakes: Map<Int, Mistake> = emptyMap(),
 )

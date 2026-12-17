@@ -82,10 +82,14 @@ class SpellBook(var masterStreak: Int = 3) {
 
 /** 词单闯关进度：每关星星、最高分、最高关。 */
 @Serializable
-data class ListProgress(val listId: String, val stars: Map<Int, Int> = emptyMap(), val best: Map<Int, Int> = emptyMap(), val bestScore: Int = 0, val bestLevel: Int = 0) {
+data class ListProgress(val listId: String, val stars: Map<Int, Int> = emptyMap(), val best: Map<Int, Int> = emptyMap(), val bestScore: Int = 0, val bestLevel: Int = 0,
+    val bestAccuracy: Map<Int, Float> = emptyMap(), val failures: Map<Int, Int> = emptyMap()) {
     fun record(levelIdx: Int, r: GameResult): ListProgress {
         val st = maxOf(stars[levelIdx] ?: 0, r.stars)
-        return copy(stars = stars + (levelIdx to st), best = best + (levelIdx to maxOf(best[levelIdx] ?: 0, r.score)),
+        val won = r.cleared && r.stars > 0
+        return copy(bestAccuracy = if (r.cleared) bestAccuracy + (levelIdx to maxOf(bestAccuracy[levelIdx] ?: 0f, r.accuracy)) else bestAccuracy,
+            failures = if (r.outcome == "QUIT") failures else failures + (levelIdx to if (won) 0 else (failures[levelIdx] ?: 0) + 1),
+            stars = stars + (levelIdx to st), best = best + (levelIdx to maxOf(best[levelIdx] ?: 0, r.score)),
             bestScore = maxOf(bestScore, r.score), bestLevel = if (r.cleared) maxOf(bestLevel, levelIdx + 1) else bestLevel)
     }
     /** 第 1 关总是开着；过了上一关（≥1 星）解锁下一关。 */
@@ -106,7 +110,9 @@ data class GamePrefs(val sound: Boolean = true, val haptics: Boolean = true, val
                      val masterStreak: Int = 3, val freePresetId: String = "standard", val freeSettings: GameSettings = GamePresets.STANDARD.settings,
                      val freeCursor: Int = 0,
                      /** v1.0.19「抽象词也配图」：默认开（和以前一样）；关掉后抽象词用中文卡。 */ val abstractImages: Boolean = true,
-                     /** v1.0.19 开局红心：0 = 按模式默认（以前的行为），-1 = 无限，1–99 = 固定条数。 */ val startLives: Int = 0)
+                     /** v1.0.19 开局红心：0 = 按模式默认（以前的行为），-1 = 无限，1–99 = 固定条数。 */ val startLives: Int = 0,
+                     val entry: EntryMode = EntryMode.FIRST, val difficulty: Difficulty = Difficulty.AUTO,
+                     val customLevel: GameSettings = GamePresets.campaign(1, 10), val autoRead: Boolean = false)
 
 /**
  * 游戏的全部持久化数据都存在 kv 表里（键以 game: 开头），进备份。

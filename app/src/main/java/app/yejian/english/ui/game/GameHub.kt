@@ -1,6 +1,7 @@
 package app.yejian.english.ui.game
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -71,6 +72,7 @@ fun GameTab(state: AppState) {
         is GameScreen.Picker -> WordPickerScreen(state, s)
         is GameScreen.Setup -> FreeSetupScreen(state, s.words)
         is GameScreen.Map -> LevelMapScreen(state, s.listId)
+        is GameScreen.Preview -> LevelPreview(state, s)
         GameScreen.Lists -> ListsScreen(state)
         GameScreen.Gallery -> GalleryScreen(state)
         GameScreen.History -> HistoryScreen(state)
@@ -608,7 +610,7 @@ fun summary(s: GameSettings): String = buildString {
 private fun fmt1(f: Float): String = if (f == f.toInt().toFloat()) f.toInt().toString() else ((f * 10).toInt() / 10f).toString()
 
 @Composable
-private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, text: String, onChange: (Float) -> Unit) {
+internal fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, text: String, onChange: (Float) -> Unit) {
     val c = LocalYejian.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -623,11 +625,11 @@ private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRan
 }
 
 @Composable
-private fun SwitchRow(label: String, desc: String?, on: Boolean, onChange: (Boolean) -> Unit) =
+internal fun SwitchRow(label: String, desc: String?, on: Boolean, onChange: (Boolean) -> Unit) =
     SettingsRow(label, desc, onClick = { onChange(!on) }, trailing = { Switch(on, onChange, colors = ySwitchColors()) })
 
 @Composable
-private fun ChipRow(label: String, content: @Composable RowScope.() -> Unit) {
+internal fun ChipRow(label: String, content: @Composable RowScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
         Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = LocalYejian.current.text)
         Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), content = content)
@@ -708,9 +710,10 @@ fun LevelMapScreen(state: AppState, listId: String) {
                         Text(p.totalStars.toString() + "/" + (l.levelCount * 3), color = c.text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                 }
+                CampaignControls(state, cur)
                 ChipRowPlain("每关词数") { listOf(5, 10, 15, 20).forEach { n -> YChip(n.toString(), l.levelSize == n) { state.game.setLevelSize(l.id, n) } } }
             }
-            items(l.levelCount) { i -> LevelNode(i, l, p, cur) { startCampaignLevel(state, l, i) } }
+            items(l.levelCount) { i -> LevelNode(i, l, p, cur) { enterLevel(state, l, i) } }
             item {
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -721,7 +724,7 @@ fun LevelMapScreen(state: AppState, listId: String) {
                 Spacer(Modifier.height(24.dp))
             }
         }
-        PrimaryButton(if ((p.stars[cur] ?: 0) > 0) "再玩第 " + (cur + 1) + " 关" else "开始第 " + (cur + 1) + " 关", Modifier.fillMaxWidth().padding(vertical = 10.dp)) { startCampaignLevel(state, l, cur) }
+        PrimaryButton(if ((p.stars[cur] ?: 0) > 0) "再玩第 " + (cur + 1) + " 关" else "开始第 " + (cur + 1) + " 关", Modifier.fillMaxWidth().padding(vertical = 10.dp)) { enterLevel(state, l, cur) }
     }
 }
 
@@ -821,75 +824,14 @@ fun ListsScreen(state: AppState) {
 fun fmtBytes(b: Long): String = when { b < 1024 -> b.toString() + " B"; b < 1024 * 1024 -> (b / 1024).toString() + " KB"; else -> ((b * 10 / (1024 * 1024)) / 10.0).toString() + " MB" }
 
 @Composable
-fun GalleryScreen(state: AppState) {
-    val c = LocalYejian.current
-    var ver by remember { mutableIntStateOf(0) }
-    val prog by state.game.images.progress.collectAsState()
-    val packVer by state.imagePacks.version.collectAsState()
-    val items = remember(ver, prog.done, packVer) { state.gameImageCache.all() }
-    val recycled by produceState(0, packVer, ver) { value = withContext(Dispatchers.IO) { state.imagePacks.recycle.list().size } }
-    var sel by remember { mutableStateOf<CachedImage?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var err by remember { mutableStateOf<String?>(null) }
-    var clearAll by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    Box(Modifier.fillMaxSize()) {
-    GameSubPage("单词配图", { state.game.go(GameScreen.Hub) }, "每个词按「拼写 + 中文义项」各存一张，永久保存在本机，不进备份。点图可以从相册换图、重新生成或删除；也可以导出成配图包分享，或导入别人的配图包。") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Caption(items.size.toString() + " 张 · 占用 " + fmtBytes(state.gameImageCache.totalBytes()), Modifier.weight(1f))
-            if (items.isNotEmpty()) YButton("全部清空", kind = ButtonKind.SECONDARY, compact = true) { clearAll = true }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            YButton("导出配图包", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true, enabled = items.isNotEmpty()) { state.game.go(GameScreen.PackExport) }
-            YButton("导入配图包", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { state.game.go(GameScreen.PackImport) }
-            YButton("回收站" + (if (recycled > 0) " " + recycled else ""), kind = ButtonKind.SECONDARY, compact = true) { state.game.go(GameScreen.Recycle) }
-        }
-        if (prog.running) Caption(prog.label + " · 后台进行中", Modifier.padding(top = 4.dp))
-        val pst by state.game.prep.state.collectAsState()
-        if (pst.stage != app.yejian.english.ai.GameImagePipeline.Stage.IDLE) {
-            DrawCountsLine(pst.counts, Modifier.padding(top = 8.dp), title = "本次预生成" + when (pst.stage) { app.yejian.english.ai.GameImagePipeline.Stage.DONE -> "（已完成）"; app.yejian.english.ai.GameImagePipeline.Stage.STOPPED -> "（已停止）"; else -> "（进行中）" })
-        }
-        val rd by state.game.images.redraw.collectAsState()
-        if (items.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (rd.running) SecondaryButton("停止重画", Modifier.weight(1f)) { state.game.images.cancelRedraw() }
-                else SecondaryButton("用新提示词重画全部", Modifier.weight(1f), enabled = !prog.running) {
-                    scope.launch { val ws = withContext(Dispatchers.IO) { state.game.redrawWords() }; state.game.images.redrawAll(ws) { state.game.ensureBriefs(it) } }
-                }
-            }
-        }
-        if (rd.total > 0) {
-            Caption((if (rd.running) "正在用新提示词重画 " else if (rd.stopped) "已停止重画 " else "重画完成 ") + rd.done + "/" + rd.total + " · 已替换 " + rd.replaced + " 张" +
-                (if (rd.failures.isNotEmpty()) " · 没画成 " + rd.failures.size + " 张（旧图保留）" else ""), Modifier.padding(top = 4.dp))
-            ThinProgress(if (rd.total == 0) 0f else rd.done.toFloat() / rd.total, Modifier.fillMaxWidth().padding(top = 6.dp), height = 5.dp, color = c.gold)
-            if (!rd.counts.isEmpty) Caption("重画请求：" + rd.counts.label)
-            rd.failures.take(5).forEach { f -> Caption(f.word + " — " + f.reason) }
-        }
-        Spacer(Modifier.height(8.dp))
-        if (items.isEmpty()) EmptyState(Icons.Default.Star, "还没有配图", "在自由模式或关卡地图里点「预生成图片」，或者开一局带图片卡的游戏。")
-        else LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-            items(items, key = { it.key + "@" + it.at }) { im -> CachedThumb(state, im) { sel = im; err = null } }
-        }
-    }
-    sel?.let { im -> ImageActionSheet(state, im, onDismiss = { sel = null }, onChanged = { ver++ }) }
-    }
-    if (clearAll) AlertDialog(onDismissRequest = { clearAll = false }, title = { Text("清空全部配图？") },
-        text = { Text("删掉 " + items.size + " 张图（" + fmtBytes(state.gameImageCache.totalBytes()) + "）。以后需要时会重新画，要再花 Token。") },
-        confirmButton = { YButton("清空", kind = ButtonKind.DESTRUCTIVE, compact = true) { scope.launch { withContext(Dispatchers.IO) { state.gameImageCache.clear() }; ver++; clearAll = false } } },
-        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { clearAll = false } }, containerColor = c.surface, shape = RoundedCornerShape(28.dp))
-}
-
-@Composable
-fun CachedThumb(state: AppState, im: CachedImage, big: Boolean = false, onClick: () -> Unit) {
+fun CachedThumb(state: AppState, im: CachedImage, big: Boolean = false, longPress: (() -> Unit)? = null, onClick: () -> Unit) {
     val c = LocalYejian.current
     val px = with(androidx.compose.ui.platform.LocalDensity.current) { (if (big) 220.dp else 96.dp).roundToPx() }
     val bmp by produceState<ImageBitmap?>(null, im.key, im.at) { value = withContext(Dispatchers.IO) { state.gameImageCache.bytes(im.key)?.let { app.yejian.english.data.GameImageCodec.decodeForCard(it, px) } } }
     val shape = RoundedCornerShape(20.dp)
     Column(Modifier.then(if (big) Modifier.fillMaxWidth() else Modifier)
         .shadow(5.dp, shape, ambientColor = c.brown.copy(alpha = 0.16f), spotColor = c.brown.copy(alpha = 0.2f))
-        .clip(shape).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), shape).clickable(onClick = onClick).padding(8.dp),
+        .clip(shape).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), shape).combinedClickable(onLongClick = longPress, onClick = onClick).padding(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(c.track.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
             bmp?.let { Image(it, im.word, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
