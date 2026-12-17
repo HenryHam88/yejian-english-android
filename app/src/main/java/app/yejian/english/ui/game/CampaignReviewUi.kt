@@ -157,11 +157,14 @@ private fun StudyCards(state: AppState, words: List<GameWord>, initial: Int, ima
             val showEn = hide != 1 || reveal
             val showZh = hide != 2 || reveal
             val im = images[word.key]
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxSize().padding(vertical = 12.dp, horizontal = 2.dp)
+                .clip(RoundedCornerShape(26.dp)).background(LocalYejian.current.surface)
+                .verticalScroll(rememberScrollState()).padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)) {
                 if (im != null) key(im.key, im.at) {
                     BytesThumb(im.key + im.at, 196.dp, onClick = { picture(im) }) { state.gameImageCache.bytes(im.key) }
                 }
+                if (im == null) Caption(if (showEn) word.pos.ifBlank { "单词预习" } else "回想英文拼写")
                 Text(if (showEn) word.word else "••••", fontFamily = FontFamily.Serif,
                     fontSize = 30.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 if (showEn) state.dict.lookup(word.word).firstOrNull()?.phonetic?.takeIf { it.isNotBlank() }?.let { Caption(it) }

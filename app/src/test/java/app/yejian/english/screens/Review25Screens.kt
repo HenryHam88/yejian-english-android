@@ -69,6 +69,11 @@ class Review25Screens {
         render(false) { GameTab(s) }
         save("review25-map.png")
         rule.onNodeWithText("调整").performClick()
+        rule.onNodeWithText("自定义").performClick()
+        settle()
+        rule.onNode(isDialog()).captureToImage().asAndroidBitmap().let { bmp ->
+            File("../screenshots").apply { mkdirs() }.resolve("review25-difficulty.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
         rule.onNodeWithText("轻松").performClick()
         rule.onNodeWithText("保存").performClick()
         rule.onNodeWithText("开始第 1 关").performClick()
@@ -106,7 +111,8 @@ class Review25Screens {
         rule.onNodeWithText("多选").performClick()
         rule.onNodeWithText("全选结果").performClick()
         rule.onNodeWithText("已选 1 / 1").assertExists()
-        rule.onNodeWithText("删除所选").performScrollTo().performClick()
+        rule.onNodeWithText("更多").performClick()
+        rule.onNodeWithText("删除所选").performClick()
         rule.onNodeWithText("删除 1 张配图？").assertExists()
         rule.onNode(hasText("取消") and hasAnyAncestor(isDialog())).performClick()
         assertNotNull(s.gameImageCache.get(words.first().key))
@@ -118,9 +124,14 @@ class Review25Screens {
         val req = app.yejian.english.game.PlayRequest(words.take(5), GamePresets.campaign(1, 5),
             SessionMeta(SessionMeta.MODE_CAMPAIGN, "词单闯关", list.id))
         val bad = words[2]
-        val r = GameResult(123, 3, if (won) 0 else 3, 1, if (won) .75f else .428f, 33000,
+        val missed = if (won) 0 else 3
+        val correct = if (won) 5 else 3
+        val outcomes = req.words.take(if (won) 5 else 4).map {
+            WordOutcome(it.key, it.word, if (it == bad && !won) 0 else 1, if (it == bad) missed + 1 else 0)
+        }
+        val r = GameResult(123, correct, missed, 1, correct.toFloat() / (correct + missed + 1), 33000,
             if (won) 2 else 0, won, if (won) "CLEARED" else "FAILED", 3, 1,
-            listOf(bad), listOf(WordOutcome(bad.key, bad.word, 0, if (won) 1 else 4)),
+            listOf(bad), outcomes,
             mapOf(bad.key to Mistake("develp", 1)))
         s.game.recordResult(req.meta, r)
         render(dark) { GameResultsScreen(s, req, r) {} }

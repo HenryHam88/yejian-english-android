@@ -173,7 +173,7 @@ fun GalleryScreen(state: AppState) {
                 trailingIcon = { if (query.isNotEmpty()) TextButton({ query = "" }, enabled = !busy) { Text("清除") } })
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Caption(if (multi) "已选 ${chosen.size} / ${visible.size}" else "${visible.size} / ${all.size} 张 · ${fmtBytes(all.sumOf { it.bytes })}", Modifier.weight(1f))
-                TextButton({ filters = true; focus.clearFocus() }, enabled = !busy) { Text(if (filtered || order != 0) "筛选中" else "筛选排序") }
+                TextButton({ filters = true; focus.clearFocus() }, enabled = !busy) { Text(if (list != null || mastery != 0 || order != 0) "筛选中" else "筛选排序") }
                 TextButton({ if (multi) clearSelection() else { multi = true; focus.clearFocus() } }, enabled = !busy) { Text(if (multi) "取消" else "多选") }
             }
             if (busy) {
@@ -182,23 +182,31 @@ fun GalleryScreen(state: AppState) {
                     if (status.startsWith("正在重画")) TextButton({ job?.cancel() }) { Text("停止") }
                 }
             } else {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                var menu by remember(multi) { mutableStateOf(false) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (multi) {
-                        if (selected.isNotEmpty() && chosen.size == visible.size)
-                            YChip("取消全选", false) { selected = emptySet() }
-                        else YChip("全选结果", false) { selected = visible.mapTo(hashSetOf()) { it.key } }
-                        if (chosen.isEmpty()) Caption("点图片勾选", Modifier.padding(top = 12.dp))
-                    } else {
-                        YChip("导入配图包", false) { state.game.go(GameScreen.PackImport) }
-                        YChip("回收站 $recycled", false) { state.game.go(GameScreen.Recycle) }
-                    }
-                    if (chosen.isNotEmpty()) {
-                        YChip(if (multi) "导出所选" else "导出配图包", false) {
-                            export = if (multi || filtered) chosen.mapTo(hashSetOf()) { it.key } else emptySet()
+                        val full = selected.isNotEmpty() && chosen.size == visible.size
+                        YButton(if (full) "取消全选" else "全选结果", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) {
+                            selected = if (full) emptySet() else visible.mapTo(hashSetOf()) { it.key }
                         }
-                        if (canEdit) {
-                            YChip(if (multi) "重画所选" else if (filtered) "重画结果" else "重画全部", false) { ask = "重画" }
-                            YChip(if (multi) "删除所选" else if (filtered) "删除结果" else "全部清空", false) { ask = "删除" }
+                    } else {
+                        YButton("导入", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { state.game.go(GameScreen.PackImport) }
+                    }
+                    YButton(if (multi) "重画所选" else if (filtered) "重画结果" else "重画全部", Modifier.weight(1f),
+                        kind = ButtonKind.SECONDARY, compact = true, enabled = canEdit && chosen.isNotEmpty()) { ask = "重画" }
+                    Box(Modifier.weight(1f)) {
+                        YButton("更多", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, compact = true) { menu = true }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = c.surface) {
+                            DropdownMenuItem(text = { Text(if (multi) "导出所选" else if (filtered) "导出结果" else "导出配图包") },
+                                enabled = chosen.isNotEmpty(), onClick = {
+                                    menu = false
+                                    export = if (multi || filtered) chosen.mapTo(hashSetOf()) { it.key } else emptySet()
+                                })
+                            DropdownMenuItem(text = { Text("回收站 $recycled") }, onClick = {
+                                menu = false; state.game.go(GameScreen.Recycle)
+                            })
+                            DropdownMenuItem(text = { Text(if (multi) "删除所选" else if (filtered) "删除结果" else "全部清空", color = c.danger) },
+                                enabled = canEdit && chosen.isNotEmpty(), onClick = { menu = false; ask = "删除" })
                         }
                     }
                 }
