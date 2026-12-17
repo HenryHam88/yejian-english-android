@@ -4,11 +4,22 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -74,8 +85,12 @@ fun VoicePage(state: AppState, onBack: () -> Unit) {
 
     SubPage("语音", onBack, "朗读单词、例句和文章用的语音，以及语音识别。这里的服务单独保存，和「AI 模型」互不影响；可以用「从 AI 配置导入」复制一份过来。") {
         SettingsGroup("朗读") {
-            Column(Modifier.padding(16.dp)) {
-                Text("服务", style = MaterialTheme.typography.bodyLarge)
+            Column(Modifier.padding(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(Icons.Default.PlayArrow, "朗读服务", size = 40.dp); Spacer(Modifier.width(11.dp))
+                    Text("服务", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Pill("当前：" + when (service) { "system" -> "系统朗读"; "deepseek" -> "DeepSeek"; else -> "OpenAI 兼容" }, Tone.ACCENT)
+                }
                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     YChip("系统朗读", service == "system") { state.setTtsPrefs(prefs.copy(service = "system")) }
                     YChip("DeepSeek", service == "deepseek") { state.setTtsPrefs(prefs.copy(service = "deepseek", ttsServiceId = pickKind(prefs.ttsServices, "deepseek", prefs.ttsServiceId) ?: "")) }
@@ -87,7 +102,7 @@ fun VoicePage(state: AppState, onBack: () -> Unit) {
                     if (sel != null) {
                         if (service == "openai") {
                             var v by remember(prefs.openAiVoice) { mutableStateOf(prefs.openAiVoice) }
-                            OutlinedTextField(v, { v = it.take(40); state.setTtsPrefs(state.ttsPrefs.value.copy(openAiVoice = it.trim())) }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("音色") }, placeholder = { Text("alloy") }, shape = RoundedCornerShape(12.dp))
+                            OutlinedTextField(v, { v = it.take(40); state.setTtsPrefs(state.ttsPrefs.value.copy(openAiVoice = it.trim())) }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("音色") }, placeholder = { Text("alloy") }, shape = YFieldShape, colors = yFieldColors())
                         } else {
                             Text("音色", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 12.dp))
                             FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -99,27 +114,31 @@ fun VoicePage(state: AppState, onBack: () -> Unit) {
             }
         }
         SettingsGroup("语速") {
-            Column(Modifier.padding(16.dp)) {
-                Row { Text("语速", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f)); Text("%.1f×".format(prefs.speed), color = c.text2) }
-                Slider(prefs.speed, { state.setTtsPrefs(state.ttsPrefs.value.copy(speed = (it * 10).toInt() / 10f)) }, valueRange = 0.5f..2f, colors = SliderDefaults.colors(thumbColor = c.text, activeTrackColor = c.text, inactiveTrackColor = c.line))
+            Column(Modifier.padding(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(Icons.Default.Refresh, "语速", size = 40.dp); Spacer(Modifier.width(11.dp))
+                    Text("语速", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text("%.1f×".format(prefs.speed), style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif), fontWeight = FontWeight.Bold, color = c.text) }
+                Slider(prefs.speed, { state.setTtsPrefs(state.ttsPrefs.value.copy(speed = (it * 10).toInt() / 10f)) }, valueRange = 0.5f..2f, colors = ySliderColors())
                 Caption("所有服务都按这个语速播放。")
             }
         }
         Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryButton("试听一句", Modifier.weight(1f)) { state.speak("Hello! This is a short test of the voice.") }
+            PrimaryButton("试听一句", Modifier.weight(1f)) { state.speak("Hello! This is a short test of the voice.") }
             SecondaryButton(if (testing) "测试中…" else "连接测试", Modifier.weight(1f), enabled = !testing) {
                 testing = true; ttsNote = null
                 scope.launch { val r = state.testTts(); ttsNote = (if (r.ok) "连接成功：" else "连接失败：") + r.message; testing = false }
             }
         }
-        ttsNote?.let { Caption(it, Modifier.padding(top = 6.dp)) }
+        ttsNote?.let { YResultNote(it.startsWith("连接成功"), it, Modifier.padding(top = 10.dp)) }
         SettingsGroup("语音缓存") {
-            SettingsRow("已缓存", count.toString() + " 段 · 占用 " + app.yejian.english.ui.game.fmtBytes(bytes))
+            SettingsRow("已缓存", count.toString() + " 段 · 占用 " + app.yejian.english.ui.game.fmtBytes(bytes), Icons.Default.DateRange,
+                trailing = { Pill(count.toString() + " 段", if (count > 0) Tone.ACCENT else Tone.NEUTRAL) })
             if (confirmClear) {
                 Column(Modifier.padding(16.dp)) {
                     Caption("清空后，以后朗读会重新合成。")
                     FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SecondaryButton("确认清空") { state.ttsCache.clear(); ver++; confirmClear = false }
+                        YButton("确认清空", kind = ButtonKind.DESTRUCTIVE, compact = true) { state.ttsCache.clear(); ver++; confirmClear = false }
                         SecondaryButton("取消") { confirmClear = false }
                     }
                 }
@@ -165,8 +184,12 @@ fun VoicePage(state: AppState, onBack: () -> Unit) {
         LaunchedEffect(recording) { while (recording) { kotlinx.coroutines.delay(250); recSec = recorder.seconds.toInt(); if (!recorder.isRunning) stopAndRecognize() } }
 
         SettingsGroup("语音识别") {
-            Column(Modifier.padding(16.dp)) {
-                Text("服务", style = MaterialTheme.typography.bodyLarge)
+            Column(Modifier.padding(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(Icons.Default.Search, "语音识别服务", size = 40.dp); Spacer(Modifier.width(11.dp))
+                    Text("服务", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Pill("当前：" + when (prefs.asrService) { "system" -> "系统识别"; "deepseek" -> "DeepSeek"; else -> "OpenAI 兼容" }, Tone.ACCENT)
+                }
                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     YChip("系统识别", prefs.asrService == "system") { state.setTtsPrefs(prefs.copy(asrService = "system")) }
                     YChip("DeepSeek", prefs.asrService == "deepseek") { ensureAsr("deepseek"); val p = state.ttsPrefs.value; state.setTtsPrefs(p.copy(asrService = "deepseek", asrServiceId = pickKind(p.asrServices, "deepseek", p.asrServiceId) ?: "")) }
@@ -176,11 +199,19 @@ fun VoicePage(state: AppState, onBack: () -> Unit) {
                     VoiceServiceList(state, forAsr = true, kind = prefs.asrService)
                     Caption("录音格式：16kHz 单声道 16 位 WAV，最长 120 秒、最大 8 MB。", Modifier.padding(top = 6.dp))
                 }
-                Spacer(Modifier.height(10.dp))
-                SecondaryButton(when { recording -> "停止并识别（" + recSec + " 秒）"; recognizing -> "识别中…"; else -> "录一句试试" }, Modifier.fillMaxWidth(), enabled = !recognizing) {
-                    if (recording) stopAndRecognize() else tryStart()
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(999.dp))
+                    .background(if (recording) c.clay else c.hero)
+                    .clickable(enabled = !recognizing, role = Role.Button) { if (recording) stopAndRecognize() else tryStart() }
+                    .padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    if (recognizing) CircularProgressIndicator(Modifier.size(17.dp), color = c.onHero, strokeWidth = 2.dp)
+                    else Box(Modifier.size(12.dp).clip(CircleShape).background(c.onHero))
+                    Spacer(Modifier.width(9.dp))
+                    Text(when { recording -> "停止并识别（" + recSec + " 秒）"; recognizing -> "识别中…"; else -> "录一句试试" },
+                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = c.onHero)
                 }
-                asrNote?.let { Caption(it, Modifier.padding(top = 6.dp)) }
+                asrNote?.let { YResultNote(it.contains("识别结果") && !it.contains("识别失败"), it, Modifier.padding(top = 10.dp)) }
             }
         }
         Spacer(Modifier.height(32.dp))
@@ -200,7 +231,10 @@ private fun VoiceServiceList(state: AppState, forAsr: Boolean, kind: String) {
         val p = state.ttsPrefs.value
         state.setTtsPrefs(if (forAsr) p.copy(asrServices = newAll, asrServiceId = newSel) else p.copy(ttsServices = newAll, ttsServiceId = newSel))
     }
-    Text("服务商", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 14.dp))
+    Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("服务商", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        if (list.isNotEmpty()) Pill("已添加 " + list.size + " 个", Tone.NEUTRAL)
+    }
     if (list.isEmpty()) Caption("还没有" + (if (kind == "deepseek") " DeepSeek " else " OpenAI 兼容的 ") + "服务，点下面「添加」或「从 AI 配置导入」。", Modifier.padding(top = 4.dp))
     FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         list.forEach { v -> YChip(v.name, v.id == selId) { save(all, v.id) } }
@@ -211,11 +245,11 @@ private fun VoiceServiceList(state: AppState, forAsr: Boolean, kind: String) {
         var key by remember(sel.id) { mutableStateOf("") }
         var model by remember(sel.id) { mutableStateOf(sel.model) }
         var keySet by remember(sel.id, sel.baseUrl) { mutableStateOf(state.voiceKey(sel).isNotBlank()) }
-        OutlinedTextField(url, { url = it.take(200); save(all.map { v -> if (v.id == sel.id) v.copy(baseUrl = it.trim()) else v }, selId) }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("接口地址") }, shape = RoundedCornerShape(12.dp))
+        OutlinedTextField(url, { url = it.take(200); save(all.map { v -> if (v.id == sel.id) v.copy(baseUrl = it.trim()) else v }, selId) }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, label = { Text("接口地址") }, shape = YFieldShape, colors = yFieldColors())
         OutlinedTextField(key, { key = it.take(300); state.setVoiceKey(sel, it); keySet = it.isNotBlank() }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
-            label = { Text(if (keySet) "密钥（已保存，输入可替换）" else "密钥") }, visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(12.dp))
+            label = { Text(if (keySet) "密钥（已保存，输入可替换）" else "密钥") }, visualTransformation = PasswordVisualTransformation(), shape = YFieldShape, colors = yFieldColors())
         if (!sel.deepseek) OutlinedTextField(model, { model = it.take(60); save(all.map { v -> if (v.id == sel.id) v.copy(model = it.trim()) else v }, selId) }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true,
-            label = { Text("模型") }, placeholder = { Text(if (forAsr) "whisper-1" else "tts-1") }, shape = RoundedCornerShape(12.dp))
+            label = { Text("模型") }, placeholder = { Text(if (forAsr) "whisper-1" else "tts-1") }, shape = YFieldShape, colors = yFieldColors())
         if (forAsr) {
             var note by remember(sel.id) { mutableStateOf<String?>(null) }
             var busy by remember { mutableStateOf(false) }
@@ -227,7 +261,7 @@ private fun VoiceServiceList(state: AppState, forAsr: Boolean, kind: String) {
                     note = r.fold({ "连接成功：服务已响应" }, { "连接失败：" + (it.message ?: "") }); busy = false
                 }
             }
-            note?.let { Caption(it, Modifier.padding(top = 4.dp)) }
+            note?.let { YResultNote(it.startsWith("连接成功"), it, Modifier.padding(top = 8.dp)) }
         }
     }
     var importOpen by remember { mutableStateOf(false) }
@@ -237,10 +271,11 @@ private fun VoiceServiceList(state: AppState, forAsr: Boolean, kind: String) {
             save(all + v, v.id)
         }
         SecondaryButton("从 AI 配置导入") { importOpen = !importOpen }
-        if (sel != null) SecondaryButton("删除") { state.setVoiceKey(sel, ""); save(all.filter { it.id != sel.id }, "") }
+        if (sel != null) YButton("删除", kind = ButtonKind.DESTRUCTIVE, compact = true) { state.setVoiceKey(sel, ""); save(all.filter { it.id != sel.id }, "") }
     }
     if (importOpen) {
         val src = state.aiBook.providers.filter { TtsRequest.isDeepSeek(it.kind, it.baseUrl) == (kind == "deepseek") }
+        Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(20.dp)).background(c.raised).border(1.dp, c.line, RoundedCornerShape(20.dp)).padding(14.dp)) {
         Caption("选一个「AI 模型」里的服务商，复制它的地址和密钥作为独立的一份：", Modifier.padding(top = 6.dp))
         if (src.isEmpty()) Caption("「AI 模型」里没有这类服务商。")
         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -249,6 +284,7 @@ private fun VoiceServiceList(state: AppState, forAsr: Boolean, kind: String) {
                 state.setVoiceKey(v, state.providerKey(p.id))
                 save(all + v, v.id); importOpen = false
             } }
+        }
         }
     }
 }

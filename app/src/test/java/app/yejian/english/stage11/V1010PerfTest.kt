@@ -69,11 +69,11 @@ class V1010PerfTest {
         for (f in ReadFilter.entries) {
             val old = buildAnnotatedString { p.segments.forEachIndexed { i, s -> if (i > 0) append(" "); val b = length; append(s.text)
                 Tokenizer.tokens(s.text).forEach { t -> val ws = wb.effective(t.text, emptyMap()); val marked = ws == WordStatus.MARKED_UNKNOWN
-                    val styleT = when (f) { ReadFilter.ALL -> if (marked) SpanStyle(background = c.selection) else null
-                        ReadFilter.HIDE_FAMILIAR -> if (ws == WordStatus.KNOWN) SpanStyle(color = c.text.copy(alpha = 0.30f)) else if (marked) SpanStyle(background = c.selection) else null
-                        ReadFilter.MARKED_ONLY -> if (marked) SpanStyle(background = c.selection, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) else SpanStyle(color = c.text.copy(alpha = 0.42f)) }
+                    val styleT = when (f) { ReadFilter.ALL -> if (marked) SpanStyle(background = c.goldSoft, textDecoration = TextDecoration.Underline) else null
+                        ReadFilter.HIDE_FAMILIAR -> if (ws == WordStatus.KNOWN) SpanStyle(color = c.text.copy(alpha = 0.30f)) else if (marked) SpanStyle(background = c.goldSoft, textDecoration = TextDecoration.Underline) else null
+                        ReadFilter.MARKED_ONLY -> if (marked) SpanStyle(background = c.goldSoft, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, textDecoration = TextDecoration.Underline) else SpanStyle(color = c.text.copy(alpha = 0.42f)) }
                     if (styleT != null) addStyle(styleT, b + t.start, b + t.end) }
-                if (s.id == sel.first) addStyle(SpanStyle(background = c.selection, textDecoration = TextDecoration.Underline), b + sel.second, b + sel.third) } }
+                if (s.id == sel.first) addStyle(SpanStyle(background = c.selection, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, textDecoration = TextDecoration.Underline), b + sel.second, b + sel.third) } }
             val now = pl.annotated(st, f, c, sel)
             assertEquals(old.text, now.text); assertEquals(old.spanStyles.toSet(), now.spanStyles.toSet(), "filter $f")
         }

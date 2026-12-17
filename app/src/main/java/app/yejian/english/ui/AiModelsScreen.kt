@@ -39,6 +39,37 @@ import androidx.compose.runtime.rememberCoroutineScope
  * 「AI 模型」：与 ai-flashcards 的 AI 模型页同一流程——
  * 添加服务商（预设一键填地址）→ 填密钥 → 拉取 / 手动添加模型 → 给每个功能选模型（可跟随通用文本）→ 认识的模型才显示思考强度。
  */
+/** 奶油大圆角输入框（18dp）：奶油底、line 边框、聚焦深绿。同包各配置页共用。 */
+val YFieldShape = RoundedCornerShape(18.dp)
+
+@Composable
+fun yFieldColors(): TextFieldColors {
+    val c = LocalYejian.current
+    return OutlinedTextFieldDefaults.colors(
+        focusedTextColor = c.text, unfocusedTextColor = c.text, disabledTextColor = c.text2,
+        focusedContainerColor = c.raised, unfocusedContainerColor = c.raised, disabledContainerColor = c.track,
+        cursorColor = c.hero, focusedBorderColor = c.hero, unfocusedBorderColor = c.line, disabledBorderColor = c.line,
+        focusedLabelColor = c.sage, unfocusedLabelColor = c.text2, disabledLabelColor = c.text2,
+        focusedPlaceholderColor = c.text2.copy(alpha = 0.65f), unfocusedPlaceholderColor = c.text2.copy(alpha = 0.65f),
+        focusedLeadingIconColor = c.sage, unfocusedLeadingIconColor = c.text2,
+        focusedTrailingIconColor = c.text2, unfocusedTrailingIconColor = c.text2,
+    )
+}
+
+/** 结果提示条：成功 sageSoft、失败 roseSoft（真实结果文案原样传入）。 */
+@Composable
+fun YResultNote(ok: Boolean, text: String, modifier: Modifier = Modifier) {
+    val c = LocalYejian.current
+    val shape = RoundedCornerShape(18.dp)
+    Row(modifier.fillMaxWidth().clip(shape).background(if (ok) c.sageSoft else c.roseSoft)
+        .border(1.dp, (if (ok) c.sage else c.warn).copy(alpha = 0.45f), shape).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.Top) {
+        Icon(if (ok) Icons.Default.CheckCircle else Icons.Default.Warning, null, Modifier.size(17.dp).padding(top = 1.dp), tint = connColor(ok))
+        Spacer(Modifier.width(7.dp))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = c.text)
+    }
+}
+
 @Composable
 fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
     val c = LocalYejian.current
@@ -58,12 +89,13 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
 
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onBack, Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-            Text("AI 模型", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            IconActionButton(Icons.AutoMirrored.Filled.ArrowBack, "返回", onClick = onBack)
+            Text("AI 模型", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             HelpTooltipIcon("密钥只存在本机 Keystore，不进备份、不进日志。请求体只发标准字段（model、messages 等）；思考强度只在你选过档位、且模型支持时才会发送。", "关于 AI 模型")
         }
         Caption("先添加服务商、填写密钥，再点「拉取模型」。然后给通用文本、视觉、生图各自选一个模型。视觉可以跟随通用文本模型；联网在下方「AI 联网」里设置搜索服务。文档解析（OCR）在 设置 → 文档解析 / OCR。")
-        Spacer(Modifier.height(12.dp))
+        SectionHeader("服务商")
+        if (providers.isEmpty()) YCard { EmptyState(Icons.Default.Build, "还没有服务商", "点下面「添加服务商」，选一个预设填好地址，再填写密钥拉取模型。") }
         providers.forEach { p ->
             ProviderCard(state, p, fetching.contains(p.id),
                 onRename = { renaming = p }, onDelete = { deleting = p },
@@ -76,9 +108,8 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
             Spacer(Modifier.height(12.dp))
         }
         YButton("添加服务商", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = Icons.Default.Add) { adding = true }
-        toast?.let { Caption(it, Modifier.padding(top = 8.dp)) }
-        Spacer(Modifier.height(20.dp))
-
+        toast?.let { YResultNote(true, it, Modifier.padding(top = 10.dp)) }
+        SectionHeader("各功能用的模型")
         AiUse.visible.forEach { u ->
             if (u == AiUse.TTS) { VoiceSummaryRow(state); return@forEach }
             UseRow(state, u, v, onPick = { picking = u })
@@ -102,9 +133,9 @@ fun AiModelsScreen(state: AppState, onBack: () -> Unit) {
         if (preset.kind == "custom") naming = preset else { book.addPreset(preset); state.saveAiBook() } }
     naming?.let { preset -> NameDialog("添加服务商", "", { naming = null }) { name -> naming = null; book.addPreset(preset, name = name); state.saveAiBook() } }
     renaming?.let { p -> NameDialog("重命名服务商", p.name, { renaming = null }) { name -> renaming = null; book.renameProvider(p.id, name); state.saveAiBook() } }
-    deleting?.let { p -> AlertDialog({ deleting = null }, containerColor = c.surface, title = { Text("删除这个服务商？") },
+    deleting?.let { p -> AlertDialog({ deleting = null }, containerColor = c.surface, shape = RoundedCornerShape(28.dp), titleContentColor = c.text, textContentColor = c.text2, title = { Text("删除这个服务商？") },
         text = { Text("密钥会一起从本机去掉。正在用它的功能会改回跟随通用文本模型。") },
-        confirmButton = { TextButton({ deleting = null; state.vault.remove(p.keyRef); book.removeProvider(p.id); state.saveAiBook() }, Modifier.heightIn(min = 48.dp)) { Text("删除", color = c.warn) } },
+        confirmButton = { TextButton({ deleting = null; state.vault.remove(p.keyRef); book.removeProvider(p.id); state.saveAiBook() }, Modifier.heightIn(min = 48.dp)) { Text("删除", color = c.danger, fontWeight = FontWeight.SemiBold) } },
         dismissButton = { TextButton({ deleting = null }, Modifier.heightIn(min = 48.dp)) { Text("取消", color = c.text2) } }) }
     managing?.let { pid -> ModelListSheet(state, pid, v, { managing = null }, onEdit = { m -> editing = pid to m }, onAdd = { editing = pid to null }) }
     editing?.let { (pid, m) -> ModelEditDialog(state, pid, m, { editing = null }) }
@@ -117,12 +148,16 @@ private fun ProviderCard(state: AppState, p: AiProvider, fetching: Boolean, onRe
     val preset = ProviderPreset.of(p.kind)
     YCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Default.Build, p.name); Spacer(Modifier.width(12.dp))
             Row(Modifier.weight(1f).clickable(onClick = onRename).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(p.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold); Spacer(Modifier.width(6.dp))
                 Icon(Icons.Default.Edit, "重命名", Modifier.size(16.dp), tint = c.text2)
             }
+            Pill(when { state.providerKey(p.id).isNotBlank() -> "已填密钥"; preset.keyOptional -> "密钥可留空"; else -> "未填密钥" },
+                when { state.providerKey(p.id).isNotBlank() -> Tone.STRONG; preset.keyOptional -> Tone.ACCENT; else -> Tone.WARN })
             IconActionButton(Icons.Default.Delete, "删除服务商", tint = c.text2, onClick = onDelete)
         }
+        Spacer(Modifier.height(10.dp))
         state.providerTests[p.id]?.let { Box(Modifier.padding(bottom = 8.dp)) { ConnPill(it) } }
         if (p.kind == "custom" || p.baseUrl != preset.baseUrl || preset.baseUrl.isEmpty()) {
             SettingsTextField("接口地址", p.baseUrl, p.id, if (preset.baseUrl.isEmpty()) "https://…/v1" else preset.baseUrl) { state.setProviderBaseUrl(p.id, it) }
@@ -133,14 +168,13 @@ private fun ProviderCard(state: AppState, p: AiProvider, fetching: Boolean, onRe
             YButton(if (fetching) "正在拉取…" else "拉取模型", Modifier.weight(1f), kind = ButtonKind.SECONDARY, enabled = !fetching, icon = Icons.Default.Refresh, onClick = onFetch)
             YButton("手动添加", kind = ButtonKind.SECONDARY, icon = Icons.Default.Edit, compact = true, onClick = onManual)
         }
-        state.providerFetch[p.id]?.let { f -> Row(Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.Top) {
-            Icon(if (f.ok) Icons.Default.CheckCircle else Icons.Default.Warning, null, Modifier.size(16.dp), tint = connColor(f.ok)); Spacer(Modifier.width(6.dp))
-            Text(f.message + (f.latencyMs?.let { " · " + it + " ms" } ?: ""), style = MaterialTheme.typography.bodySmall, color = connColor(f.ok)) } }
+        state.providerFetch[p.id]?.let { f -> YResultNote(f.ok, f.message + (f.latencyMs?.let { " · " + it + " ms" } ?: ""), Modifier.padding(top = 10.dp)) }
         Spacer(Modifier.height(8.dp))
         ConnTestRow("测试连接", state.providerTests[p.id], { r -> if (r == null) state.providerTests.remove(p.id) else state.providerTests[p.id] = r }) { state.testProvider(p.id) }
         if (p.models.isNotEmpty()) Row(Modifier.fillMaxWidth().clickable(onClick = onManage).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("已有 " + p.models.size + " 个模型", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.weight(1f))
-            Text("管理模型", style = MaterialTheme.typography.bodySmall, color = c.text, fontWeight = FontWeight.SemiBold)
+            Pill(p.models.size.toString() + " 个", Tone.ACCENT); Spacer(Modifier.width(8.dp))
+            Text("管理模型", style = MaterialTheme.typography.bodySmall, color = c.sage, fontWeight = FontWeight.SemiBold)
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = c.text)
         }
     }
@@ -154,7 +188,7 @@ fun KeyField(label: String, saved: String, hint: String, key: Any, onSave: (Stri
     var obscure by remember(key) { mutableStateOf(true) }
     OutlinedTextField(text, { text = it; onSave(it) }, label = { Text(label) }, placeholder = { Text(hint) }, singleLine = true,
         visualTransformation = if (obscure) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), shape = YFieldShape, colors = yFieldColors(),
         trailingIcon = { IconButton({ obscure = !obscure }) { Icon(if (obscure) YIcons.Visibility else YIcons.VisibilityOff, if (obscure) "显示密钥" else "隐藏密钥", Modifier.size(20.dp), tint = c.text2) } })
 }
 
@@ -163,23 +197,20 @@ fun KeyField(label: String, saved: String, hint: String, key: Any, onSave: (Stri
 fun SettingsTextField(label: String, value: String, key: Any, hint: String? = null, onChange: (String) -> Unit) {
     var text by remember(key) { mutableStateOf(value) }
     OutlinedTextField(text, { text = it; onChange(it) }, label = { Text(label) }, placeholder = hint?.let { h -> { Text(h) } }, singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), shape = YFieldShape, colors = yFieldColors())
 }
 
 /** 成功用绿色、失败用红色（暖色调里压低饱和度）。 */
 @Composable
 fun connColor(ok: Boolean): androidx.compose.ui.graphics.Color {
     val c = LocalYejian.current
-    val dark = c.bg.red < 0.5f
-    return if (ok) (if (dark) androidx.compose.ui.graphics.Color(0xFF7BC99A) else androidx.compose.ui.graphics.Color(0xFF2F7D4E)) else c.danger
+    return if (ok) c.sage else c.danger
 }
 
 /** 状态胶囊（服务商标题旁）：「连接正常 · 320ms」/「连接失败 · 401」。 */
 @Composable
 fun ConnPill(r: ConnResult) {
-    val col = connColor(r.ok)
-    Text(r.pill, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = col, maxLines = 1,
-        modifier = Modifier.background(col.copy(alpha = 0.10f), RoundedCornerShape(50)).border(1.dp, col.copy(alpha = 0.45f), RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 3.dp))
+    Pill(r.pill, if (r.ok) Tone.STRONG else Tone.WARN)
 }
 
 /** ham 式结果横幅：成功显示模型与用时；失败显示归一化分类（含状态码）、说明、脱敏详情和「复制脱敏诊断」。 */
@@ -189,8 +220,8 @@ fun ConnResultBanner(r: ConnResult, project: String) {
     val clip = LocalClipboardManager.current
     val col = connColor(r.ok)
     var copied by remember(r) { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp).background(col.copy(alpha = 0.07f), shape).border(1.dp, col.copy(alpha = 0.40f), shape).padding(12.dp)) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp).clip(shape).background(if (r.ok) c.sageSoft else c.roseSoft).border(1.dp, col.copy(alpha = 0.45f), shape).padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(if (r.ok) Icons.Default.CheckCircle else Icons.Default.Warning, null, Modifier.size(18.dp), tint = col)
             Spacer(Modifier.width(6.dp))
@@ -220,16 +251,16 @@ fun ConnTestRow(label: String, result: ConnResult?, onResult: (ConnResult?) -> U
     val c = LocalYejian.current
     val scope = rememberCoroutineScope()
     var running by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(999.dp)
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(c.surface).border(1.dp, c.line, shape)
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(shape).background(if (running) c.hero.copy(alpha = 0.72f) else c.hero).border(1.dp, c.hero, shape)
             .clickable(enabled = !running) { running = true; onResult(null)
                 scope.launch { val r = runCatching { run() }.getOrElse { ConnTest.network(it) }; onResult(r); running = false } }
             .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            if (running) CircularProgressIndicator(Modifier.size(16.dp), color = c.text, strokeWidth = 2.dp)
-            else Icon(YIcons.NetworkCheck, null, Modifier.size(18.dp), tint = c.text)
+            if (running) CircularProgressIndicator(Modifier.size(16.dp), color = c.onHero, strokeWidth = 2.dp)
+            else Icon(YIcons.NetworkCheck, null, Modifier.size(18.dp), tint = c.onHero)
             Spacer(Modifier.width(8.dp))
-            Text(if (running) "正在测试…" else label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = c.text)
+            Text(if (running) "正在测试…" else label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = c.onHero)
         }
         if (running && label == "测试生图") Text("生图较慢，最多等 3 分钟", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 6.dp).align(Alignment.CenterHorizontally))
         result?.let { ConnResultBanner(it, label) }
@@ -246,8 +277,16 @@ private fun UseRow(state: AppState, u: AiUse, v: Int, onPick: () -> Unit) {
     val label = if (r.follow) "跟随通用文本模型（" + shown.ifEmpty { "未选" } + "）" else if (r.model.isEmpty()) "还没选模型" else shown
     val spec = if (u == AiUse.IMAGE || u == AiUse.TTS) null else Reasoning.of(r.kind, r.model)
     YCard {
-        Text(u.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text(u.intro, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(when (u) { AiUse.TEXT -> Icons.Default.Edit; AiUse.TRANSLATE_CHECK -> Icons.Default.CheckCircle; AiUse.VISION -> Icons.Default.Search; AiUse.IMAGE -> Icons.Default.Star; else -> Icons.Default.Share }, u.title)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(u.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(u.intro, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 2.dp))
+            }
+            Pill(if (r.model.isNotEmpty()) "已选模型" else "未选模型", if (r.model.isNotEmpty()) Tone.STRONG else Tone.ACCENT)
+        }
+        Spacer(Modifier.height(12.dp))
         YCard(onClick = onPick, padding = 12.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -269,12 +308,12 @@ private fun UseRow(state: AppState, u: AiUse, v: Int, onPick: () -> Unit) {
         if (provider != null && r.model.isNotEmpty()) {
             var open by remember { mutableStateOf(false) }
             val n = book.concurrencyOf(provider.id, r.model)
-            Row(Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(Radii.control)).border(1.dp, c.line, RoundedCornerShape(Radii.control)).clickable { open = !open }.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(Radii.control)).background(c.raised).border(1.dp, c.line, RoundedCornerShape(Radii.control)).clickable { open = !open }.heightIn(min = 52.dp).padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("并发", style = MaterialTheme.typography.bodyMedium, color = c.text2); Spacer(Modifier.width(10.dp))
-                Text(n.toString(), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                Text(n.toString(), style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif), fontWeight = FontWeight.Bold, color = c.text)
                 Text(if (r.follow) "  与通用文本模型共用" else "  1–1000", style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.weight(1f))
-                Text(if (open) "收起" else "调整", style = MaterialTheme.typography.bodyMedium, color = c.text2)
+                Text(if (open) "收起" else "调整", style = MaterialTheme.typography.bodyMedium, color = c.sage, fontWeight = FontWeight.SemiBold)
             }
             if (open) Box(Modifier.padding(top = 8.dp)) { ConcurrencyEditor(n) { book.setConcurrency(provider.id, r.model, it); state.saveAiBook() } }
         }
@@ -287,11 +326,12 @@ private fun UseRow(state: AppState, u: AiUse, v: Int, onPick: () -> Unit) {
 @Composable
 private fun PresetSheet(onDismiss: () -> Unit, onPick: (ProviderPreset) -> Unit) {
     val c = LocalYejian.current
-    ModalBottomSheet(onDismiss, containerColor = c.surface) {
+    ModalBottomSheet(onDismiss, containerColor = c.surface, shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState())) {
             SheetTitle("添加服务商", "点一下就会填好接口地址，然后只要填写密钥、拉取模型。")
             ProviderPreset.all.forEach { p ->
-                Row(Modifier.fillMaxWidth().clickable { onPick(p) }.heightIn(min = 56.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().clickable { onPick(p) }.heightIn(min = 60.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconBadge(Icons.Default.Build, p.name, size = 40.dp); Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) { Text(p.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                         Text(if (p.kind == "custom") "自己填写接口地址" else p.baseUrl, style = MaterialTheme.typography.bodySmall, color = c.text2) }
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2)
@@ -306,9 +346,9 @@ private fun PresetSheet(onDismiss: () -> Unit, onPick: (ProviderPreset) -> Unit)
 private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
     val c = LocalYejian.current
     var name by remember { mutableStateOf(initial) }
-    AlertDialog(onDismiss, containerColor = c.surface, title = { Text(title) },
-        text = { OutlinedTextField(name, { name = it }, label = { Text("名称") }, placeholder = { Text("例如 火山引擎、公司接口") }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
-        confirmButton = { TextButton({ onOk(name) }, Modifier.heightIn(min = 48.dp), enabled = name.isNotBlank()) { Text(if (initial.isEmpty()) "添加" else "保存", color = c.text) } },
+    AlertDialog(onDismiss, containerColor = c.surface, shape = RoundedCornerShape(28.dp), titleContentColor = c.text, textContentColor = c.text2, title = { Text(title) },
+        text = { OutlinedTextField(name, { name = it }, label = { Text("名称") }, placeholder = { Text("例如 火山引擎、公司接口") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = YFieldShape, colors = yFieldColors()) },
+        confirmButton = { TextButton({ onOk(name) }, Modifier.heightIn(min = 48.dp), enabled = name.isNotBlank()) { Text(if (initial.isEmpty()) "添加" else "保存", color = c.sage, fontWeight = FontWeight.SemiBold) } },
         dismissButton = { TextButton(onDismiss, Modifier.heightIn(min = 48.dp)) { Text("取消", color = c.text2) } })
 }
 
@@ -320,13 +360,14 @@ private fun ModelListSheet(state: AppState, providerId: String, v: Int, onDismis
     var q by remember { mutableStateOf("") }
     val key = q.trim().lowercase()
     val list = p.models.filter { key.isEmpty() || it.lowercase().contains(key) || p.labelOf(it).lowercase().contains(key) }
-    ModalBottomSheet(onDismiss, containerColor = c.surface) {
+    ModalBottomSheet(onDismiss, containerColor = c.surface, shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             SheetTitle(p.name + " 的模型", "点一个模型可以起名字、测试能不能用，或者删掉。")
-            if (p.models.size > 8) OutlinedTextField(q, { q = it }, placeholder = { Text("搜索模型") }, leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+            if (p.models.size > 8) OutlinedTextField(q, { q = it }, placeholder = { Text("搜索模型") }, leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), shape = YFieldShape, colors = yFieldColors())
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
                 items(list) { m ->
-                    Row(Modifier.fillMaxWidth().clickable { onEdit(m) }.heightIn(min = 52.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clickable { onEdit(m) }.heightIn(min = 56.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconBadge(Icons.Default.Star, m, size = 38.dp); Spacer(Modifier.width(11.dp))
                         Column(Modifier.weight(1f)) { Text(p.labelOf(m), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                             if (p.labelOf(m) != m) Text(m, style = MaterialTheme.typography.bodySmall, color = c.text2) }
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2)
@@ -334,7 +375,7 @@ private fun ModelListSheet(state: AppState, providerId: String, v: Int, onDismis
                     GroupDivider()
                 }
             }
-            if (list.isEmpty()) Caption("没有找到。", Modifier.padding(16.dp))
+            if (list.isEmpty()) EmptyState(Icons.Default.Search, "没有找到。", "换个关键词试试，或点下面「添加模型」手动添加。")
             Spacer(Modifier.height(8.dp))
             YButton("添加模型", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = Icons.Default.Add, onClick = onAdd)
         }
@@ -347,16 +388,16 @@ private fun ModelEditDialog(state: AppState, providerId: String, modelId: String
     val p = state.aiBook.providerById(providerId) ?: return
     var id by remember { mutableStateOf(modelId.orEmpty()) }
     var nick by remember { mutableStateOf(modelId?.let { p.modelNames[it] }.orEmpty()) }
-    AlertDialog(onDismiss, containerColor = c.surface, title = { Text(if (modelId == null) "添加模型" else "编辑模型") },
+    AlertDialog(onDismiss, containerColor = c.surface, shape = RoundedCornerShape(28.dp), titleContentColor = c.text, textContentColor = c.text2, title = { Text(if (modelId == null) "添加模型" else "编辑模型") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(id, { id = it }, label = { Text("模型 ID") }, placeholder = { Text("例如 deepseek-flash") }, singleLine = true, enabled = modelId == null, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(nick, { nick = it }, label = { Text("昵称（可不填）") }, placeholder = { Text("例如 我的 DeepSeek") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(id, { id = it }, label = { Text("模型 ID") }, placeholder = { Text("例如 deepseek-flash") }, singleLine = true, enabled = modelId == null, modifier = Modifier.fillMaxWidth(), shape = YFieldShape, colors = yFieldColors())
+            OutlinedTextField(nick, { nick = it }, label = { Text("昵称（可不填）") }, placeholder = { Text("例如 我的 DeepSeek") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = YFieldShape, colors = yFieldColors())
             if (id.isNotBlank()) ConnTestRow("测试能不能用", resetKey = id) { state.testModel(providerId, id.trim()) }
             if (id.isNotBlank()) { var cc by remember(id) { mutableStateOf(state.aiBook.concurrencyOf(providerId, id.trim())) }
                 ConcurrencyEditor(cc) { cc = it; state.aiBook.setConcurrency(providerId, id.trim(), it); state.saveAiBook() } }
-            if (modelId != null) YButton("删除这个模型", Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = Icons.Default.Delete) { state.aiBook.removeModel(providerId, modelId); state.saveAiBook(); onDismiss() }
+            if (modelId != null) YButton("删除这个模型", Modifier.fillMaxWidth(), kind = ButtonKind.DESTRUCTIVE, icon = Icons.Default.Delete) { state.aiBook.removeModel(providerId, modelId); state.saveAiBook(); onDismiss() }
         } },
-        confirmButton = { TextButton({ state.aiBook.addModel(providerId, id, nick); state.saveAiBook(); onDismiss() }, Modifier.heightIn(min = 48.dp), enabled = id.isNotBlank()) { Text(if (modelId == null) "添加" else "保存", color = c.text) } },
+        confirmButton = { TextButton({ state.aiBook.addModel(providerId, id, nick); state.saveAiBook(); onDismiss() }, Modifier.heightIn(min = 48.dp), enabled = id.isNotBlank()) { Text(if (modelId == null) "添加" else "保存", color = c.sage, fontWeight = FontWeight.SemiBold) } },
         dismissButton = { TextButton(onDismiss, Modifier.heightIn(min = 48.dp)) { Text("取消", color = c.text2) } })
 }
 
@@ -366,19 +407,21 @@ private fun ModelEditDialog(state: AppState, providerId: String, modelId: String
 fun ModelPickerSheet(state: AppState, u: AiUse, onDismiss: () -> Unit, onPick: (ModelChoice) -> Unit) {
     val c = LocalYejian.current
     val groups = state.aiBook.providers.filter { it.models.isNotEmpty() }
-    ModalBottomSheet(onDismiss, containerColor = c.surface) {
+    ModalBottomSheet(onDismiss, containerColor = c.surface, shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)) {
         LazyColumn(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             item { SheetTitle("选择模型 · " + u.title, if (groups.isEmpty()) "请先在上面的服务商里拉取或手动添加模型。" else "只显示已经拉取或手动添加过的模型。") }
-            if (u.canFollow) item { Row(Modifier.fillMaxWidth().clickable { onPick(ModelChoice()) }.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (u.canFollow) item { Row(Modifier.fillMaxWidth().clickable { onPick(ModelChoice()) }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(Icons.Default.Refresh, "跟随通用文本模型", size = 38.dp); Spacer(Modifier.width(11.dp))
                 Text("跟随通用文本模型", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold) }; GroupDivider() }
             groups.forEach { p ->
-                item { Text(p.name, style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)) }
+                item { SectionHeader(p.name) }
                 items(p.models) { m ->
-                    Row(Modifier.fillMaxWidth().clickable { onPick(ModelChoice(p.id, m)) }.heightIn(min = 52.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clickable { onPick(ModelChoice(p.id, m)) }.heightIn(min = 56.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconBadge(Icons.Default.Star, m, size = 38.dp); Spacer(Modifier.width(11.dp))
                         Column(Modifier.weight(1f)) { Text(p.labelOf(m), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
                             if (p.labelOf(m) != m) Text(m, style = MaterialTheme.typography.bodySmall, color = c.text2) }
                         val cur = state.aiBook.assignment(u)
-                        if (cur.providerId == p.id && cur.modelId == m) Icon(Icons.Default.Check, "当前", tint = c.text)
+                        if (cur.providerId == p.id && cur.modelId == m) Pill("当前", Tone.STRONG)
                     }
                     GroupDivider()
                 }
@@ -397,18 +440,18 @@ private fun WebGroup(state: AppState, v: Int, onChange: () -> Unit) {
     val mode = remember(v) { book.webMode }
     @Composable fun modeCard(m: String, title: String, sub: String, modifier: Modifier) {
         val sel = on && mode == m
-        Column(modifier.heightIn(min = 64.dp).background(if (sel) c.text else c.surface, RoundedCornerShape(Radii.control)).border(1.dp, if (sel) c.text else c.line, RoundedCornerShape(Radii.control)).clickable(enabled = on) { book.setWebMode(m); onChange() }.padding(horizontal = 12.dp, vertical = 10.dp),
+        Column(modifier.heightIn(min = 68.dp).clip(RoundedCornerShape(22.dp)).background(if (sel) c.hero else c.surface).border(1.dp, if (sel) c.hero else c.line, RoundedCornerShape(22.dp)).clickable(enabled = on) { book.setWebMode(m); onChange() }.padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Text(title, fontWeight = FontWeight.Bold, color = if (sel) c.bg else c.text)
-            Text(sub, style = MaterialTheme.typography.labelSmall, color = if (sel) c.bg else c.text2)
+            Text(title, fontWeight = FontWeight.Bold, color = if (sel) c.onHero else c.text)
+            Text(sub, style = MaterialTheme.typography.labelSmall, color = if (sel) c.heroMuted else c.text2)
         }
     }
     SettingsGroup("AI 联网") {
         SettingsRow("AI 联网搜索", "点词补义、AI 伴读和讲解会在需要时上网查资料；离线查词和复习不联网。", Icons.Default.Share,
-            trailing = { Switch(on, { book.setWebSearch(it); onChange() }) })
+            trailing = { Switch(on, { book.setWebSearch(it); onChange() }, colors = ySwitchColors()) })
     }
     Spacer(Modifier.height(10.dp))
-    Row(Modifier.fillMaxWidth().then(if (on) Modifier else Modifier.background(c.bg.copy(alpha = 0.5f))), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         modeCard("deep", "深度搜索", "更准，较慢", Modifier.weight(1f)); modeCard("normal", "联网搜索", "更快、更省", Modifier.weight(1f))
     }
     Caption("深度搜索：边思考边搜索、打开网页核对，回答更准，等得久一些，用的 Token 也更多。\n联网搜索：需要时搜索一下再回答，更快、更省。\n搜到的内容按模型 Token 计费。", Modifier.padding(top = 8.dp, start = 6.dp))
@@ -436,12 +479,11 @@ private fun SearchServicesSection(state: AppState) {
     val fetchRes by state.fetchTest.collectAsState()
     fun save(l: List<app.yejian.english.ai.web.SearchService>) { state.setSearchServices(l); v++ }
     fun upd(id: String, f: (app.yejian.english.ai.web.SearchService) -> app.yejian.english.ai.web.SearchService) { state.updateSearchService(id, f); v++ }
-    Spacer(Modifier.height(12.dp))
-    Text("搜索服务", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp))
+    SectionHeader("搜索服务")
     Caption("从上到下依次尝试；某个服务失败、被限流或没有结果时自动换下一个。用开关停用，用箭头调整顺序。", Modifier.padding(start = 4.dp, top = 2.dp, bottom = 4.dp))
     val chain = remember(v, state.aiVersion.collectAsState().value) { state.searchChain().map { it.first.label } }
-    if (chain.isEmpty()) Text("当前没有可用的搜索服务：联网时只能读取网页链接。请填写密钥并启用至少一个服务。", style = MaterialTheme.typography.bodySmall, color = c.warn, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
-    else Text("当前搜索顺序：" + chain.joinToString(" → "), style = MaterialTheme.typography.bodySmall, color = c.text, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+    if (chain.isEmpty()) YResultNote(false, "当前没有可用的搜索服务：联网时只能读取网页链接。请填写密钥并启用至少一个服务。", Modifier.padding(bottom = 10.dp))
+    else YResultNote(true, "当前搜索顺序：" + chain.joinToString(" → "), Modifier.padding(bottom = 10.dp))
     list.forEachIndexed { i, svc -> SearchServiceCard(state, svc, i, list.size,
         onMove = { d -> save(list.toMutableList().also { l -> l.add(i + d, l.removeAt(i)) }) },
         onDelete = { state.setSearchKey(svc.id, ""); save(list.filter { it.id != svc.id }) },
@@ -450,6 +492,7 @@ private fun SearchServicesSection(state: AppState) {
     Spacer(Modifier.height(12.dp))
     YCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Default.Share, "网页读取", size = 40.dp); Spacer(Modifier.width(11.dp))
             Text("网页读取", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         }
         fetchRes?.let { Box(Modifier.padding(top = 4.dp)) { ConnPill(it) } }
@@ -472,11 +515,12 @@ private fun SearchServiceCard(state: AppState, svc: app.yejian.english.ai.web.Se
     var mapping by remember { mutableStateOf(false) }
     YCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Default.Search, svc.label, size = 40.dp); Spacer(Modifier.width(11.dp))
             Text(svc.label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             if (i > 0) IconActionButton(Icons.Default.KeyboardArrowUp, "上移", tint = c.text2) { onMove(-1) }
             if (i < n - 1) IconActionButton(Icons.Default.KeyboardArrowDown, "下移", tint = c.text2) { onMove(1) }
             IconActionButton(Icons.Default.Delete, "删除", tint = c.text2, onClick = onDelete)
-            Switch(svc.enabled, { on -> onUpdate { it.copy(enabled = on) } })
+            Switch(svc.enabled, { on -> onUpdate { it.copy(enabled = on) } }, colors = ySwitchColors())
         }
         state.searchTests[svc.id]?.let { Box(Modifier.padding(bottom = 6.dp)) { ConnPill(it) } }
         Text(svc.k.desc, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(bottom = 8.dp))
@@ -521,7 +565,7 @@ private fun SearchServiceCard(state: AppState, svc: app.yejian.english.ai.web.Se
                 }
                 if (cfg.keyIn != "none") KeyField("API 密钥", state.searchKey(svc.id), "粘贴密钥", "skey-" + svc.id) { state.setSearchKey(svc.id, it) }
                 if (cfg.keyIn == "header" || cfg.keyIn == "query") SettingsTextField(if (cfg.keyIn == "header") "请求头名称" else "参数名", cfg.keyName, "kn-" + svc.id, if (cfg.keyIn == "header") "X-API-KEY" else "api_key") { t -> setCfg { it.copy(keyName = t) } }
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 48.dp).border(1.dp, c.line, RoundedCornerShape(12.dp)).clickable { mapping = !mapping }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 52.dp).clip(RoundedCornerShape(Radii.control)).background(c.raised).border(1.dp, c.line, RoundedCornerShape(Radii.control)).clickable { mapping = !mapping }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Settings, null, Modifier.size(18.dp), tint = c.text2); Spacer(Modifier.width(8.dp))
                     Text("请求与结果映射", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     Icon(if (mapping) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, tint = c.text2)
@@ -534,7 +578,7 @@ private fun SearchServiceCard(state: AppState, svc: app.yejian.english.ai.web.Se
                         SettingsTextField("查询词参数名", cfg.queryParam, "qp-" + svc.id, "q") { t -> setCfg { it.copy(queryParam = t) } }
                         SettingsTextField("数量参数名（可选）", cfg.countParam, "cp-" + svc.id, "例如 count / num") { t -> setCfg { it.copy(countParam = t) } }
                     } else SettingsTextField("请求体模板（JSON）", cfg.bodyTemplate, "bt-" + svc.id, "{\"q\":\"{query}\",\"num\":{count}}") { t -> setCfg { it.copy(bodyTemplate = t) } }
-                    OutlinedTextField(cfg.headers, { t -> setCfg { it.copy(headers = t) } }, label = { Text("额外请求头（可选）") }, placeholder = { Text("每行一个，格式「名称: 值」。") }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+                    OutlinedTextField(cfg.headers, { t -> setCfg { it.copy(headers = t) } }, label = { Text("额外请求头（可选）") }, placeholder = { Text("每行一个，格式「名称: 值」。") }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), shape = YFieldShape, colors = yFieldColors())
                     Caption("结果映射：用 JSON 路径指出返回内容里各字段的位置，如 data.items[0].title。根本身是数组时「结果数组」填 $。字段可用 | 写备选，如 snippet|description。", Modifier.padding(bottom = 6.dp))
                     SettingsTextField("结果数组", cfg.results, "mr-" + svc.id, "results") { t -> setCfg { it.copy(results = t) } }
                     SettingsTextField("标题", cfg.title, "mt-" + svc.id, "title") { t -> setCfg { it.copy(title = t) } }
@@ -569,12 +613,13 @@ private fun SearchServiceCard(state: AppState, svc: app.yejian.english.ai.web.Se
 @Composable
 private fun AddSearchSheet(onDismiss: () -> Unit, onPick: (app.yejian.english.ai.web.SearchKind) -> Unit) {
     val c = LocalYejian.current
-    ModalBottomSheet(onDismiss, containerColor = c.surface) {
+    ModalBottomSheet(onDismiss, containerColor = c.surface, shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
-            Text("添加搜索服务", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
-            app.yejian.english.ai.web.SearchKind.entries.forEach { k -> Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { onPick(k) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(k.label, style = MaterialTheme.typography.bodyLarge); Text(k.desc, style = MaterialTheme.typography.bodySmall, color = c.text2) }
-                Icon(Icons.Default.Add, null, tint = c.text2) } }
+            SheetTitle("添加搜索服务")
+            app.yejian.english.ai.web.SearchKind.entries.forEach { k -> Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable { onPick(k) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconBadge(Icons.Default.Search, k.label, size = 40.dp); Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) { Text(k.label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold); Text(k.desc, style = MaterialTheme.typography.bodySmall, color = c.text2) }
+                Icon(Icons.Default.Add, null, tint = c.sage) }; GroupDivider() }
         }
     }
 }
@@ -590,7 +635,7 @@ private fun PullRow(label: String, hint: String, run: suspend () -> String) {
     Caption(hint, Modifier.padding(bottom = 6.dp))
     YButton(if (busy) "正在读取…" else label, Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, enabled = !busy, icon = Icons.Default.Refresh) {
         busy = true; msg = null; scope.launch { msg = run(); busy = false } }
-    msg?.let { m -> val ok = !m.startsWith("拉取失败"); Text(m, style = MaterialTheme.typography.bodySmall, color = connColor(ok), modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)) } ?: Spacer(Modifier.height(8.dp))
+    msg?.let { m -> YResultNote(!m.startsWith("拉取失败"), m, Modifier.padding(top = 8.dp, bottom = 8.dp)) } ?: Spacer(Modifier.height(8.dp))
 }
 
 
@@ -603,12 +648,16 @@ fun ConcurrencyEditor(value: Int, title: String = "并发数（1–1000）", onC
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(value.toString(), style = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Serif), fontWeight = FontWeight.Bold, color = c.text)
+            Spacer(Modifier.width(10.dp))
             OutlinedTextField(text, { s -> text = s.filter { it.isDigit() }.take(5); app.yejian.english.ai.Concurrency.parse(text)?.let { if (it != value) onChange(it) } },
-                Modifier.width(104.dp), singleLine = true, shape = RoundedCornerShape(Radii.control),
+                Modifier.width(104.dp), singleLine = true, shape = YFieldShape, colors = yFieldColors(),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                textStyle = MaterialTheme.typography.bodyLarge.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.SemiBold))
+                textStyle = MaterialTheme.typography.bodyLarge.copy(textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Serif))
         }
-        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Slider(value.coerceIn(1, 1000).toFloat(), { val n = it.toInt().coerceIn(1, 1000); text = n.toString(); if (n != value) onChange(n) },
+            valueRange = 1f..1000f, colors = ySliderColors(), modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+        FlowRow(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             app.yejian.english.ai.Concurrency.PRESETS.forEach { n -> YChip(n.toString(), value == n) { text = n.toString(); onChange(n) } }
         }
         Text(app.yejian.english.ai.Concurrency.HINT, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 6.dp))
@@ -629,7 +678,7 @@ private fun TtsVoicePicker(state: AppState, kind: String, baseUrl: String) {
     } else {
         Text("音色", style = MaterialTheme.typography.labelMedium, color = c.text2, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
         var v by remember(prefs.openAiVoice) { mutableStateOf(prefs.openAiVoice) }
-        OutlinedTextField(v, { v = it.take(40); state.setTtsPrefs(prefs.copy(openAiVoice = it.trim())) }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("alloy") }, shape = RoundedCornerShape(12.dp))
+        OutlinedTextField(v, { v = it.take(40); state.setTtsPrefs(prefs.copy(openAiVoice = it.trim())) }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("alloy") }, shape = YFieldShape, colors = yFieldColors())
         Caption("OpenAI 兼容接口 /audio/speech，模型和音色都可以改。", Modifier.padding(top = 6.dp))
     }
 }
@@ -643,6 +692,6 @@ private fun VoiceSummaryRow(state: AppState) {
     val summary = if (prefs.service == "system" || sel == null) "系统朗读" else sel.name + (if (sel.deepseek) " · " + (if (prefs.deepseekVoice == "tide") "Tide" else "Stella") else " · " + sel.model)
     Spacer(Modifier.height(12.dp))
     SettingsGroup("语音") {
-        SettingsRow("朗读与识别", summary + " · 在「设置 → 语音」里设置", onClick = { state.goVoiceSettings.value = true })
+        SettingsRow("朗读与识别", summary + " · 在「设置 → 语音」里设置", Icons.Default.PlayArrow, onClick = { state.goVoiceSettings.value = true })
     }
 }

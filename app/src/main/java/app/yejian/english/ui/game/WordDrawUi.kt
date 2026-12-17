@@ -1,5 +1,6 @@
 package app.yejian.english.ui.game
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -31,33 +32,34 @@ fun DrawDialog(state: AppState, sourceLabels: List<Pair<String, String>>, poolSi
     var review by remember { mutableIntStateOf(prefs.reviewPct) }
     var images by remember { mutableStateOf(prefs.preferImages) }
     val n = if (customMode) custom.toIntOrNull() ?: 0 else count
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("随机抽") },
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("随机抽", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Caption("从当前来源（搜索后的 " + poolSize + " 个词）里抽，抽到的词加进已选。")
                 Spacer(Modifier.height(10.dp))
-                Text("抽多少个", style = MaterialTheme.typography.bodyLarge)
+                Text("抽多少个", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = c.text)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     presets.forEach { p -> YChip(p.toString(), !customMode && count == p) { customMode = false; count = p } }
                     YChip("自定义", customMode) { customMode = true }
                 }
                 if (customMode) OutlinedTextField(custom, { custom = it.filter { ch -> ch.isDigit() }.take(4) }, Modifier.fillMaxWidth().padding(top = 8.dp),
-                    singleLine = true, placeholder = { Text("输入个数") }, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    singleLine = true, placeholder = { Text("输入个数") }, shape = RoundedCornerShape(16.dp), colors = yFieldColors(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("复习占比", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    Text(review.toString() + "% 复习 · " + (100 - review) + "% 新词", color = c.text2, style = MaterialTheme.typography.bodyMedium)
+                    Text("复习占比", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = c.text, modifier = Modifier.weight(1f))
+                    Text(review.toString() + "% 复习 · " + (100 - review) + "% 新词", color = c.text, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                        modifier = Modifier.background(c.track, RoundedCornerShape(999.dp)).padding(horizontal = 10.dp, vertical = 3.dp))
                 }
-                Slider(review.toFloat(), { review = (Math.round(it / 5f) * 5).coerceIn(0, 100) }, valueRange = 0f..100f, steps = 19)
+                Slider(review.toFloat(), { review = (Math.round(it / 5f) * 5).coerceIn(0, 100) }, valueRange = 0f..100f, steps = 19, colors = ySliderColors())
                 Caption("复习：拼错过或还没掌握的词；连续拼对的词过一段时间再出现。复习词不够就用新词补。")
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("优先选已有配图的词", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    Switch(images, { images = it })
+                    Text("优先选已有配图的词", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = c.text, modifier = Modifier.weight(1f))
+                    Switch(images, { images = it }, colors = ySwitchColors())
                 }
                 Spacer(Modifier.height(8.dp))
-                Column(Modifier.fillMaxWidth().border(1.dp, c.line, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                Column(Modifier.fillMaxWidth().background(c.track.copy(alpha = 0.5f), RoundedCornerShape(20.dp)).border(1.dp, c.line.copy(alpha = 0.65f), RoundedCornerShape(20.dp)).padding(14.dp)) {
                     sourceLabels.forEach { (key, label) ->
                         val d = ver.let { state.game.deck(key) }
                         val (done, total0) = WordDraw.progress(d); val total = if (total0 > 0) total0 else sourceSize
@@ -67,7 +69,7 @@ fun DrawDialog(state: AppState, sourceLabels: List<Pair<String, String>>, poolSi
                 }
             }
         },
-        confirmButton = { Box(Modifier.border(1.dp, c.line, RoundedCornerShape(12.dp))) { YButton("抽取", kind = ButtonKind.PRIMARY, compact = true, enabled = n > 0) { onDraw(n, review, images) } } },
+        confirmButton = { YButton("抽取", kind = ButtonKind.PRIMARY, compact = true, enabled = n > 0) { onDraw(n, review, images) } },
         dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true, onClick = onDismiss) },
-        containerColor = c.surface)
+        containerColor = c.surface, shape = RoundedCornerShape(28.dp))
 }

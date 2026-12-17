@@ -1,7 +1,10 @@
 package app.yejian.english.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -14,10 +17,20 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.yejian.english.AppState
 import app.yejian.english.domain.srs.QueueKind
 import app.yejian.english.domain.text.PasteImporter
@@ -66,19 +79,40 @@ private fun AppRootContent(state: AppState) {
     val importInbox = { importTarget = app.yejian.english.domain.space.DEFAULT_SPACE_ID; importing = true }
     val settingsSub by state.settingsSubPage.collectAsState()
     val gameSub by state.game.subPage.collectAsState()
-    Scaffold(containerColor = c.bg, bottomBar = {
-        if (!(top == Top.SETTINGS && settingsSub) && !(top == Top.GAME && gameSub)) NavigationBar(containerColor = c.bg, tonalElevation = 0.dp) {
-            Top.entries.forEach { t ->
-                val icon = when (t) { Top.TODAY -> Icons.Default.Home; Top.ARTICLES -> Icons.AutoMirrored.Filled.List; Top.VOCAB -> Icons.Default.Star; Top.GAME -> Icons.Default.PlayArrow; Top.SETTINGS -> Icons.Default.Settings }
-                NavigationBarItem(selected = top == t, onClick = { top = t }, icon = { Icon(icon, null) }, label = { Text(t.zh) },
-                    colors = NavigationBarItemDefaults.colors(indicatorColor = c.selection, selectedIconColor = c.text, selectedTextColor = c.text, unselectedIconColor = c.text2, unselectedTextColor = c.text2))
+    // 暖米白纸面底（固定渐变，滚动内容在其上）
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c.bg, c.bgAlt, c.bg)))) {
+    Scaffold(containerColor = Color.Transparent, bottomBar = {
+        if (!(top == Top.SETTINGS && settingsSub) && !(top == Top.GAME && gameSub)) {
+            // 悬浮玻璃底栏：半透明奶油大圆角容器 + 选中项深绿胶囊（设计图同款）
+            Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 12.dp), contentAlignment = Alignment.Center) {
+                val navShape = RoundedCornerShape(30.dp)
+                Row(Modifier.widthIn(max = 760.dp).fillMaxWidth()
+                    .shadow(10.dp, navShape, ambientColor = Color(0xFF8A7A5C).copy(alpha = 0.25f), spotColor = Color(0xFF8A7A5C).copy(alpha = 0.3f))
+                    .clip(navShape).background(c.surface.copy(alpha = if (c.isDark) 0.94f else 0.92f))
+                    .border(1.dp, c.line.copy(alpha = 0.7f), navShape).padding(6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Top.entries.forEach { t ->
+                        val icon = when (t) { Top.TODAY -> Icons.Default.Home; Top.ARTICLES -> Icons.AutoMirrored.Filled.List; Top.VOCAB -> Icons.Default.Star; Top.GAME -> Icons.Default.PlayArrow; Top.SETTINGS -> Icons.Default.Settings }
+                        val sel = top == t
+                        Column(Modifier.weight(1f).height(64.dp).clip(RoundedCornerShape(24.dp))
+                            .background(if (sel) c.hero else Color.Transparent)
+                            .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { top = t }
+                            .semantics { role = Role.Tab; selected = sel },
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                            Icon(icon, null, tint = if (sel) c.onHero else c.text2, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.height(3.dp))
+                            Text(t.zh, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium),
+                                color = if (sel) c.onHero else c.text2)
+                        }
+                    }
+                }
             }
         }
     }) { pad ->
         BoxWithConstraints(Modifier.padding(pad).fillMaxSize()) {
             val edge = edgePadding(maxWidth)
             val wide = maxWidth >= 600.dp
-            Box(Modifier.fillMaxSize().padding(horizontal = edge).let { if (wide) it.widthIn(max = 760.dp) else it }) {
+            Box(Modifier.fillMaxSize().padding(horizontal = edge).let { if (wide) it.widthIn(max = 760.dp).align(Alignment.TopCenter) else it }) {
                 when (top) {
                     Top.TODAY -> TodayScreen(state, onImport = importInbox, onOpen = { openArticle = it })
                     Top.ARTICLES -> ShelfHome(state, onImport = importInbox, onOpenSpace = { openSpace = it }, onOpen = { openArticle = it })
@@ -89,9 +123,10 @@ private fun AppRootContent(state: AppState) {
             }
         }
     }
+    }
 }
 
-@Composable fun PageTitle(t: String) { Text(t, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 24.dp, bottom = 12.dp).semantics { heading() }) }
+@Composable fun PageTitle(t: String) { Text(t, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = LocalYejian.current.text, modifier = Modifier.padding(top = 18.dp, bottom = 14.dp).semantics { heading() }) }
 
 @Composable
 fun VocabScreen(state: AppState) {
@@ -113,11 +148,12 @@ fun VocabScreen(state: AppState) {
 @Composable
 fun ReadingPrefsEditor(p: ReadingPrefs, onChange: (ReadingPrefs) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(p.serif, { onChange(p.copy(serif = true)) }, { Text("衬线") }, Modifier.heightIn(min = 48.dp))
-        FilterChip(!p.serif, { onChange(p.copy(serif = false)) }, { Text("无衬线") }, Modifier.heightIn(min = 48.dp))
+        val chipColors = FilterChipDefaults.filterChipColors(selectedContainerColor = LocalYejian.current.hero, selectedLabelColor = LocalYejian.current.onHero, containerColor = LocalYejian.current.surface, labelColor = LocalYejian.current.text2)
+        FilterChip(p.serif, { onChange(p.copy(serif = true)) }, { Text("衬线") }, Modifier.heightIn(min = 48.dp), colors = chipColors)
+        FilterChip(!p.serif, { onChange(p.copy(serif = false)) }, { Text("无衬线") }, Modifier.heightIn(min = 48.dp), colors = chipColors)
     }
     Text("字号 ${p.sizeSp}sp", style = MaterialTheme.typography.bodyMedium)
-    Slider(p.sizeSp.toFloat(), { onChange(p.copy(sizeSp = it.toInt())) }, valueRange = 16f..32f, steps = 15)
+    Slider(p.sizeSp.toFloat(), { onChange(p.copy(sizeSp = it.toInt())) }, valueRange = 16f..32f, steps = 15, colors = ySliderColors())
     Text("行距 ${"%.2f".format(p.lineHeight)}", style = MaterialTheme.typography.bodyMedium)
-    Slider(p.lineHeight, { onChange(p.copy(lineHeight = (it * 20).toInt() / 20f)) }, valueRange = 1.3f..2.0f)
+    Slider(p.lineHeight, { onChange(p.copy(lineHeight = (it * 20).toInt() / 20f)) }, valueRange = 1.3f..2.0f, colors = ySliderColors())
 }

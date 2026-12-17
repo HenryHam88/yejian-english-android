@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.yejian.english.ui.theme.LocalYejian
 import kotlinx.coroutines.isActive
 
 /**
@@ -41,9 +42,10 @@ fun FpsOverlay(modifier: Modifier = Modifier, preview: String? = null) {
             }
         }
     }
-    val shape = RoundedCornerShape(8.dp)
-    Text(text, modifier.clip(shape).background(Color(0xCC131312)).border(1.dp, Color(0xFF2E2D2A), shape).padding(horizontal = 8.dp, vertical = 3.dp),
-        color = Color(0xFFEDEBE6), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+    val c = LocalYejian.current
+    val shape = RoundedCornerShape(999.dp)
+    Text(text, modifier.clip(shape).background(Color(0xFF2A2118).copy(alpha = 0.82f)).border(1.dp, c.onHero.copy(alpha = 0.18f), shape).padding(horizontal = 10.dp, vertical = 4.dp),
+        color = c.onHero, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
 }
 
 /** 浮层文字：FPS 实际/刷新率 · 掉帧 · 累计 · 最长一帧（毫秒，括号里是累计最长）。 */

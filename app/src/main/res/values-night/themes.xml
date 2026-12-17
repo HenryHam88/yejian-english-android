@@ -1,7 +1,9 @@
 <resources>
     <style name="Theme.Yejian" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#131312</item>
-        <item name="android:statusBarColor">#131312</item>
+        <item name="android:windowBackground">#211D18</item>
+        <item name="android:statusBarColor">#211D18</item>
+        <item name="android:navigationBarColor">#211D18</item>
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
 </resources>

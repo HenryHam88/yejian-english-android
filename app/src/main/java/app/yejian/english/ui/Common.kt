@@ -10,7 +10,7 @@ import androidx.compose.ui.unit.dp
 import app.yejian.english.ui.theme.LocalYejian
 import app.yejian.english.ui.theme.Spacing
 
-/** 主按钮：曜石黑实底、12dp 圆角、15sp Medium、按压微缩放。 */
+/** 主按钮：深鼠尾草绿胶囊、奶油白字、按压微缩放。 */
 @Composable fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
     YButton(text, modifier, ButtonKind.PRIMARY, enabled, onClick = onClick)
 /** 次按钮（历史名称）：纯表面 + 1dp 细边框，等同 SecondaryButton。 */
@@ -18,7 +18,7 @@ import app.yejian.english.ui.theme.Spacing
     YButton(text, modifier, ButtonKind.SECONDARY, enabled, onClick = onClick)
 @Composable fun Hairline() { HorizontalDivider(thickness = 0.5.dp, color = LocalYejian.current.line) }
 @Composable fun Caption(text: String, modifier: Modifier = Modifier) { Text(text, modifier, style = MaterialTheme.typography.bodyMedium, color = LocalYejian.current.text2) }
-@Composable fun SectionTitle(text: String) { Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp)) }
+@Composable fun SectionTitle(text: String) { Text(text, style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = LocalYejian.current.text, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp)) }
 
 @Composable fun Warn(text: String) {
     val c = LocalYejian.current

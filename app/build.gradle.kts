@@ -15,8 +15,8 @@ android {
         applicationId = "app.yejian.english"
         minSdk = 26
         targetSdk = 36
-        versionCode = 22
-        versionName = "1.0.22"
+        versionCode = 23
+        versionName = "1.0.23"
     }
 
     buildTypes {

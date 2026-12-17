@@ -18,32 +18,47 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
-/** 游戏配色：深色照原型；浅色是同一套暖色单色调的反相。不用绿色。 */
+/**
+ * 游戏配色（v1.0.23）：与地基 token（LightYejian / DarkYejian）同值——暖米白纸面、奶油卡、深鼠尾草绿、金/陶土点缀；深色为暖炭。
+ * 构造签名保持 (dark) 不变（GameHub 与测试仍按此调用）；字段名保持不变，新增字段只供本文件绘制使用。
+ */
 class GamePalette(val dark: Boolean) {
-    val bg = if (dark) 0xFF131312.toInt() else 0xFFFAF9F6.toInt()
-    val card = if (dark) 0xFF1E1E1C.toInt() else 0xFFFFFFFF.toInt()
-    val border = if (dark) 0xFF2E2D2A.toInt() else 0xFFE2DFD7.toInt()
-    val text = if (dark) 0xFFEDEBE6.toInt() else 0xFF181817.toInt()
-    val mut = if (dark) 0xFF9A968E.toInt() else 0xFF6E6B65.toInt()
-    val mut2 = if (dark) 0xFF6E6B65.toInt() else 0xFFA19D95.toInt()
-    val soft = if (dark) 0xFFC9C5BC.toInt() else 0xFF575652.toInt()
-    val red = if (dark) 0xFFD9614F.toInt() else 0xFFC2553F.toInt()
-    val lineIdle = if (dark) 0xFF8E3F35.toInt() else 0xFFD9A497.toInt()
-    val lineLabel = if (dark) 0xFF7A4A43.toInt() else 0xFFC08A7E.toInt()
-    val gold = if (dark) 0xFFD9B36A.toInt() else 0xFFC29A4A.toInt()
-    val bannerBg = if (dark) 0xFF221E17.toInt() else 0xFFFBF3E2.toInt()
-    val missBg = if (dark) 0xEB3C1A16.toInt() else 0xF5FBE9E5.toInt()
+    val bg = if (dark) 0xFF211D18.toInt() else 0xFFEDE6DA.toInt()
+    val bgAlt = if (dark) 0xFF2A251F.toInt() else 0xFFE6DCC9.toInt()
+    val card = if (dark) 0xFF322C24.toInt() else 0xFFFBF8F1.toInt()
+    val raised = if (dark) 0xFF3D372C.toInt() else 0xFFFFFDF8.toInt()
+    val border = if (dark) 0xFF4A4236.toInt() else 0xFFDDD2BE.toInt()
+    val text = if (dark) 0xFFF2EBDD.toInt() else 0xFF22261F.toInt()
+    val mut = if (dark) 0xFFBCAE99.toInt() else 0xFF6E6759.toInt()
+    val mut2 = if (dark) 0xFF8D7F6B.toInt() else 0xFF9A8F7A.toInt()
+    /** 已揭示字母 / 强调文字：浅色深鼠尾草绿，深色用 heroMuted 保对比。 */
+    val soft = if (dark) 0xFFB9C8B8.toInt() else 0xFF2E4238.toInt()
+    val hero = if (dark) 0xFF2C4034.toInt() else 0xFF2E4238.toInt()
+    val sage = if (dark) 0xFF8FAE99.toInt() else 0xFF5F7A68.toInt()
+    val clay = if (dark) 0xFFCE9268.toInt() else 0xFFB97A56.toInt()
+    val warn = if (dark) 0xFFE09A7E.toInt() else 0xFFB4553A.toInt()
+    val red = if (dark) 0xFFF08A76.toInt() else 0xFFB23A2E.toInt()
+    val lineIdle = if (dark) 0xFF9A5A4A.toInt() else 0xFFD8A08A.toInt()
+    val lineLabel = if (dark) 0xFFCE9268.toInt() else 0xFFA96A52.toInt()
+    val gold = if (dark) 0xFFD9B45F.toInt() else 0xFFC9A24B.toInt()
+    /** 金色飘字 / 连击横幅文字：在奶油底上够深、暖炭底上够亮。 */
+    val bannerText = if (dark) 0xFFE8C87E.toInt() else 0xFF96681F.toInt()
+    val bannerBg = if (dark) 0xFF4E4330.toInt() else 0xFFF3E7C8.toInt()
+    val goldSoft = if (dark) 0xFF4E4330.toInt() else 0xFFF3E7C8.toInt()
+    val sageSoft = if (dark) 0xFF39473C.toInt() else 0xFFDCE5D8.toInt()
+    val roseSoft = if (dark) 0xFF4E3833.toInt() else 0xFFF2DDD6.toInt()
+    val missBg = if (dark) 0xEB4E3833.toInt() else 0xF5F2DDD6.toInt()
     val missText = if (dark) 0xFFF0A89C.toInt() else 0xFFA8432F.toInt()
-    val heartEmpty = if (dark) 0xFF4A4742.toInt() else 0xFFCFCAC0.toInt()
-    val shadow = if (dark) 0x73000000 else 0x1F281E14
-    val inputBg = if (dark) 0xFF1A1A18.toInt() else 0xFFFFFFFF.toInt()
-    val inputBorder = if (dark) 0xFF3A3935.toInt() else 0xFFD8D4CB.toInt()
-    val inputBgWrong = if (dark) 0xFF3A1E1A.toInt() else 0xFFFBE9E5.toInt()
-    /** 粒子：0–5 中文卡碎片，6–11 图片卡碎片。 */
-    val particles = if (dark) intArrayOf(0xFF3A3936.toInt(), 0xFF4A4844.toInt(), 0xFFEDEBE6.toInt(), 0xFF8E8A82.toInt(), 0xFF2E2D2A.toInt(), 0xFFC9C5BC.toInt(),
-        0xFFC8C1B7.toInt(), 0xFFB8503F.toInt(), 0xFF3A3733.toInt(), 0xFFD9C7A3.toInt(), 0xFF8E867B.toInt(), 0xFFEDEBE6.toInt())
-        else intArrayOf(0xFFD6D2C8.toInt(), 0xFFBDB8AE.toInt(), 0xFF181817.toInt(), 0xFF8E8A82.toInt(), 0xFFE2DFD7.toInt(), 0xFF575652.toInt(),
-        0xFFC8C1B7.toInt(), 0xFFC2553F.toInt(), 0xFF575652.toInt(), 0xFFD9C7A3.toInt(), 0xFF8E867B.toInt(), 0xFF181817.toInt())
+    val heartEmpty = if (dark) 0xFF554A3C.toInt() else 0xFFD8CDB8.toInt()
+    val shadow = if (dark) 0x73000000 else 0x2B6B5638
+    val inputBg = if (dark) 0xFF3D372C.toInt() else 0xFFFFFDF8.toInt()
+    val inputBorder = if (dark) 0xFF4A4236.toInt() else 0xFFDDD2BE.toInt()
+    val inputBgWrong = if (dark) 0xFF4E3833.toInt() else 0xFFF2DDD6.toInt()
+    /** 粒子：0–5 中文卡碎片，6–11 图片卡碎片（金 / 鼠尾草 / 陶土 / 梅 / 石板蓝）。 */
+    val particles = if (dark) intArrayOf(0xFFD9B45F.toInt(), 0xFF8FAE99.toInt(), 0xFFCE9268.toInt(), 0xFFB9C8B8.toInt(), 0xFF9A87AB.toInt(), 0xFFE8C87E.toInt(),
+        0xFFD9B45F.toInt(), 0xFFF08A76.toInt(), 0xFF8FAE99.toInt(), 0xFFCE9268.toInt(), 0xFF84A3B5.toInt(), 0xFFF2EBDD.toInt())
+        else intArrayOf(0xFFC9A24B.toInt(), 0xFF5F7A68.toInt(), 0xFFB97A56.toInt(), 0xFF2E4238.toInt(), 0xFF7D6A8A.toInt(), 0xFFD9B45F.toInt(),
+        0xFFC9A24B.toInt(), 0xFFB4553A.toInt(), 0xFF5F7A68.toInt(), 0xFFA9744F.toInt(), 0xFF5E7A8C.toInt(), 0xFFB97A56.toInt())
 }
 
 object Ease {
@@ -80,6 +95,8 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; pathEffect = DashPathEffect(floatArrayOf(7 * d, 5 * d), 0f) }
     private val dangerPaint = Paint()
     private var dangerFor = -1f
+    private val bgPaint = Paint()
+    private var bgFor = -1f
     private val r = RectF(); private val dst = RectF(); private val clip = Path()
     private val heart = Path().apply { // 单位大小的心形（原型 heartPath，s = 1）
         moveTo(0f, 0.85f); cubicTo(-1.25f, 0.05f, -0.75f, -0.95f, 0f, -0.35f); cubicTo(0.75f, -0.95f, 1.25f, 0.05f, 0f, 0.85f); close() }
@@ -145,13 +162,13 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
         }
         bmpPaint.alpha = 255
         val glyphs = "+-×0123456789 分连击漏掉危险线第关下落加快继续加油不会输"
-        for ((tf, size) in listOf(serifBold to 20f, serifBold to 16f, serifBold to 18f, sans to 20f, sans to 14f, sans to 44f, Typeface.DEFAULT to 12f, Typeface.DEFAULT to 14f, Typeface.DEFAULT to 10f)) {
+        for ((tf, size) in listOf(serifBold to 20f, serifBold to 16f, serifBold to 18f, serifBold to 12f, sans to 20f, sans to 14f, sans to 44f, Typeface.DEFAULT to 12f, Typeface.DEFAULT to 14f, Typeface.DEFAULT to 10f)) {
             tp.typeface = tf; tp.textSize = size * sp; tp.color = pal.text; tp.alpha = wa; c.drawText(glyphs, x0, h / 2, tp) }
         // 连击横幅 / 卡片阴影 / 光晕（固定半径，遮罩建一次就能复用）
         r.set(x0, h / 2, x0 + 120f * d, h / 2 + 42f * d)
         fill.color = pal.bannerBg; fill.alpha = wa; fill.setShadowLayer(26f * d, 0f, 0f, Ease.alpha(pal.gold, 0.01f)); c.drawRoundRect(r, 21f * d, 21f * d, fill); fill.clearShadowLayer()
-        shadowPaint.color = pal.card; shadowPaint.alpha = wa; shadowPaint.setShadowLayer(14f * d, 0f, 5f * d, Ease.alpha(pal.shadow, 0.01f)); c.drawRoundRect(r, 15f * d, 15f * d, shadowPaint)
-        stroke.strokeWidth = 1.5f * d; stroke.color = Ease.alpha(pal.text, 0.01f); stroke.setShadowLayer(CARD_GLOW_R * d, 0f, 0f, Ease.alpha(pal.text, 0.01f)); c.drawRoundRect(r, 15f * d, 15f * d, stroke); stroke.clearShadowLayer()
+        shadowPaint.color = pal.raised; shadowPaint.alpha = wa; shadowPaint.setShadowLayer(18f * d, 0f, 6f * d, Ease.alpha(pal.shadow, 0.01f)); c.drawRoundRect(r, 20f * d, 20f * d, shadowPaint)
+        stroke.strokeWidth = 1.5f * d; stroke.color = Ease.alpha(pal.text, 0.01f); stroke.setShadowLayer(CARD_GLOW_R * d, 0f, 0f, Ease.alpha(pal.gold, 0.01f)); c.drawRoundRect(r, 20f * d, 20f * d, stroke); stroke.clearShadowLayer()
         linePaint.strokeWidth = 2f * d; linePaint.color = Ease.alpha(pal.red, 0.01f); linePaint.setShadowLayer(GLOW_R * d, 0f, 0f, Ease.alpha(pal.red, 0.01f)); c.drawLine(x0, h / 2, x0 + 40f * d, h / 2, linePaint); linePaint.clearShadowLayer()
         fill.color = pal.gold; fill.alpha = wa; c.save(); c.translate(x0, h / 2); c.scale(8f * d, 8f * d); c.drawPath(star, fill); c.drawPath(heart, fill); c.restore()
         fill.alpha = 255
@@ -168,7 +185,8 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
         val t = e.realT
         val dt = (t - lastT).coerceIn(0.0, 0.1).toFloat(); lastT = t
         shownScore = if (dt <= 0f || kotlin.math.abs(e.score - shownScore) < 0.5f) e.score.toFloat() else shownScore + (e.score - shownScore) * min(1f, dt * 9f)
-        c.drawColor(pal.bg)
+        if (bgFor != h) { bgFor = h; bgPaint.shader = LinearGradient(0f, 0f, 0f, h, pal.bg, pal.bgAlt, Shader.TileMode.CLAMP) }
+        c.drawRect(0f, 0f, w, h, bgPaint)
         drawDanger(c, w, ly)
         var near = 0f
         for (card in e.cards) if (card.active && card.state == GameEngine.CardState.FALLING) {
@@ -183,7 +201,7 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
     }
 
     private fun drawDanger(c: Canvas, w: Float, ly: Float) {
-        if (dangerFor != ly) { dangerFor = ly; dangerPaint.shader = LinearGradient(0f, ly - 70f * d, 0f, ly, Ease.alpha(pal.red, 0f), Ease.alpha(pal.red, if (pal.dark) 0.10f else 0.08f), Shader.TileMode.CLAMP) }
+        if (dangerFor != ly) { dangerFor = ly; dangerPaint.shader = LinearGradient(0f, ly - 70f * d, 0f, ly, Ease.alpha(pal.warn, 0f), Ease.alpha(pal.warn, if (pal.dark) 0.16f else 0.13f), Shader.TileMode.CLAMP) }
         c.drawRect(0f, ly - 70f * d, w, ly, dangerPaint)
     }
 
@@ -196,8 +214,12 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
         // v1.0.19：光晕半径固定（半径每帧变 = 每帧重新生成模糊遮罩，会掉帧），只改透明度
         if (inten > 0.05f) linePaint.setShadowLayer(GLOW_R * d, 0f, 0f, Ease.alpha(pal.red, 0.8f * inten)) else linePaint.clearShadowLayer()
         c.drawLine(10f * d, ly, w - 10f * d, ly, linePaint)
-        tp.typeface = Typeface.DEFAULT; tp.textSize = 10f * sp; tp.color = if (inten > 0.3f) pal.red else pal.lineLabel; tp.textAlign = Paint.Align.RIGHT
-        c.drawText("危险线", w - 12f * d, ly + 14f * d, tp); tp.textAlign = Paint.Align.LEFT
+        tp.typeface = Typeface.DEFAULT; tp.textSize = 10f * sp; tp.color = if (inten > 0.3f) pal.red else pal.lineLabel
+        val lw = tp.measureText("危险线")
+        r.set(w - 12f * d - lw - 8f * d, ly + 4f * d, w - 4f * d, ly + 20f * d)
+        fill.color = pal.roseSoft; fill.alpha = if (inten > 0.3f) 235 else 190; c.drawRoundRect(r, 8f * d, 8f * d, fill); fill.alpha = 255
+        tp.textAlign = Paint.Align.RIGHT
+        c.drawText("危险线", w - 12f * d, ly + 15.5f * d, tp); tp.textAlign = Paint.Align.LEFT
     }
 
     private fun drawCard(c: Canvas, card: GameEngine.Card, ly: Float, t: Double) {
@@ -215,18 +237,18 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
         val a = (alpha * 255).toInt().coerceIn(0, 255)
         c.save()
         c.scale(scale, scale, cx, top + ch / 2)
-        val x = cx - cw / 2; val rad = 15f * d
+        val x = cx - cw / 2; val rad = 20f * d
         r.set(x, top, x + cw, top + ch)
-        shadowPaint.color = pal.card; shadowPaint.alpha = a; shadowPaint.setShadowLayer(14f * d, 0f, 5f * d, Ease.alpha(pal.shadow, alpha))
+        shadowPaint.color = pal.raised; shadowPaint.alpha = a; shadowPaint.setShadowLayer(18f * d, 0f, 6f * d, Ease.alpha(pal.shadow, alpha))
         c.drawRoundRect(r, rad, rad, shadowPaint)
-        if (glow > 0f) { stroke.strokeWidth = 1.5f * d; stroke.color = Ease.alpha(pal.text, 0.7f * glow * alpha); stroke.setShadowLayer(CARD_GLOW_R * d, 0f, 0f, Ease.alpha(pal.text, 0.55f * glow)); c.drawRoundRect(r, rad, rad, stroke); stroke.clearShadowLayer() }
+        if (glow > 0f) { stroke.strokeWidth = 1.5f * d; stroke.color = Ease.alpha(pal.gold, 0.85f * glow * alpha); stroke.setShadowLayer(CARD_GLOW_R * d, 0f, 0f, Ease.alpha(pal.gold, 0.6f * glow)); c.drawRoundRect(r, rad, rad, stroke); stroke.clearShadowLayer() }
         r.set(x + 0.5f * d, top + 0.5f * d, x + cw - 0.5f * d, top + ch - 0.5f * d)
         stroke.strokeWidth = if (glow < 0f) (1f - glow) * d else d
         stroke.color = if (glow < 0f) Ease.mix(pal.border, pal.red, -glow * 0.9f) else pal.border; stroke.alpha = a
         c.drawRoundRect(r, rad, rad, stroke)
         val shown = e.revealedOf(card)
         val spoken = e.spokenGlow(card)
-        if (spoken > 0f) { stroke.strokeWidth = 2.5f * d; stroke.color = pal.text; stroke.alpha = (a * spoken).toInt().coerceIn(0, 255); c.drawRoundRect(r, rad, rad, stroke); stroke.strokeWidth = d }
+        if (spoken > 0f) { stroke.strokeWidth = 2.5f * d; stroke.color = pal.sage; stroke.alpha = (a * spoken).toInt().coerceIn(0, 255); c.drawRoundRect(r, rad, rad, stroke); stroke.strokeWidth = d }
         val hint = if (!e.s.hintLetters && shown == 0) null else if (shown <= 0) hintText[i] else if (shown == 1) hintFirstText[i] else hintN[i].getOrPut(shown) { GameText.letterHint(e.words[i].word, shown) }
         // v1.0.21：刚点「读音」读的那张卡短暂加一圈高亮
         if (card.kind == CardKind.ZH) {
@@ -235,19 +257,48 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
             tp.typeface = serif; tp.textSize = 11f * sp; val pw = if (pos.isEmpty()) 0f else tp.measureText(pos) + 5f * d
             val sx = cx - (zw + pw) / 2
             tp.typeface = sans; tp.textSize = 19f * sp; tp.color = pal.text; tp.alpha = a; c.drawText(zh, sx, top + 30f * d, tp)
-            if (pos.isNotEmpty()) { tp.typeface = serif; tp.textSize = 11f * sp; tp.color = pal.mut; tp.alpha = a; c.drawText(pos, sx + zw + 5f * d, top + 29f * d, tp) }
-            if (hint != null) { tp.typeface = serif; tp.textSize = hintSize[i]; tp.color = if (shown > 0) pal.soft else pal.mut2; tp.alpha = a; tp.textAlign = Paint.Align.CENTER
-                c.drawText(hint, cx, top + 52f * d, tp); tp.textAlign = Paint.Align.LEFT }
+            if (pos.isNotEmpty()) { tp.typeface = serifBold; tp.textSize = 11f * sp; tp.color = pal.clay; tp.alpha = a; c.drawText(pos, sx + zw + 5f * d, top + 29f * d, tp) }
+            if (hint != null) { r.set(x + 10f * d, top + 38f * d, x + cw - 10f * d, top + 60f * d)
+                fill.color = pal.sageSoft; fill.alpha = (a * 0.65f).toInt(); c.drawRoundRect(r, 11f * d, 11f * d, fill); fill.alpha = 255
+                drawHint(c, hint, shown, cx, top + 53f * d, a, hintSize[i], cw - 28f * d) }
             clozeText[i]?.let { cl -> if (ch > GameEngine.ZH_H_DP * d + 1) { tp.typeface = serif; tp.textSize = 10f * sp; tp.color = pal.mut; tp.alpha = a; tp.textAlign = Paint.Align.CENTER
                 c.drawText(cl, cx, top + 73f * d, tp); tp.textAlign = Paint.Align.LEFT } }
         } else {
             val isz = 80f * d; val ix = cx - isz / 2; val iy = top + 8f * d
             // v1.0.19：圆角已经在开局前烤进位图（GameImageCodec.bakeCard），这里不再 clipPath，只画一次位图
-            images.getOrNull(i)?.let { b -> dst.set(ix, iy, ix + isz, iy + isz); bmpPaint.alpha = a; c.drawBitmap(b, null, dst, bmpPaint) }
-            if (hint != null) { tp.typeface = serif; tp.textSize = hintSize[i]; tp.color = if (shown > 0) pal.soft else pal.mut2; tp.alpha = a; tp.textAlign = Paint.Align.CENTER
-                c.drawText(hint, cx, top + 105f * d, tp); tp.textAlign = Paint.Align.LEFT }
+            val bmp = images.getOrNull(i)
+            if (bmp != null) { dst.set(ix, iy, ix + isz, iy + isz); bmpPaint.alpha = a; c.drawBitmap(bmp, null, dst, bmpPaint) }
+            else { r.set(ix, iy, ix + isz, iy + isz); fill.color = pal.sageSoft; fill.alpha = a; c.drawRoundRect(r, 15f * d, 15f * d, fill); fill.alpha = 255
+                fill.color = pal.gold; fill.alpha = a; c.save(); c.translate(cx, iy + isz / 2); c.scale(13f * d, 13f * d); c.drawPath(star, fill); c.restore(); fill.alpha = 255 }
+            // 书封式双内框：外金线 + 内奶油线（纯绘制，不改图片几何）
+            r.set(ix - 3.5f * d, iy - 3.5f * d, ix + isz + 3.5f * d, iy + isz + 3.5f * d)
+            stroke.strokeWidth = 1.2f * d; stroke.color = pal.gold; stroke.alpha = (a * 0.8f).toInt(); c.drawRoundRect(r, 17f * d, 17f * d, stroke)
+            r.set(ix + 4f * d, iy + 4f * d, ix + isz - 4f * d, iy + isz - 4f * d)
+            stroke.strokeWidth = d; stroke.color = pal.raised; stroke.alpha = (a * 0.55f).toInt(); c.drawRoundRect(r, 11f * d, 11f * d, stroke); stroke.alpha = 255
+            if (hint != null) { r.set(x + 8f * d, top + 93f * d, x + cw - 8f * d, top + 111f * d)
+                fill.color = pal.goldSoft; fill.alpha = (a * 0.85f).toInt(); c.drawRoundRect(r, 9f * d, 9f * d, fill); fill.alpha = 255
+                drawHint(c, hint, shown, cx, top + 106f * d, a, hintSize[i], cw - 24f * d) }
         }
         c.restore()
+    }
+
+    /** 字母提示：已揭示部分深绿粗体、未揭示占位灰字，两段拼起来居中（只换绘制，提示内容与揭示数不变）。 */
+    private fun drawHint(c: Canvas, hint: String, shown: Int, cx: Float, y: Float, a: Int, size: Float, maxW: Float) {
+        var cut = 0
+        if (shown > 0) { var seen = 0; var idx = 0
+            while (idx < hint.length && seen < shown) { val ch = hint[idx]
+                if (ch != ' ' && ch != '-' && ch != '\'' && ch != '_') { seen++; cut = idx + 1 }; idx++ } }
+        val head = hint.substring(0, cut); val tail = hint.substring(cut)
+        tp.textSize = size; tp.textAlign = Paint.Align.LEFT
+        tp.typeface = serifBold; val hw = if (head.isEmpty()) 0f else tp.measureText(head)
+        tp.typeface = serif; var tw = if (tail.isEmpty()) 0f else tp.measureText(tail)
+        var hw2 = hw
+        if (hw + tw > maxW && hw + tw > 0f) { tp.textSize = size * maxW / (hw + tw)
+            tp.typeface = serifBold; hw2 = if (head.isEmpty()) 0f else tp.measureText(head)
+            tp.typeface = serif; tw = if (tail.isEmpty()) 0f else tp.measureText(tail) }
+        val x0 = cx - (hw2 + tw) / 2
+        if (head.isNotEmpty()) { tp.typeface = serifBold; tp.color = pal.soft; tp.alpha = a; c.drawText(head, x0, y, tp) }
+        if (tail.isNotEmpty()) { tp.typeface = serif; tp.color = pal.mut2; tp.alpha = a; c.drawText(tail, x0 + hw2, y, tp) }
     }
 
     private fun drawParticles(c: Canvas) {
@@ -258,7 +309,7 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
             fill.color = pal.particles[e.pcolor[i]]; fill.alpha = (a * 255).toInt()
             val s = e.psize[i] * (0.6f + 0.4f * a)
             c.save(); c.translate(x, y); c.rotate((e.prot[i] + e.pvr[i] * age) * 57.29578f)
-            if (e.psquare[i]) { r.set(-s / 2, -s * 0.4f, s / 2, s * 0.4f); c.drawRoundRect(r, d, d, fill) } else c.drawCircle(0f, 0f, s / 2, fill)
+            if (e.psquare[i]) { c.scale(s / 2, s / 2); c.drawPath(star, fill) } else c.drawCircle(0f, 0f, s / 2, fill)
             c.restore()
         }
     }
@@ -274,7 +325,7 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
             c.save(); c.translate(e.fx[k], y); c.scale(sc, sc)
             tp.style = Paint.Style.STROKE; tp.strokeWidth = 5f * d; tp.strokeJoin = Paint.Join.ROUND; tp.color = Ease.alpha(pal.bg or (0xFF shl 24), 0.9f * a)
             c.drawText(buf, 0, total, 0f, 0f, tp)
-            tp.style = Paint.Style.FILL; tp.color = if (e.fGold[k]) pal.gold else pal.text; tp.alpha = (a * 255).toInt()
+            tp.style = Paint.Style.FILL; tp.color = if (e.fGold[k]) pal.gold else pal.bannerText; tp.alpha = (a * 255).toInt()
             c.drawText(buf, 0, total, 0f, 0f, tp); c.restore()
         }
         // 拼错扣分
@@ -297,29 +348,51 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
             tp.color = pal.missText; tp.alpha = (a * 255).toInt(); tp.textAlign = Paint.Align.CENTER; c.drawText(buf, 0, total, cx, cy + 4.5f * d, tp); tp.textAlign = Paint.Align.LEFT } }
     }
 
+    /** 顶栏奶油胶囊底（分数 / 连击 / 红心）：纯绘制，位置与文字不变。 */
+    private fun statPill(c: Canvas, left: Float, right: Float) {
+        r.set(left, 7f * d, right, 35f * d)
+        fill.color = pal.card; fill.alpha = 235; c.drawRoundRect(r, 14f * d, 14f * d, fill); fill.alpha = 255
+        stroke.strokeWidth = d; stroke.color = pal.border; stroke.alpha = 255; c.drawRoundRect(r, 14f * d, 14f * d, stroke)
+    }
+
     private fun drawStats(c: Canvas, w: Float, t: Double) {
         val y = 26f * d
+        // 分数胶囊
+        tp.typeface = serifBold; tp.textSize = 16f * sp
+        val len = num(shownScore.toInt()); val sw = tp.measureText(buf, 0, len)
+        tp.typeface = Typeface.DEFAULT; tp.textSize = 12f * sp; val fenW = tp.measureText("分")
+        statPill(c, 8f * d, 32f * d + sw + 4f * d + fenW + 10f * d)
         fill.color = pal.gold; fill.alpha = 255; c.save(); c.translate(18f * d, y - 5f * d); c.scale(8f * d, 8f * d); c.drawPath(star, fill); c.restore()
         tp.typeface = serifBold; tp.textSize = 16f * sp; tp.color = pal.text; tp.alpha = 255
-        val len = num(shownScore.toInt()); c.drawText(buf, 0, len, 32f * d, y, tp); val sw = tp.measureText(buf, 0, len)
+        c.drawText(buf, 0, len, 32f * d, y, tp)
         tp.typeface = Typeface.DEFAULT; tp.textSize = 12f * sp; tp.color = pal.mut; c.drawText("分", 32f * d + sw + 4f * d, y - 0.5f * d, tp)
-        // 连击
+        // 连击胶囊
         val cx = w / 2 - 22f * d
+        tp.typeface = serifBold; tp.textSize = 16f * sp
+        val clen = num(e.combo); System.arraycopy(buf, 0, buf, 1, clen); buf[0] = '×'
+        val comboW = tp.measureText(buf, 0, clen + 1)
+        statPill(c, cx - 10f * d, cx + 32f * d + comboW + 10f * d)
+        tp.typeface = Typeface.DEFAULT; tp.textSize = 12f * sp; tp.color = pal.mut; tp.alpha = 255
         c.drawText("连击", cx, y - 0.5f * d, tp)
         var pop = 1f; if (e.correctAt >= 0) { val p = ((t - e.correctAt) / 0.4).toFloat(); if (p in 0f..1f) pop = 1f + 0.35f * sin(p * PI).toFloat() * (1f - p * 0.3f) }
-        tp.typeface = serifBold; tp.textSize = 16f * sp; tp.color = if (e.combo >= 3) pal.gold else if (e.combo >= 2) pal.text else pal.soft
-        val clen = num(e.combo); System.arraycopy(buf, 0, buf, 1, clen); buf[0] = '×'
+        tp.typeface = serifBold; tp.textSize = 16f * sp; tp.color = if (e.combo >= 3) pal.bannerText else if (e.combo >= 2) pal.soft else pal.mut
         c.save(); c.translate(cx + 32f * d, y - 5f * d); c.scale(pop, pop); c.drawText(buf, 0, clen + 1, 0f, 5f * d, tp); c.restore()
         // 命
         if (e.s.infiniteLives) { // 无限红心：一颗心 + ∞
+            statPill(c, w - 54f * d, w - 8f * d)
             heartAt(c, w - 40f * d, y - 5f * d, 1f, 0f, 0)
             tp.typeface = serifBold; tp.textSize = 17f * sp; tp.color = pal.text; tp.alpha = 255; c.drawText("∞", w - 28f * d, y + 1f * d, tp); return }
-        if (e.s.noLose) { tp.typeface = Typeface.DEFAULT; tp.textSize = 12f * sp; tp.color = pal.mut; tp.textAlign = Paint.Align.RIGHT; c.drawText("不会输", w - 14f * d, y - 0.5f * d, tp); tp.textAlign = Paint.Align.LEFT; return }
+        if (e.s.noLose) { tp.typeface = Typeface.DEFAULT; tp.textSize = 12f * sp; val nw = tp.measureText("不会输")
+            statPill(c, w - 14f * d - nw - 10f * d, w - 4f * d)
+            tp.color = pal.mut; tp.textAlign = Paint.Align.RIGHT; c.drawText("不会输", w - 14f * d, y - 0.5f * d, tp); tp.textAlign = Paint.Align.LEFT; return }
         val total = e.s.lives
         if (total > 5) { // 命多时：一颗心 + ×N
+            tp.typeface = serifBold; tp.textSize = 15f * sp
+            val l = num(e.lives); System.arraycopy(buf, 0, buf, 1, l); buf[0] = '×'
+            statPill(c, w - 66f * d, w - 40f * d + tp.measureText(buf, 0, l + 1) + 10f * d)
             heartAt(c, w - 52f * d, y - 5f * d, 1f, 0f, 0)
-            tp.typeface = serifBold; tp.textSize = 15f * sp; tp.color = pal.text; val l = num(e.lives); System.arraycopy(buf, 0, buf, 1, l); buf[0] = '×'
-            c.drawText(buf, 0, l + 1, w - 40f * d, y, tp); return }
+            tp.color = pal.text; tp.alpha = 255; c.drawText(buf, 0, l + 1, w - 40f * d, y, tp); return }
+        statPill(c, w - 16f * d - (total - 1) * 22f * d - 14f * d, w - 2f * d)
         for (k in 0 until total) { val hx = w - 16f * d - (total - 1 - k) * 22f * d
             if (k < e.lives) heartAt(c, hx, y - 5f * d, 1f, 0f, 0)
             else { stroke.strokeWidth = 1.2f * d; stroke.color = pal.heartEmpty; c.save(); c.translate(hx, y - 5f * d); c.scale(8.2f * d, 8.2f * d); stroke.strokeWidth = 1.2f / 8.2f; c.drawPath(heart, stroke); c.restore()
@@ -351,7 +424,7 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
         fill.color = pal.gold; fill.alpha = (a * 255).toInt()
         c.save(); c.translate(-bw / 2 + 16f * d, 0f); c.scale(6f * d, 6f * d); c.drawPath(star, fill); c.restore()
         c.save(); c.translate(bw / 2 - 16f * d, 0f); c.scale(6f * d, 6f * d); c.drawPath(star, fill); c.restore()
-        tp.color = pal.gold; tp.alpha = (a * 255).toInt(); tp.textAlign = Paint.Align.CENTER; c.drawText(buf, 0, pre + l, d, 7f * d, tp); tp.textAlign = Paint.Align.LEFT
+        tp.color = pal.bannerText; tp.alpha = (a * 255).toInt(); tp.textAlign = Paint.Align.CENTER; c.drawText(buf, 0, pre + l, d, 7f * d, tp); tp.textAlign = Paint.Align.LEFT
         c.restore()
     }
 
@@ -368,9 +441,9 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
         val lab = if (e.s.accelerate && e.fallFor(e.level) < e.fallFor(e.level - 1) - 0.01f) "下落加快" else "继续加油"
         tp.typeface = Typeface.DEFAULT; tp.textSize = 14f * sp; val lw = tp.measureText(lab); val pw = lw + 44f * d; val py = 22f * d
         r.set(-pw / 2, py, pw / 2, py + 30f * d)
-        fill.color = pal.card; fill.alpha = (a * 255).toInt(); c.drawRoundRect(r, 15f * d, 15f * d, fill)
-        stroke.strokeWidth = d; stroke.color = Ease.alpha(pal.border, a); c.drawRoundRect(r, 15f * d, 15f * d, stroke)
-        stroke.color = Ease.alpha(pal.red, a); stroke.strokeWidth = 1.8f * d; val ax = -pw / 2 + 16f * d
+        fill.color = pal.raised; fill.alpha = (a * 255).toInt(); c.drawRoundRect(r, 15f * d, 15f * d, fill)
+        stroke.strokeWidth = d; stroke.color = Ease.alpha(pal.gold, 0.7f * a); c.drawRoundRect(r, 15f * d, 15f * d, stroke)
+        stroke.color = Ease.alpha(pal.clay, a); stroke.strokeWidth = 1.8f * d; val ax = -pw / 2 + 16f * d
         for (k in 0 until 2) { val yy = py + 11f * d + k * 6f * d; c.drawLine(ax - 4f * d, yy, ax, yy + 4f * d, stroke); c.drawLine(ax, yy + 4f * d, ax + 4f * d, yy, stroke) }
         tp.color = pal.soft; tp.alpha = (a * 255).toInt(); c.drawText(lab, 8f * d, py + 20f * d, tp); tp.textAlign = Paint.Align.LEFT
         c.restore()

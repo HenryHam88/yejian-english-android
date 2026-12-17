@@ -3,19 +3,39 @@ package app.yejian.english.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.yejian.english.AppState
 import app.yejian.english.ai.ocr.OcrPurpose
 import app.yejian.english.ai.ocr.OcrUpload
@@ -28,6 +48,84 @@ import app.yejian.english.ui.theme.LocalYejian
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** 千分位计数（词条数等大数字用，真实数据格式化）。 */
+private fun fmtCount(n: Int): String = "%,d".format(java.util.Locale.US, n)
+
+/** 输入框：奶油底 + 大圆角边框 + 深绿聚焦（新视觉统一）。 */
+@Composable
+private fun bankFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = LocalYejian.current.surface, unfocusedContainerColor = LocalYejian.current.surface,
+    focusedBorderColor = LocalYejian.current.hero, unfocusedBorderColor = LocalYejian.current.line.copy(alpha = 0.7f),
+    focusedTextColor = LocalYejian.current.text, unfocusedTextColor = LocalYejian.current.text,
+    cursorColor = LocalYejian.current.hero,
+    focusedLabelColor = LocalYejian.current.hero, unfocusedLabelColor = LocalYejian.current.text2,
+    focusedPlaceholderColor = LocalYejian.current.text2, unfocusedPlaceholderColor = LocalYejian.current.text2,
+)
+
+/** 勾选框：深绿选中 + 奶油勾。 */
+@Composable
+private fun yCheckboxColors() = CheckboxDefaults.colors(
+    checkedColor = LocalYejian.current.hero, checkmarkColor = LocalYejian.current.onHero,
+    uncheckedColor = LocalYejian.current.text2,
+)
+
+/** 筛选芯片：选中深绿实底奶油字，未选奶油底。 */
+@Composable
+private fun yChipColors() = FilterChipDefaults.filterChipColors(
+    containerColor = LocalYejian.current.surface, labelColor = LocalYejian.current.text2,
+    selectedContainerColor = LocalYejian.current.hero, selectedLabelColor = LocalYejian.current.onHero,
+)
+
+/** 词库行首徽章：莫兰迪实色圆角矩形 + 奶油衬线字（考试词库按设计图定色，其余按名称稳定取色）。 */
+@Composable
+private fun BankBadge(bank: WordBank) {
+    val c = LocalYejian.current
+    val key = (bank.id + " " + bank.name).uppercase()
+    val (label, color) = when {
+        "TEM-8" in key || "专业八级" in key -> "TEM-8" to c.plum
+        "TEM-4" in key || "专业四级" in key -> "TEM-4" to c.brown
+        "CET-6" in key || "CET6" in key || "六级" in key -> "CET-6" to c.sage
+        "CET-4" in key || "CET4" in key || "四级" in key -> "CET-4" to c.hero
+        "考研" in key -> "考研" to c.clay
+        "IELTS" in key || "雅思" in key -> "IELTS" to c.slate
+        "TOEFL" in key || "托福" in key -> "TOEFL" to c.brown
+        "GRE" in key -> "GRE" to c.slate
+        bank.status == BankStatus.PERSONAL -> "自建" to c.sage
+        else -> bank.name.replace(" ", "").take(4) to
+            listOf(c.hero, c.sage, c.brown, c.plum, c.clay, c.slate)[(bank.name.hashCode() and Int.MAX_VALUE) % 6]
+    }
+    Box(Modifier.width(84.dp).height(52.dp).clip(RoundedCornerShape(16.dp)).background(color), contentAlignment = Alignment.Center) {
+        Text(label, color = if (c.isDark && color != c.hero) Color(0xFF2A2118) else c.onHero, style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 15.sp), maxLines = 1)
+    }
+}
+
+/** 词库分组卡行：徽章 + 名称 + 副行 + 右箭头。 */
+@Composable
+private fun BankRow(bank: WordBank, subtitle: String, onClick: () -> Unit) {
+    val c = LocalYejian.current
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        BankBadge(bank); Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(listOf("CET-4 ", "CET-6 ", "TEM-4 ", "TEM-8 ", "IELTS ").fold(bank.name) { n, pre -> n.removePrefix(pre) }, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 17.sp), color = c.text)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = c.text2)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2.copy(alpha = 0.75f), modifier = Modifier.size(20.dp))
+    }
+}
+
+/** 返回词库：奶油胶囊块（文案原样）。 */
+@Composable
+private fun BackToBanks(onBack: () -> Unit) {
+    val c = LocalYejian.current
+    val shape = RoundedCornerShape(Radii.pill)
+    Row(Modifier.padding(top = 14.dp, bottom = 6.dp).wrapContentWidth().clip(shape).background(c.surface)
+        .border(1.dp, c.line.copy(alpha = 0.7f), shape).clickable(onClick = onBack)
+        .heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("← 返回词库", color = c.text, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
+    }
+}
 
 /** PDF / Word 导入：本地解析 → 选页 → （可选）仅选中扫描页送 OCR → 对照校对后填入正文框。 */
 @Composable
@@ -63,15 +161,18 @@ fun DocumentImportSection(state: AppState, mode: ImportMode, onText: (title: Str
     }
     Spacer(Modifier.height(12.dp))
     QuietButton(if (mode == ImportMode.PDF) "选择 PDF 文件" else "选择 Word 文件", Modifier.fillMaxWidth()) { picker.launch(if (mode == ImportMode.PDF) arrayOf("application/pdf") else arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/msword")) }
-    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = c.text2)
+    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = c.sage, trackColor = c.track)
     msg?.let { Warn(it) }
     if (pages.isNotEmpty()) {
         SectionTitle("$name · ${pages.size} 页")
         ModeHint("勾选需要识别的页面", "文字层页在本机提取；扫描/混合页只有勾选并确认后才会单独发送识别。")
         pages.forEach { p ->
             val kind = when (p.kind) { PageKind.TEXT -> "文字层"; PageKind.SCANNED -> "扫描页"; PageKind.MIXED -> "混合页"; PageKind.EMPTY -> "空白" }
-            Row(Modifier.fillMaxWidth().clickable { selected = if (p.userPage in selected) selected - p.userPage else selected + p.userPage }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(p.userPage in selected, { selected = if (p.userPage in selected) selected - p.userPage else selected + p.userPage })
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(Radii.control)).background(c.surface)
+                .border(1.dp, c.line.copy(alpha = 0.65f), RoundedCornerShape(Radii.control))
+                .clickable { selected = if (p.userPage in selected) selected - p.userPage else selected + p.userPage }
+                .heightIn(min = 52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(p.userPage in selected, { selected = if (p.userPage in selected) selected - p.userPage else selected + p.userPage }, colors = yCheckboxColors())
                 Text("第 ${p.userPage} 页 · $kind", style = MaterialTheme.typography.bodyLarge); Spacer(Modifier.width(8.dp))
                 Caption("质量 ${(PageQuality.score(p.text) * 100).toInt()}%")
             }
@@ -83,7 +184,10 @@ fun DocumentImportSection(state: AppState, mode: ImportMode, onText: (title: Str
     }
     proof?.let { s ->
         SectionTitle("对照校对")
-        s.pages.values.forEach { p -> Caption("第 ${p.userPage} 页 · " + when (p.status) { PageStatus.OK -> "已识别"; PageStatus.FAILED -> "失败"; PageStatus.EDITED -> "已人工修改"; PageStatus.PENDING -> "未处理" }) }
+        YCard(padding = 16.dp) {
+            s.pages.values.forEach { p -> Caption("第 ${p.userPage} 页 · " + when (p.status) { PageStatus.OK -> "已识别"; PageStatus.FAILED -> "失败"; PageStatus.EDITED -> "已人工修改"; PageStatus.PENDING -> "未处理" }) }
+        }
+        Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             QuietButton("去页眉页脚") { s.removeHeadersFooters(); proof = s }
             if (s.failedPages().isNotEmpty()) QuietButton("只重试失败页") { plan = OcrPlanner.plan(pages, s.failedPages().toSet(), state.ocr.serviceName, state.ocr.endpoint, true) }
@@ -91,7 +195,7 @@ fun DocumentImportSection(state: AppState, mode: ImportMode, onText: (title: Str
         }
     }
     plan?.let { pl ->
-        AlertDialog({ plan = null }, containerColor = c.surface, title = { Text("发送前确认") }, text = { Text(pl.disclosure.message) },
+        AlertDialog({ plan = null }, containerColor = c.surface, shape = RoundedCornerShape(Radii.card), title = { Text("发送前确认", fontWeight = FontWeight.SemiBold) }, text = { Text(pl.disclosure.message) },
             confirmButton = { TextButton({ plan = null; scope.launch {
                 busy = true
                 val b = bytes ?: return@launch
@@ -100,7 +204,7 @@ fun DocumentImportSection(state: AppState, mode: ImportMode, onText: (title: Str
                 val s = proof ?: ProofreadSession(pl.pages.map { ProofPage(it, pages.first { p -> p.userPage == it }.text, "", PageStatus.PENDING) })
                 s.applyRetry(pl.pages.associateWith { p -> r?.pages?.firstOrNull { it.userPage == p }?.text })
                 proof = s; busy = false; if (r == null) msg = "识别失败（未上传成功的页可只重试）"
-            } }) { Text("确认发送", color = c.text) } },
+            } }) { Text("确认发送", color = c.hero, fontWeight = FontWeight.SemiBold) } },
             dismissButton = { TextButton({ plan = null }) { Text("取消", color = c.text2) } })
     }
 }
@@ -119,29 +223,38 @@ fun BanksScreen(state: AppState) {
         val bank = open?.let { state.banks.banks[it] }
         if (bank != null) { BankDetail(state, bank, cardsVer + ver) { open = null }; return@Column }
         var bq by remember { mutableStateOf("") }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp)) {
-            Text("词库", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 18.dp, bottom = 14.dp)) {
+            Text("词库", style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.weight(1f).semantics { heading() })
             SpaceFilterPill(state); Spacer(Modifier.width(8.dp))
-            FilledTonalButton({ importing = true }, Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(Radii.control), colors = ButtonDefaults.filledTonalButtonColors(containerColor = c.primary, contentColor = c.onPrimary)) { Text("导入词表") }
+            FilledTonalButton({ importing = true }, Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(Radii.pill), colors = ButtonDefaults.filledTonalButtonColors(containerColor = c.hero, contentColor = c.onHero)) { Text("导入词表", fontWeight = FontWeight.SemiBold) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val selSp by state.selectedSpace.collectAsState(); val arts by state.articles.collectAsState()
             val scoped = remember(selSp, arts, cardsVer) { app.yejian.english.domain.space.SpaceScope.cardsIn(state.book.cards.values.filter { !it.isDemo }, app.yejian.english.domain.space.SpaceScope.articleIds(arts, selSp)) }
-            StatTile(scoped.size.toString(), if (selSp == app.yejian.english.domain.space.ALL_SPACES) "我的卡片" else "本空间卡片", Modifier.weight(1f))
-            StatTile(state.banks.banks.values.sumOf { it.entries.size }.toString(), "词库词条", Modifier.weight(1f))
-            StatTile(state.banks.banks.size.toString(), "词库", Modifier.weight(1f))
+            StatTile(fmtCount(scoped.size), if (selSp == app.yejian.english.domain.space.ALL_SPACES) "我的卡片" else "本空间卡片", Modifier.weight(1f))
+            StatTile(fmtCount(state.banks.banks.values.sumOf { it.entries.size }), "词库词条", Modifier.weight(1f))
+            StatTile(fmtCount(state.banks.banks.size), "词库", Modifier.weight(1f))
         }
-        Caption("入库 ≠ 制卡 ≠ 掌握。", Modifier.padding(top = 6.dp))
-        OutlinedTextField(bq, { bq = it }, Modifier.fillMaxWidth().padding(top = 8.dp), placeholder = { Text("检索词库名称") }, singleLine = true, shape = RoundedCornerShape(Radii.card))
+        Text(buildAnnotatedString {
+            append("入库  "); withStyle(SpanStyle(color = c.clay)) { append("≠") }; append("  制卡  ")
+            withStyle(SpanStyle(color = c.clay)) { append("≠") }; append("  掌握")
+        }, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif, letterSpacing = 2.sp), color = c.text2,
+            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp))
+        OutlinedTextField(bq, { bq = it }, Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 56.dp),
+            placeholder = { Text("检索词库名称") }, singleLine = true, shape = RoundedCornerShape(28.dp), colors = bankFieldColors(),
+            leadingIcon = { Icon(Icons.Default.Search, null, tint = c.text2, modifier = Modifier.size(22.dp)) })
         val match = { b: WordBank -> bq.isBlank() || b.name.contains(bq, true) }
         SettingsGroup("考试词库", if (state.dictReady.collectAsState().value) "已内置完整开源词表（CET-4/6、TEM-4/8、考研、雅思、托福、GRE 等），释义来自 ECDICT" else "正在加载内置词表…") {
-            state.banks.banks.values.filter { it.status != BankStatus.PERSONAL && match(it) }.forEachIndexed { i, b -> if (i > 0) GroupDivider()
-                SettingsRow(b.name, b.entries.size.toString() + " 词 · " + (if (b.status == BankStatus.BUNDLED) "已内置" else b.status.zh) + " · " + b.source, onClick = { open = b.id }) }
+            val exam = state.banks.banks.values.filter { it.status != BankStatus.PERSONAL && match(it) }
+            if (exam.isEmpty()) Caption("没有匹配的词库", Modifier.padding(18.dp))
+            exam.forEachIndexed { i, b -> if (i > 0) GroupDivider()
+                BankRow(b, fmtCount(b.entries.size) + " 词 · " + (if (b.status == BankStatus.BUNDLED) "已内置" else b.status.zh) + " · " + b.source) { open = b.id } }
         }
         val personal = state.banks.banks.values.filter { it.status == BankStatus.PERSONAL && match(it) }
         SettingsGroup("自建词库") {
-            if (personal.isEmpty()) SettingsRow("还没有自建词库", "支持粘贴 / TXT / CSV / TSV / xlsx / PDF / Word，导入前预览列映射与冲突", onClick = { importing = true })
-            personal.forEachIndexed { i, b -> if (i > 0) GroupDivider(); SettingsRow(b.name, b.entries.size.toString() + " 词", onClick = { open = b.id }) }
+            if (personal.isEmpty()) SettingsRow("还没有自建词库", "支持粘贴 / TXT / CSV / TSV / xlsx / PDF / Word，导入前预览列映射与冲突", Icons.Default.Add, onClick = { importing = true })
+            personal.forEachIndexed { i, b -> if (i > 0) GroupDivider()
+                BankRow(b, fmtCount(b.entries.size) + " 词 · " + b.status.zh + if (b.source.isNotBlank()) " · " + b.source else "") { open = b.id } }
         }
         Spacer(Modifier.height(32.dp))
     }
@@ -159,31 +272,41 @@ fun BankDetail(state: AppState, bank: WordBank, tick: Int, onBack: () -> Unit) {
     var shown by remember(q, filter, bank.id) { mutableStateOf(200) }
     val src = app.yejian.english.domain.strategy.LearnSource.BankSrc(bank.id)
     val modes = state.policy.decide(TestPoint("_", "", null), listOf(src), emptySet()).modes
-    TextButton(onBack, Modifier.heightIn(min = 48.dp)) { Text("← 返回词库", color = c.text) }
-    Text(bank.name, style = MaterialTheme.typography.headlineSmall)
-    Caption("${bank.status.zh} · 来源：${bank.source} · 版本 ${bank.version}")
-    SectionTitle("本库学习策略")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(modes == setOf(CardMode.RECOGNIZE), { state.setBankModes(bank.id, setOf(CardMode.RECOGNIZE)) }, { Text("仅理解") }, Modifier.heightIn(min = 48.dp))
-        FilterChip(CardMode.SPELL in modes, { state.setBankModes(bank.id, setOf(CardMode.RECOGNIZE, CardMode.SPELL)) }, { Text("理解 + 拼写") }, Modifier.heightIn(min = 48.dp))
-    }
-    OutlinedTextField(q, { q = it }, label = { Text("检索") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(filter == null, { filter = null }, { Text("全部") }, Modifier.heightIn(min = 48.dp))
-        listOf(LearnState.NOT_IN_CARDS to "未制卡", LearnState.NEW to "新卡", LearnState.LEARNING to "学习中", LearnState.MASTERED to "已掌握").forEach { (s, l) ->
-            FilterChip(filter == s, { filter = s }, { Text(l) }, Modifier.heightIn(min = 48.dp)) }
-    }
-    Caption("共 " + list.size + " 词" + if (list.size > shown) "，先显示前 " + shown + " 个" else "")
-    list.take(shown).forEach { e ->
-        val k = e.point.key
-        Row(Modifier.fillMaxWidth().clickable { sel = if (k in sel) sel - k else sel + k }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(k in sel, { sel = if (k in sel) sel - k else sel + k })
-            Column(Modifier.weight(1f)) { Text(e.headword + "  " + e.pos, style = MaterialTheme.typography.titleMedium)
-                Caption(e.zh + " · " + when (state.learnState(e.point)) { LearnState.NOT_IN_CARDS -> "未制卡"; LearnState.NEW -> "新卡"; LearnState.LEARNING -> "学习中"; LearnState.MASTERED -> "已掌握" } + (if (e.aiFilled.isNotEmpty()) " · AI 补全" else "") + (if (e.needsReview.isNotEmpty()) " · 待核对" else "")) }
+    BackToBanks(onBack)
+    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        BankBadge(bank); Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(bank.name, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 28.sp, fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.semantics { heading() })
+            Caption("${bank.status.zh} · 来源：${bank.source} · 版本 ${bank.version}")
         }
-        Hairline()
     }
-    if (list.size > shown) TextButton({ shown += 300 }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("显示更多（还有 " + (list.size - shown) + " 个）", color = c.text) }
+    SectionHeader("本库学习策略")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(modes == setOf(CardMode.RECOGNIZE), { state.setBankModes(bank.id, setOf(CardMode.RECOGNIZE)) }, { Text("仅理解") }, Modifier.heightIn(min = 48.dp), colors = yChipColors(), shape = RoundedCornerShape(Radii.pill))
+        FilterChip(CardMode.SPELL in modes, { state.setBankModes(bank.id, setOf(CardMode.RECOGNIZE, CardMode.SPELL)) }, { Text("理解 + 拼写") }, Modifier.heightIn(min = 48.dp), colors = yChipColors(), shape = RoundedCornerShape(Radii.pill))
+    }
+    OutlinedTextField(q, { q = it }, label = { Text("检索") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+        shape = RoundedCornerShape(Radii.control), colors = bankFieldColors(),
+        leadingIcon = { Icon(Icons.Default.Search, null, tint = c.text2, modifier = Modifier.size(22.dp)) })
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(filter == null, { filter = null }, { Text("全部") }, Modifier.heightIn(min = 48.dp), colors = yChipColors(), shape = RoundedCornerShape(Radii.pill))
+        listOf(LearnState.NOT_IN_CARDS to "未制卡", LearnState.NEW to "新卡", LearnState.LEARNING to "学习中", LearnState.MASTERED to "已掌握").forEach { (s, l) ->
+            FilterChip(filter == s, { filter = s }, { Text(l) }, Modifier.heightIn(min = 48.dp), colors = yChipColors(), shape = RoundedCornerShape(Radii.pill)) }
+    }
+    Caption("共 " + fmtCount(list.size) + " 词" + if (list.size > shown) "，先显示前 " + fmtCount(shown) + " 个" else "", Modifier.padding(bottom = 8.dp))
+    YCard(padding = 6.dp) {
+        if (list.isEmpty()) Caption("没有匹配的词", Modifier.padding(12.dp))
+        list.take(shown).forEachIndexed { i, e ->
+            val k = e.point.key
+            if (i > 0) GroupDivider()
+            Row(Modifier.fillMaxWidth().clickable { sel = if (k in sel) sel - k else sel + k }.heightIn(min = 56.dp).padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(k in sel, { sel = if (k in sel) sel - k else sel + k }, colors = yCheckboxColors())
+                Column(Modifier.weight(1f)) { Text(e.headword + "  " + e.pos, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = c.text)
+                    Caption(e.zh + " · " + when (state.learnState(e.point)) { LearnState.NOT_IN_CARDS -> "未制卡"; LearnState.NEW -> "新卡"; LearnState.LEARNING -> "学习中"; LearnState.MASTERED -> "已掌握" } + (if (e.aiFilled.isNotEmpty()) " · AI 补全" else "") + (if (e.needsReview.isNotEmpty()) " · 待核对" else "")) }
+            }
+        }
+    }
+    if (list.size > shown) TextButton({ shown += 300 }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("显示更多（还有 " + fmtCount(list.size - shown) + " 个）", color = c.hero, fontWeight = FontWeight.SemiBold) }
     Spacer(Modifier.height(12.dp))
     PrimaryButton("勾选制卡（${sel.size}）", Modifier.fillMaxWidth(), enabled = sel.isNotEmpty()) {
         val chosen = bank.entries.filter { it.point.key in sel }
@@ -200,7 +323,7 @@ fun BankDetail(state: AppState, bank: WordBank, tick: Int, onBack: () -> Unit) {
         }
         info = "新建 $created · 复用 $reused" + if (hints.isNotEmpty()) "\n" + hints.joinToString("\n") else ""; sel = emptySet()
     }
-    info?.let { Caption(it) }
+    info?.let { Spacer(Modifier.height(10.dp)); YCard(padding = 16.dp) { Caption(it) } }
     Spacer(Modifier.height(32.dp))
 }
 
@@ -223,10 +346,10 @@ fun WordListImport(state: AppState, onDone: () -> Unit) {
                 else -> { val (t, enc) = TextDecoding.decode(b); val (rows, d) = WordListParser.rowsFromText(t); WordListParser.preview(rows, d, state.banks.banks["mine"]?.entries.orEmpty(), encoding = enc) }
             } } }.onSuccess { preview = it; if (it == null) msg = "无法解析该文件" }.onFailure { msg = "解析失败：${it.message}" } }
     }
-    TextButton(onDone, Modifier.heightIn(min = 48.dp)) { Text("← 返回词库", color = c.text) }
+    BackToBanks(onDone)
     PageTitle("导入词表")
     ModeHint("粘贴或选择词表文件", "支持粘贴、TXT、CSV/TSV、Excel(.xlsx)、PDF/Word。规则可解析的内容在本机处理，不发送 AI。")
-    OutlinedTextField(text, { text = it }, label = { Text("粘贴词表（每行一词）") }, modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp))
+    OutlinedTextField(text, { text = it }, label = { Text("粘贴词表（每行一词）") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 140.dp), shape = RoundedCornerShape(Radii.control), colors = bankFieldColors())
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
         QuietButton("解析粘贴内容", enabled = text.isNotBlank()) { val (rows, d) = WordListParser.rowsFromText(text); preview = WordListParser.preview(rows, d, state.banks.banks["mine"]?.entries.orEmpty()) }
         QuietButton("选择文件") { picker.launch(arrayOf("*/*")) }
@@ -236,16 +359,21 @@ fun WordListImport(state: AppState, onDone: () -> Unit) {
         SectionTitle("预览：" + p.summary)
         Caption("分隔符 ${p.delimiter} · 表头 ${if (p.hasHeader) "有" else "无"} · 列 " + p.columns.joinToString("/") { it.name } + if (p.encoding.isNotEmpty()) " · 编码 ${p.encoding}" else "")
         if (p.suggestAi) Warn("格式混排较多，可“让 AI 识别”（将发送所选行到已配置的通用 AI 服务；阶段 2 尚未接入真实服务）")
-        p.rows.take(60).forEach { r -> Caption("第 ${r.line} 行 · ${r.outcome.name} · ${r.entry?.headword ?: r.raw}" + if (r.reason.isNotEmpty()) "（${r.reason}）" else "") }
+        YCard(padding = 16.dp) {
+            p.rows.take(60).forEach { r -> Caption("第 ${r.line} 行 · ${r.outcome.name} · ${r.entry?.headword ?: r.raw}" + if (r.reason.isNotEmpty()) "（${r.reason}）" else "", Modifier.padding(vertical = 2.dp)) }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
             PrimaryButton("确认入库（我的词库）") { batch = state.bankImporter.commit("wl:" + System.currentTimeMillis(), "mine", p); state.banks.banks["mine"]?.let { } ; state.savePersonalBank("mine"); preview = null }
             QuietButton("取消") { preview = null }
         }
     }
     batch?.let { b ->
-        Caption("已入库：新增 ${b.added.size} · 合并 ${b.merged.size} · 失败 ${b.failedLines.size}")
-        if (b.failedLines.isNotEmpty()) { Caption("失败清单（可复制后修正再导入，仅重试这些行）："); Text(state.bankImporter.errorReport(b), style = MaterialTheme.typography.bodyMedium) }
-        TextButton({ state.bankImporter.undo(b.id); state.savePersonalBank("mine"); batch = null }, Modifier.heightIn(min = 48.dp)) { Text("撤销本批新增", color = c.text) }
+        Spacer(Modifier.height(12.dp))
+        YCard(padding = 16.dp) {
+            Caption("已入库：新增 ${fmtCount(b.added.size)} · 合并 ${fmtCount(b.merged.size)} · 失败 ${fmtCount(b.failedLines.size)}")
+            if (b.failedLines.isNotEmpty()) { Caption("失败清单（可复制后修正再导入，仅重试这些行）："); Text(state.bankImporter.errorReport(b), style = MaterialTheme.typography.bodyMedium, color = c.text) }
+            TextButton({ state.bankImporter.undo(b.id); state.savePersonalBank("mine"); batch = null }, Modifier.heightIn(min = 48.dp)) { Text("撤销本批新增", color = c.hero, fontWeight = FontWeight.SemiBold) }
+        }
     }
     Spacer(Modifier.height(32.dp))
 }
@@ -266,10 +394,10 @@ fun BackupSection(state: AppState) {
     var preview by remember { mutableStateOf<RestorePreview?>(null) }
     val manager = remember { RestoreManager(state.backupCodec, state.localStore) }
     SettingsGroup("本机数据") {
-        SettingsRow("文章", articles.count { !it.isDemo }.toString() + " 篇", trailing = {}); GroupDivider()
-        SettingsRow("卡片", state.book.cards.size.toString() + " 张 · 复习 " + state.events.formalReviewCount() + " 次" + if (v < 0) "" else "", trailing = {}); GroupDivider()
-        SettingsRow("词库 / 词汇标记", state.banks.banks.size.toString() + " 个词库 · " + state.wordBook.size + " 个标记", trailing = {}); GroupDivider()
-        SettingsRow("上次导出并校验", last ?: "从未", trailing = {})
+        SettingsRow("文章", fmtCount(articles.count { !it.isDemo }) + " 篇", Icons.Default.List, trailing = {}); GroupDivider()
+        SettingsRow("卡片", fmtCount(state.book.cards.size) + " 张 · 复习 " + fmtCount(state.events.formalReviewCount()) + " 次" + if (v < 0) "" else "", Icons.Default.Star, trailing = {}); GroupDivider()
+        SettingsRow("词库 / 词汇标记", fmtCount(state.banks.banks.size) + " 个词库 · " + fmtCount(state.wordBook.size) + " 个标记", Icons.Default.Search, trailing = {}); GroupDivider()
+        SettingsRow("上次导出并校验", last ?: "从未", Icons.Default.CheckCircle, trailing = {})
     }
     Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Warn("请定期导出加密备份")
@@ -296,21 +424,24 @@ fun BackupSection(state: AppState) {
         PrimaryButton("导出加密备份") { mode = "export"; msg = null }
         QuietButton("从备份恢复") { opener.launch(arrayOf("*/*")); msg = null }
     }
-    msg?.let { Caption(it) }
+    msg?.let { Spacer(Modifier.height(10.dp)); YCard(padding = 16.dp) { Caption(it) } }
     if (mode == "export") {
-        Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(attachments, { attachments = it }); Text("包含附件（原始 PDF/Word、OCR 对照页、配图）") }
-        OutlinedTextField(pw, { pw = it }, label = { Text("备份口令（至少 8 位）") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(pw2, { pw2 = it }, label = { Text("再次输入口令") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(Radii.control)).background(c.surface)
+            .border(1.dp, c.line.copy(alpha = 0.65f), RoundedCornerShape(Radii.control))
+            .clickable { attachments = !attachments }.heightIn(min = 52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(attachments, { attachments = it }, colors = yCheckboxColors()); Text("包含附件（原始 PDF/Word、OCR 对照页、配图）", color = c.text) }
+        OutlinedTextField(pw, { pw = it }, label = { Text("备份口令（至少 8 位）") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp), shape = RoundedCornerShape(Radii.control), colors = bankFieldColors())
+        OutlinedTextField(pw2, { pw2 = it }, label = { Text("再次输入口令") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp), shape = RoundedCornerShape(Radii.control), colors = bankFieldColors())
         Warn("口令遗忘将无法找回，备份也无法解密。")
         PrimaryButton("选择保存位置并导出", enabled = pw.length >= 8 && pw == pw2) { creator.launch("yejian-backup.yjbk") }
     }
     if (mode == "restore" && restoreBytes != null) {
-        OutlinedTextField(pw, { pw = it }, label = { Text("备份口令") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(pw, { pw = it }, label = { Text("备份口令") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp), shape = RoundedCornerShape(Radii.control), colors = bankFieldColors())
         PrimaryButton("校验备份") { scope.launch { runCatching { withContext(Dispatchers.IO) { manager.stage(restoreBytes!!, pw.toCharArray()) } }
             .onSuccess { preview = it }.onFailure { msg = "校验失败：${it.message}" } } }
     }
     preview?.let { p ->
-        AlertDialog({ preview = null }, containerColor = c.surface, title = { Text("整库恢复（不合并）") }, text = { Column {
+        AlertDialog({ preview = null }, containerColor = c.surface, shape = RoundedCornerShape(Radii.card), title = { Text("整库恢复（不合并）", fontWeight = FontWeight.SemiBold) }, text = { Column {
             Text("本机：文章 ${p.local.articles} · 卡片 ${p.local.cards} · 事件 ${p.local.events}")
             Text("备份：文章 ${p.backup.articles} · 卡片 ${p.backup.cards} · 事件 ${p.backup.events}")
             p.warnings.forEach { Caption(it) }
@@ -318,7 +449,7 @@ fun BackupSection(state: AppState) {
             confirmButton = { TextButton({ preview = null; scope.launch {
                 val out = withContext(Dispatchers.IO) { manager.commit(confirmedOverwrite = true) }
                 if (out.ok) { state.loadAll(); msg = "恢复完成：文章 ${out.counts!!.articles} · 卡片 ${out.counts.cards}。请重新配置 AI 服务（未配置前不会发送任何数据）。" } else msg = out.error
-                mode = null; pw = "" } }) { Text("确认恢复", color = c.text) } },
+                mode = null; pw = "" } }) { Text("确认恢复", color = c.hero, fontWeight = FontWeight.SemiBold) } },
             dismissButton = { TextButton({ preview = null }) { Text("取消", color = c.text2) } })
     }
     TextButton({ scope.launch { val ok = withContext(Dispatchers.IO) { manager.undoLastRestore() }; if (ok) state.loadAll(); msg = if (ok) "已回退上一次恢复" else "没有可回退的恢复" } }, Modifier.heightIn(min = 48.dp)) { Text("回退上一次恢复", color = c.text2) }

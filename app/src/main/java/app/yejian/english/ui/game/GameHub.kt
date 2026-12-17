@@ -19,7 +19,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import app.yejian.english.ai.CachedImage
 import androidx.compose.material3.*
@@ -27,15 +32,23 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,6 +81,25 @@ fun GameTab(state: AppState) {
     }
 }
 
+/** 奶油输入框配色（游戏各页共用）。 */
+@Composable
+internal fun yFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = LocalYejian.current.hero, unfocusedBorderColor = LocalYejian.current.line,
+    focusedContainerColor = LocalYejian.current.surface, unfocusedContainerColor = LocalYejian.current.surface,
+    focusedLabelColor = LocalYejian.current.sage, unfocusedLabelColor = LocalYejian.current.text2,
+    cursorColor = LocalYejian.current.hero)
+
+/** 分组行右侧：真实计数 + 箭头。 */
+@Composable
+private fun NavCount(text: String) {
+    val c = LocalYejian.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp), color = c.text2, maxLines = 1)
+        Spacer(Modifier.width(4.dp))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2.copy(alpha = 0.75f), modifier = Modifier.size(20.dp))
+    }
+}
+
 /** 游戏二级页骨架：返回 + 标题；内容自己决定是否滚动。 */
 @Composable
 fun GameSubPage(title: String, onBack: () -> Unit, help: String? = null, content: @Composable ColumnScope.() -> Unit) {
@@ -77,7 +109,7 @@ fun GameSubPage(title: String, onBack: () -> Unit, help: String? = null, content
             IconActionButton(Icons.AutoMirrored.Filled.ArrowBack, "返回", modifier = Modifier.offset(x = (-12).dp), onClick = onBack)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Text(title, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = LocalYejian.current.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).semantics { heading() })
             if (help != null) HelpTooltipIcon(help, title)
         }
         Spacer(Modifier.height(8.dp))
@@ -96,11 +128,24 @@ fun GameHub(state: AppState) {
     state.game.spellVersion.collectAsState().value
     state.aiVersion.collectAsState().value
     val imgOk = state.gameImageConfigured()
+    val totalStars = progress.values.sumOf { it.totalStars }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageTitle("游戏")
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("游戏", style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = c.text,
+                modifier = Modifier.weight(1f).semantics { heading() })
+            val pill = RoundedCornerShape(999.dp)
+            Row(Modifier.shadow(4.dp, pill, ambientColor = c.brown.copy(alpha = 0.18f), spotColor = c.brown.copy(alpha = 0.22f))
+                .clip(pill).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), pill)
+                .semantics { contentDescription = "总星数 " + totalStars }
+                .padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Star, null, tint = c.gold, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(totalStars.toString(), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = c.text)
+            }
+        }
         session?.let { snap ->
             YCard(Modifier.padding(bottom = 12.dp), emphasized = true) {
-                Text("有一局没玩完", style = MaterialTheme.typography.titleMedium)
+                Text("有一局没玩完", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = c.text)
                 Caption(snap.meta.title + (if (snap.meta.mode == SessionMeta.MODE_CAMPAIGN) " · 第 " + (snap.meta.levelIndex + 1) + " 关" else "") + " · 得分 " + snap.score + " · 还剩 " + (snap.queue.size + snap.cards.size) + " 词")
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -110,51 +155,114 @@ fun GameHub(state: AppState) {
             }
         }
         val latest = lists.firstOrNull()
-        YCard(onClick = { if (lists.isEmpty()) state.game.go(GameScreen.Picker("list")) else if (lists.size == 1) state.game.go(GameScreen.Map(lists[0].id)) else state.game.go(GameScreen.Lists) }) {
-            Text("词单闯关", style = MaterialTheme.typography.titleMedium)
-            Caption("词单按每关 10 个词分关，过一关解锁下一关，按正确率拿 1–3 星。越往后越快、提示越少、图片卡越多。")
-            Spacer(Modifier.height(10.dp))
-            if (latest == null) SecondaryButton("先选词，建一个词单", Modifier.fillMaxWidth()) { state.game.go(GameScreen.Picker("list")) }
-            else {
-                val m = state.game.masteredIn(latest); val p = progress[latest.id]
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(latest.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("★ " + (p?.totalStars ?: 0), color = Color(GamePalette(isDarkGame()).gold), fontWeight = FontWeight.SemiBold)
+        // 词单闯关 hero：深鼠尾草绿大卡 + 关卡路径（全部真实数据；关数多时以当前关为中心开 10 关窗口）
+        val heroShape = RoundedCornerShape(28.dp)
+        Box(Modifier.fillMaxWidth()
+            .shadow(8.dp, heroShape, ambientColor = c.hero.copy(alpha = 0.28f), spotColor = c.hero.copy(alpha = 0.34f))
+            .clip(heroShape)
+            .background(Brush.linearGradient(listOf(c.hero, c.hero, c.sage.copy(alpha = 0.85f))))
+            .clickable { if (lists.isEmpty()) state.game.go(GameScreen.Picker("list")) else if (lists.size == 1) state.game.go(GameScreen.Map(lists[0].id)) else state.game.go(GameScreen.Lists) }) {
+            Box(Modifier.align(Alignment.TopEnd).offset(x = 56.dp, y = (-64).dp).size(176.dp).clip(CircleShape).background(c.onHero.copy(alpha = 0.07f)))
+            Box(Modifier.align(Alignment.TopEnd).offset(x = 18.dp, y = (-30).dp).size(104.dp).clip(CircleShape).background(c.gold.copy(alpha = 0.12f)))
+            Column(Modifier.fillMaxWidth().padding(22.dp)) {
+                Text("词单闯关", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold), color = c.onHero)
+                Spacer(Modifier.height(8.dp))
+                Text("词单按每关 10 个词分关，过一关解锁下一关，按正确率拿 1–3 星。越往后越快、提示越少、图片卡越多。",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp), color = c.heroMuted)
+                Spacer(Modifier.height(16.dp))
+                if (latest == null) SecondaryButton("先选词，建一个词单", Modifier.fillMaxWidth()) { state.game.go(GameScreen.Picker("list")) }
+                else {
+                    val m = state.game.masteredIn(latest); val p = progress[latest.id] ?: ListProgress(latest.id)
+                    val levelCount = latest.levelCount; val cur = p.current(levelCount)
+                    if (levelCount > 0) {
+                        val show = minOf(levelCount, 10)
+                        val start = (cur - show / 2).coerceIn(0, (levelCount - show).coerceAtLeast(0))
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val slot = maxWidth / show
+                        val wrap = minOf(36.dp, slot * 0.94f)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            for (idx in start until start + show) {
+                                if (idx > start) Box(Modifier.weight(1f).height(2.dp).clip(CircleShape)
+                                    .background(if ((p.stars[idx - 1] ?: 0) > 0) c.gold.copy(alpha = 0.75f) else c.onHero.copy(alpha = 0.25f)))
+                                val passed = (p.stars[idx] ?: 0) > 0; val isCur = idx == cur
+                                Box(Modifier.size(wrap).clip(CircleShape)
+                                    .background(if (isCur) c.onHero.copy(alpha = 0.22f) else Color.Transparent)
+                                    .semantics { contentDescription = "第 " + (idx + 1) + " 关" + (if (passed) "，已过关" else if (isCur) "，当前关" else if (p.unlocked(idx)) "" else "，未解锁") },
+                                    contentAlignment = Alignment.Center) {
+                                    Box(Modifier.size(if (isCur) wrap - 5.dp else wrap - 7.dp).clip(CircleShape)
+                                        .background(if (isCur) c.onHero else if (passed) c.gold else c.onHero.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center) {
+                                        if (passed && !isCur) Icon(Icons.Default.Check, null, tint = c.hero, modifier = Modifier.size(15.dp))
+                                        else Text((idx + 1).toString(), fontSize = if (idx + 1 >= 10) 11.sp else 12.5.sp,
+                                            fontWeight = FontWeight.Bold, color = if (isCur) c.hero else c.heroMuted, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(buildAnnotatedString {
+                            withStyle(SpanStyle(color = c.onHero, fontWeight = FontWeight.Bold)) { append(latest.name) }
+                            withStyle(SpanStyle(color = c.heroMuted)) { append(" · 已掌握 " + m + "/" + latest.words.size) }
+                        }, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(12.dp))
+                        Text("第 " + (cur + 1) + " / " + levelCount + " 关",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold), color = c.onHero, maxLines = 1)
+                    }
                 }
-                Caption("已掌握 " + m + "/" + latest.words.size + " · 第 " + ((p ?: ListProgress(latest.id)).current(latest.levelCount) + 1) + " / " + latest.levelCount + " 关")
-                ThinProgress(if (latest.words.isEmpty()) 0f else m.toFloat() / latest.words.size, Modifier.fillMaxWidth().padding(top = 6.dp))
             }
         }
-        Spacer(Modifier.height(12.dp))
-        YCard(onClick = { state.game.go(GameScreen.Picker("free")) }) {
-            Text("自由模式", style = MaterialTheme.typography.titleMedium)
-            Caption("自己选词、选速度和规则：轻松 / 标准 / 挑战，或者全部自定义，也可以玩无尽模式。")
+        Spacer(Modifier.height(14.dp))
+        YCard(onClick = { state.game.go(GameScreen.Picker("free")) }, padding = 20.dp) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(c.hero), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.PlayArrow, null, tint = c.onHero, modifier = Modifier.size(28.dp))
+                }
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("自由模式", style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold), color = c.text)
+                    Spacer(Modifier.height(4.dp))
+                    Text("自己选词、选速度和规则：轻松 / 标准 / 挑战，或者全部自定义，也可以玩无尽模式。",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp), color = c.text2)
+                }
+                Spacer(Modifier.width(8.dp))
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2.copy(alpha = 0.75f), modifier = Modifier.size(20.dp))
+            }
         }
         SettingsGroup {
-            NavRow("我的词单", lists.size.toString() + " 个") { state.game.go(GameScreen.Lists) }
+            SettingsRow("我的词单", icon = Icons.AutoMirrored.Filled.List, onClick = { state.game.go(GameScreen.Lists) },
+                trailing = { NavCount(lists.size.toString() + " 个") })
             GroupDivider()
-            NavRow("单词配图", state.gameImageCache.count.toString() + " 张") { state.game.go(GameScreen.Gallery) }
+            SettingsRow("单词配图", icon = Icons.Default.Star, onClick = { state.game.go(GameScreen.Gallery) },
+                trailing = { NavCount(state.gameImageCache.count.toString() + " 张") })
             GroupDivider()
-            NavRow("历史", hist.size.toString() + " 局") { state.game.go(GameScreen.History) }
+            SettingsRow("历史", icon = Icons.Default.DateRange, onClick = { state.game.go(GameScreen.History) },
+                trailing = { NavCount(hist.size.toString() + " 局") })
         }
         SettingsGroup("图片卡") {
-            Column(Modifier.padding(16.dp)) {
-                if (imgOk) Caption("生图模型：" + state.gameImageLabel() + "。画好的图永久缓存，同一个词不再花 Token。")
+            Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+                if (imgOk) Text(buildAnnotatedString {
+                        append("生图模型 ")
+                        withStyle(SpanStyle(color = c.text, fontWeight = FontWeight.Bold)) { append(state.gameImageLabel()) }
+                        append("。画好的图永久缓存，同一个词不再花 Token。")
+                    }, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp, lineHeight = 21.sp), color = c.text2)
                 else { Caption("还没配置生图模型，现在只出中文卡。"); Spacer(Modifier.height(8.dp))
                     SecondaryButton("去设置", Modifier.fillMaxWidth()) { state.goAiSettings.value = true } }
             }
             GroupDivider()
-            SettingsRow("没有具体形象的词也出图", "默认只给能画出来的词出图；打开后全部出图（else、along 这类虚词始终不出图）", trailing = { Switch(prefs.forceImages, { v -> state.game.updatePrefs { it.copy(forceImages = v) } }) })
+            SettingsRow("没有具体形象的词也出图", "默认只给能画出来的词出图；打开后全部出图（else、along 这类虚词始终不出图）", trailing = { Switch(prefs.forceImages, { v -> state.game.updatePrefs { it.copy(forceImages = v) } }, colors = ySwitchColors()) })
             GroupDivider()
-            SettingsRow("抽象词也配图", "freedom、reason、truth 这类抽象词用象征画面出图；关掉后抽象词一律用中文卡", trailing = { Switch(prefs.abstractImages, { v -> state.game.updatePrefs { it.copy(abstractImages = v) } }) })
+            SettingsRow("抽象词也配图", "freedom、reason、truth 这类抽象词用象征画面出图；关掉后抽象词一律用中文卡", trailing = { Switch(prefs.abstractImages, { v -> state.game.updatePrefs { it.copy(abstractImages = v) } }, colors = ySwitchColors()) })
         }
         SettingsGroup("红心") { StartLivesPicker(prefs.startLives) { v -> state.game.updatePrefs { it.copy(startLives = v) } } }
         SettingsGroup("音效与震动") {
-            SettingsRow("音效", "拼对、拼错、升关、通关", trailing = { Switch(prefs.sound, { v -> state.game.updatePrefs { it.copy(sound = v) } }) })
+            SettingsRow("音效", "拼对、拼错、升关、通关", trailing = { Switch(prefs.sound, { v -> state.game.updatePrefs { it.copy(sound = v) } }, colors = ySwitchColors()) })
             GroupDivider()
-            SettingsRow("震动", "拼错、漏掉时短震一下", trailing = { Switch(prefs.haptics, { v -> state.game.updatePrefs { it.copy(haptics = v) } }) })
+            SettingsRow("震动", "拼错、漏掉时短震一下", trailing = { Switch(prefs.haptics, { v -> state.game.updatePrefs { it.copy(haptics = v) } }, colors = ySwitchColors()) })
         }
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(36.dp))
     }
 }
 
@@ -204,7 +312,7 @@ fun WordPickerScreen(state: AppState, s: GameScreen.Picker) {
             articles.sortedByDescending { it.id == articleSel }.take(10).forEach { a -> YChip(a.title.take(14), a.id == articleSel) { articleSel = a.id } }
         }
         OutlinedTextField(picker.query.also { tick }, { picker.query = it; tick++ }, Modifier.fillMaxWidth().padding(top = 4.dp), singleLine = true,
-            placeholder = { Text("搜索单词或释义") }, shape = RoundedCornerShape(12.dp))
+            placeholder = { Text("搜索单词或释义") }, shape = RoundedCornerShape(16.dp), colors = yFieldColors())
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             YButton("全选", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { picker.selectAllVisible(); tick++ }
             YButton("清空", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { picker.clear(); tick++ }
@@ -216,21 +324,24 @@ fun WordPickerScreen(state: AppState, s: GameScreen.Picker) {
         drawNote?.let { Caption(it, Modifier.padding(top = 6.dp)) }
         val vis = remember(tick) { picker.visible() }
         Caption((if (loading) "加载中… · " else "") + "已选 " + picker.count.also { tick } + " / 共 " + picker.all.size + " 个", Modifier.padding(vertical = 6.dp))
-        LazyColumn(Modifier.weight(1f)) {
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
             items(vis, key = { it.key }) { w ->
                 val on = picker.isSelected(w.key).also { tick }
-                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { picker.toggle(w.key); tick++ }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(on, { picker.toggle(w.key); tick++ })
+                val rowShape = RoundedCornerShape(20.dp)
+                Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(rowShape)
+                    .background(if (on) c.goldSoft.copy(alpha = 0.55f) else c.surface)
+                    .border(1.dp, if (on) c.gold.copy(alpha = 0.55f) else c.line.copy(alpha = 0.65f), rowShape)
+                    .clickable { picker.toggle(w.key); tick++ }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(on, { picker.toggle(w.key); tick++ }, colors = CheckboxDefaults.colors(checkedColor = c.hero, checkmarkColor = c.onHero, uncheckedColor = c.line))
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(w.word, fontFamily = FontFamily.Serif, fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                            Text(w.word, fontFamily = FontFamily.Serif, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1)
                             if (w.pos.isNotBlank()) Text("  " + w.pos.take(8), color = c.text2, fontSize = 12.sp, maxLines = 1)
                         }
                         Text(if (GameMeanings.missing(w.zh)) "暂无释义" else w.zh, color = c.text2, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (w.isNew) Pill("生词", Tone.OUTLINE)
+                    if (w.isNew) Pill("生词", Tone.ACCENT)
                 }
-                HorizontalDivider(thickness = 0.5.dp, color = c.line)
             }
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -273,11 +384,11 @@ private fun defaultListName(state: AppState, sources: Set<String>, articleId: St
 @Composable
 fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
     var t by remember { mutableStateOf(initial) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
-        text = { OutlinedTextField(t, { t = it.take(20) }, singleLine = true, shape = RoundedCornerShape(12.dp)) },
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title, fontWeight = FontWeight.Bold) },
+        text = { OutlinedTextField(t, { t = it.take(20) }, singleLine = true, shape = RoundedCornerShape(16.dp), colors = yFieldColors()) },
         confirmButton = { YButton("保存", kind = ButtonKind.PRIMARY, compact = true, enabled = t.isNotBlank()) { onOk(t) } },
         dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true, onClick = onDismiss) },
-        containerColor = LocalYejian.current.surface)
+        containerColor = LocalYejian.current.surface, shape = RoundedCornerShape(28.dp))
 }
 
 // ———————————— 出图检测提示 / 预生成 ————————————
@@ -289,15 +400,15 @@ fun DepictNotice(items: List<DepictVerdict>, modelNote: String?, onUseZh: () -> 
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().background(c.bg).padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
         Spacer(Modifier.height(48.dp))
-        Text("有些词画不出来", style = MaterialTheme.typography.headlineSmall)
+        Text("有些词画不出来", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = c.text)
         Spacer(Modifier.height(6.dp))
         Caption("以下 " + items.size + " 个词没有具体形象，无法出图：")
         Spacer(Modifier.height(12.dp))
         YCard(Modifier.fillMaxWidth()) {
             items.forEachIndexed { i, v ->
-                if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp), thickness = 0.5.dp, color = c.line)
+                if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp), thickness = 1.dp, color = c.line.copy(alpha = 0.55f))
                 Row(verticalAlignment = Alignment.Top) {
-                    Text(v.word, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 16.sp, modifier = Modifier.widthIn(min = 72.dp, max = 140.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(v.word, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = c.text, modifier = Modifier.widthIn(min = 72.dp, max = 140.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         if (v.zh.isNotBlank()) Text(v.zh, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -328,7 +439,7 @@ fun ImagePrepPanel(state: AppState, words: List<GameWord>) {
     // 「已有图」按补完释义后的词算（和预生成用的同一套 key），不然会少算、让人以为还要再画
     val missing by produceState(-1, words, st.drawDone, st.running) { value = withContext(Dispatchers.IO) { state.game.images.missing(state.fillGameMeanings(words)).size } }
     SettingsGroup("图片卡", "提前把这批词的图画好，开局就不用等。") {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
             if (!imgOk) { Caption("还没配置生图模型，这一批只出中文卡。"); Spacer(Modifier.height(8.dp))
                 SecondaryButton("去设置生图模型", Modifier.fillMaxWidth()) { state.goAiSettings.value = true }; return@Column }
             Caption(if (missing < 0) "正在统计已有图…" else "已有图 " + (words.size - missing) + " / " + words.size + " 个词")
@@ -365,20 +476,21 @@ fun zhLookup(words: List<GameWord>): (String, String) -> String {
 /** 「检测 x/y」「已画 x/y」两行进度。 */
 @Composable
 fun PrepProgressLines(st: app.yejian.english.ai.GameImagePipeline.State) {
+    val c = LocalYejian.current
     val stopped = st.stage == app.yejian.english.ai.GameImagePipeline.Stage.STOPPED
     Spacer(Modifier.height(8.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(st.checkLabel, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Text(st.checkLabel, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.weight(1f))
         if (st.checking) Caption("后台进行中") else if (stopped) Caption("已停止")
     }
-    ThinProgress(if (st.checkTotal == 0) 0f else st.checkDone.toFloat() / st.checkTotal, Modifier.fillMaxWidth().padding(top = 6.dp), height = 4.dp)
+    ThinProgress(if (st.checkTotal == 0) 0f else st.checkDone.toFloat() / st.checkTotal, Modifier.fillMaxWidth().padding(top = 6.dp), height = 5.dp, color = c.gold)
     if (st.drawTotal > 0 || !st.checking) {
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(st.drawLabel, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(st.drawLabel, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.weight(1f))
             if (st.stage == app.yejian.english.ai.GameImagePipeline.Stage.DRAW) Caption("后台进行中")
         }
-        ThinProgress(if (st.drawTotal == 0) 0f else st.drawDone.toFloat() / st.drawTotal, Modifier.fillMaxWidth().padding(top = 6.dp), height = 4.dp)
+        ThinProgress(if (st.drawTotal == 0) 0f else st.drawDone.toFloat() / st.drawTotal, Modifier.fillMaxWidth().padding(top = 6.dp), height = 5.dp, color = c.gold)
     }
     if (!st.counts.isEmpty) DrawCountsLine(st.counts, Modifier.padding(top = 8.dp))
 }
@@ -391,8 +503,8 @@ fun DrawCountsLine(n: app.yejian.english.ai.GameImageService.DrawCounts, modifie
         Caption(title)
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("请求" to n.requests, "成功" to n.ok, "失败" to n.failed, "重试" to n.retries).forEach { (k, v) ->
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).border(1.dp, c.line, RoundedCornerShape(10.dp)).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(v.toString(), style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(c.track.copy(alpha = 0.55f)).border(1.dp, c.line.copy(alpha = 0.65f), RoundedCornerShape(16.dp)).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(v.toString(), style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold), color = c.text)
                     Text(k, style = MaterialTheme.typography.labelSmall, color = c.text2)
                 }
             }
@@ -416,7 +528,7 @@ fun FreeSetupScreen(state: AppState, words: List<GameWord>) {
     GameSubPage("自由模式", { state.game.go(GameScreen.Picker("free")) }) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Caption(words.size.toString() + " 个词 · " + summary(s))
-            Text("预设", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+            Text("预设", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = LocalYejian.current.text, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 all.forEach { p -> YChip(p.name, p.id == presetId) { presetId = p.id; s = p.settings } }
                 YChip("自定义", presetId == "custom") { presetId = "custom" }
@@ -439,7 +551,7 @@ fun FreeSetupScreen(state: AppState, words: List<GameWord>) {
     if (naming) NameDialog("预设名称", "我的预设", { naming = false }) { n -> val p = state.game.saveCustomPreset(n, s); presetId = p.id; naming = false }
     confirmDel?.let { p -> AlertDialog(onDismissRequest = { confirmDel = null }, title = { Text("删除预设「" + p.name + "」？") },
         confirmButton = { YButton("删除", kind = ButtonKind.DESTRUCTIVE, compact = true) { state.game.deleteCustomPreset(p.id); presetId = "standard"; s = GamePresets.STANDARD.settings; confirmDel = null } },
-        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { confirmDel = null } }, containerColor = LocalYejian.current.surface) }
+        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { confirmDel = null } }, containerColor = LocalYejian.current.surface, shape = RoundedCornerShape(28.dp)) }
 }
 
 fun summary(s: GameSettings): String = buildString {
@@ -453,25 +565,27 @@ private fun fmt1(f: Float): String = if (f == f.toInt().toFloat()) f.toInt().toS
 
 @Composable
 private fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, text: String, onChange: (Float) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    val c = LocalYejian.current
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Text(text, color = LocalYejian.current.text2, style = MaterialTheme.typography.bodyMedium)
+            Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = c.text, modifier = Modifier.weight(1f))
+            Text(text, color = c.text, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1,
+                modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(c.track).padding(horizontal = 10.dp, vertical = 3.dp))
         }
         // 不用 steps（刻度点太密很乱）；取整在 onChange 里做
         Slider(value.coerceIn(range.start, range.endInclusive), { v -> onChange(if (steps > 0) Math.round(v).toFloat() else v) }, valueRange = range,
-            colors = SliderDefaults.colors(thumbColor = LocalYejian.current.primary, activeTrackColor = LocalYejian.current.primary, inactiveTrackColor = LocalYejian.current.line))
+            colors = ySliderColors())
     }
 }
 
 @Composable
 private fun SwitchRow(label: String, desc: String?, on: Boolean, onChange: (Boolean) -> Unit) =
-    SettingsRow(label, desc, onClick = { onChange(!on) }, trailing = { Switch(on, onChange) })
+    SettingsRow(label, desc, onClick = { onChange(!on) }, trailing = { Switch(on, onChange, colors = ySwitchColors()) })
 
 @Composable
 private fun ChipRow(label: String, content: @Composable RowScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyLarge)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = LocalYejian.current.text)
         Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), content = content)
     }
 }
@@ -534,8 +648,8 @@ fun LevelMapScreen(state: AppState, listId: String) {
     state.game.spellVersion.collectAsState().value
     val l = lists.firstOrNull { it.id == listId }
     if (l == null) { LaunchedEffect(Unit) { state.game.go(GameScreen.Hub) }; return }
+    val c = LocalYejian.current
     val p = progressAll[l.id] ?: ListProgress(l.id)
-    val pal = GamePalette(isDarkGame())
     val cur = p.current(l.levelCount)
     GameSubPage(l.name, { state.game.go(GameScreen.Hub) }, "每关 " + l.levelSize + " 个词。通关且正确率 ≥ 60% 一星、≥ 75% 两星、≥ 90% 三星；拿到星就解锁下一关。") {
         LazyColumn(Modifier.weight(1f)) {
@@ -543,11 +657,16 @@ fun LevelMapScreen(state: AppState, listId: String) {
                 val m = state.game.masteredIn(l)
                 Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Caption(l.words.size.toString() + " 个词 · " + l.levelCount + " 关 · 已掌握 " + m, Modifier.weight(1f))
-                    Text("★ " + p.totalStars + "/" + (l.levelCount * 3), color = Color(pal.gold), fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.clip(RoundedCornerShape(999.dp)).background(c.goldSoft).border(1.dp, c.gold.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Star, null, tint = c.gold, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(p.totalStars.toString() + "/" + (l.levelCount * 3), color = c.text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
                 }
                 ChipRowPlain("每关词数") { listOf(5, 10, 15, 20).forEach { n -> YChip(n.toString(), l.levelSize == n) { state.game.setLevelSize(l.id, n) } } }
             }
-            items(l.levelCount) { i -> LevelNode(i, l, p, cur, pal) { startCampaignLevel(state, l, i) } }
+            items(l.levelCount) { i -> LevelNode(i, l, p, cur) { startCampaignLevel(state, l, i) } }
             item {
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -574,13 +693,13 @@ private val BIAS = floatArrayOf(-0.55f, 0.1f, 0.6f, 0.1f)
 
 /** 关卡地图上的一个节点：之字形排布，虚线连到上一关；已过关显示星，当前关描边强调，未解锁显示锁。 */
 @Composable
-private fun LevelNode(i: Int, l: SavedList, p: ListProgress, cur: Int, pal: GamePalette, onClick: () -> Unit) {
+private fun LevelNode(i: Int, l: SavedList, p: ListProgress, cur: Int, onClick: () -> Unit) {
     val c = LocalYejian.current
     val stars = p.stars[i] ?: 0
     val unlocked = p.unlocked(i)
     val isCur = i == cur
     val node = 58.dp; val rowH = 104.dp
-    val lineColor = Color(pal.border)
+    val lineColor = if (stars > 0) c.gold.copy(alpha = 0.7f) else c.line
     BoxWithConstraints(Modifier.fillMaxWidth().height(rowH)) {
         val wPx = constraints.maxWidth.toFloat()
         Canvas(Modifier.fillMaxSize()) {
@@ -595,15 +714,17 @@ private fun LevelNode(i: Int, l: SavedList, p: ListProgress, cur: Int, pal: Game
         }
         Column(Modifier.align(androidx.compose.ui.BiasAlignment(BIAS[i % 4], -1f)), horizontalAlignment = Alignment.CenterHorizontally) {
             val shape = CircleShape
-            Box(Modifier.size(node).clip(shape).background(if (isCur) c.primary else if (stars > 0) Color(pal.card) else c.bgAlt)
-                .border(if (isCur) 0.dp else 1.5.dp, if (stars > 0) Color(pal.gold).copy(alpha = 0.7f) else c.line, shape)
+            Box(Modifier.size(node)
+                .shadow(if (isCur) 7.dp else 4.dp, shape, ambientColor = c.brown.copy(alpha = 0.2f), spotColor = c.brown.copy(alpha = 0.24f))
+                .clip(shape).background(if (isCur) c.hero else if (stars > 0) c.goldSoft else c.track)
+                .border(if (isCur) 3.dp else 1.5.dp, if (isCur) c.sageSoft else if (stars > 0) c.gold.copy(alpha = 0.7f) else c.line, shape)
                 .then(if (unlocked) Modifier.clickable(onClick = onClick) else Modifier), contentAlignment = Alignment.Center) {
                 if (!unlocked) Icon(Icons.Default.Lock, "未解锁", tint = c.text2, modifier = Modifier.size(20.dp))
-                else Text((i + 1).toString(), fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, color = if (isCur) c.onPrimary else c.text)
+                else Text((i + 1).toString(), fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = if (isCur) c.onHero else c.text)
             }
             Spacer(Modifier.height(3.dp))
             Text(if (stars > 0) "★".repeat(stars) + "☆".repeat(3 - stars) else if (isCur) "当前" else if (unlocked) "☆☆☆" else Rounds.level(l.words, l.levelSize, i).size.toString() + " 词",
-                color = if (stars > 0) Color(pal.gold) else c.text2, fontSize = 12.sp, maxLines = 1)
+                color = if (stars > 0) c.gold else c.text2, fontSize = 12.sp, maxLines = 1)
         }
     }
 }
@@ -620,13 +741,17 @@ fun ListsScreen(state: AppState) {
     var deleting by remember { mutableStateOf<SavedList?>(null) }
     GameSubPage("我的词单", { state.game.go(GameScreen.Hub) }) {
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (lists.isEmpty()) item { EmptyState(Icons.Default.Star, "还没有词单", "从文章生词、生词本或考试词表里挑词，存成词单，就能按关闯。") }
+            if (lists.isEmpty()) item { EmptyState(Icons.AutoMirrored.Filled.List, "还没有词单", "从文章生词、生词本或考试词表里挑词，存成词单，就能按关闯。") }
             items(lists, key = { it.id }) { l ->
                 val p = progress[l.id] ?: ListProgress(l.id); val m = state.game.masteredIn(l)
                 YCard(onClick = { state.game.go(GameScreen.Map(l.id)) }) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(l.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("★ " + p.totalStars, color = Color(GamePalette(isDarkGame()).gold), fontWeight = FontWeight.SemiBold)
+                        IconBadge(Icons.AutoMirrored.Filled.List, l.name, size = 40.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Text(l.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(Icons.Default.Star, null, tint = c.gold, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(p.totalStars.toString(), color = c.text, fontWeight = FontWeight.Bold)
                     }
                     Caption(l.words.size.toString() + " 个词 · " + l.levelCount + " 关 · 已掌握 " + m)
                     ThinProgress(if (l.words.isEmpty()) 0f else m.toFloat() / l.words.size, Modifier.fillMaxWidth().padding(vertical = 8.dp))
@@ -644,7 +769,7 @@ fun ListsScreen(state: AppState) {
     deleting?.let { l -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除词单「" + l.name + "」？") },
         text = { Text("闯关进度一起删除；单词的拼写记录和配图保留。") },
         confirmButton = { YButton("删除", kind = ButtonKind.DESTRUCTIVE, compact = true) { state.game.deleteList(l.id); deleting = null } },
-        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { deleting = null } }, containerColor = c.surface) }
+        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { deleting = null } }, containerColor = c.surface, shape = RoundedCornerShape(28.dp)) }
 }
 
 // ———————————— 单词配图 ————————————
@@ -694,12 +819,13 @@ fun GalleryScreen(state: AppState) {
         if (rd.total > 0) {
             Caption((if (rd.running) "正在用新提示词重画 " else if (rd.stopped) "已停止重画 " else "重画完成 ") + rd.done + "/" + rd.total + " · 已替换 " + rd.replaced + " 张" +
                 (if (rd.failures.isNotEmpty()) " · 没画成 " + rd.failures.size + " 张（旧图保留）" else ""), Modifier.padding(top = 4.dp))
+            ThinProgress(if (rd.total == 0) 0f else rd.done.toFloat() / rd.total, Modifier.fillMaxWidth().padding(top = 6.dp), height = 5.dp, color = c.gold)
             if (!rd.counts.isEmpty) Caption("重画请求：" + rd.counts.label)
             rd.failures.take(5).forEach { f -> Caption(f.word + " — " + f.reason) }
         }
         Spacer(Modifier.height(8.dp))
         if (items.isEmpty()) EmptyState(Icons.Default.Star, "还没有配图", "在自由模式或关卡地图里点「预生成图片」，或者开一局带图片卡的游戏。")
-        else LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        else LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
             items(items, key = { it.key + "@" + it.at }) { im -> CachedThumb(state, im) { sel = im; err = null } }
         }
     }
@@ -708,7 +834,7 @@ fun GalleryScreen(state: AppState) {
     if (clearAll) AlertDialog(onDismissRequest = { clearAll = false }, title = { Text("清空全部配图？") },
         text = { Text("删掉 " + items.size + " 张图（" + fmtBytes(state.gameImageCache.totalBytes()) + "）。以后需要时会重新画，要再花 Token。") },
         confirmButton = { YButton("清空", kind = ButtonKind.DESTRUCTIVE, compact = true) { scope.launch { withContext(Dispatchers.IO) { state.gameImageCache.clear() }; ver++; clearAll = false } } },
-        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { clearAll = false } }, containerColor = c.surface)
+        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { clearAll = false } }, containerColor = c.surface, shape = RoundedCornerShape(28.dp))
 }
 
 @Composable
@@ -716,11 +842,18 @@ fun CachedThumb(state: AppState, im: CachedImage, big: Boolean = false, onClick:
     val c = LocalYejian.current
     val px = with(androidx.compose.ui.platform.LocalDensity.current) { (if (big) 220.dp else 96.dp).roundToPx() }
     val bmp by produceState<ImageBitmap?>(null, im.key, im.at) { value = withContext(Dispatchers.IO) { state.gameImageCache.bytes(im.key)?.let { app.yejian.english.data.GameImageCodec.decodeForCard(it, px) } } }
-    val shape = RoundedCornerShape(12.dp)
-    Column(Modifier.then(if (big) Modifier.fillMaxWidth() else Modifier).clip(shape).border(1.dp, c.line, shape).clickable(onClick = onClick).padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(c.bgAlt), contentAlignment = Alignment.Center) {
+    val shape = RoundedCornerShape(20.dp)
+    Column(Modifier.then(if (big) Modifier.fillMaxWidth() else Modifier)
+        .shadow(5.dp, shape, ambientColor = c.brown.copy(alpha = 0.16f), spotColor = c.brown.copy(alpha = 0.2f))
+        .clip(shape).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), shape).clickable(onClick = onClick).padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)).background(c.track.copy(alpha = 0.6f)), contentAlignment = Alignment.Center) {
             bmp?.let { Image(it, im.word, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) } }
-        if (!big) Text(im.word, fontFamily = FontFamily.Serif, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+        if (!big) {
+            Text(im.word, fontFamily = FontFamily.Serif, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+            val sense = GameText.sense(im.zh)
+            if (sense.isNotBlank()) Text(sense, fontSize = 11.5.sp, color = c.text2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp, bottom = 2.dp))
+        }
     }
 }
 
@@ -731,7 +864,6 @@ fun HistoryScreen(state: AppState) {
     val c = LocalYejian.current
     val hist by state.game.history.collectAsState()
     var confirm by remember { mutableStateOf(false) }
-    val pal = GamePalette(isDarkGame())
     val fmt = remember { java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA) }
     GameSubPage("历史", { state.game.go(GameScreen.Hub) }) {
         val all = hist.reversed()
@@ -743,27 +875,28 @@ fun HistoryScreen(state: AppState) {
             }
             Spacer(Modifier.height(10.dp))
         }
-        LazyColumn(Modifier.weight(1f)) {
-            if (all.isEmpty()) item { Caption("还没有玩过。") }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
+            if (all.isEmpty()) item { EmptyState(Icons.Default.DateRange, "还没有玩过。", "玩完一局后，这里会留下分数、正确率和星数。") }
             items(all, key = { it.id }) { h ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                val rowShape = RoundedCornerShape(20.dp)
+                Row(Modifier.fillMaxWidth().clip(rowShape).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), rowShape)
+                    .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(h.title + (if (h.mode == SessionMeta.MODE_CAMPAIGN) " · 第 " + h.level + " 关" else ""), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(h.title + (if (h.mode == SessionMeta.MODE_CAMPAIGN) " · 第 " + h.level + " 关" else ""), style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Caption(fmt.format(java.util.Date(h.at)) + " · 正确率 " + (h.accuracy * 100).toInt() + "% · " + fmtDuration(h.durationMs) + (if (h.wrongWords.isNotEmpty()) " · 错 " + h.wrongWords.size else ""))
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(h.score.toString(), fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                        Text("★".repeat(h.stars) + "☆".repeat((3 - h.stars).coerceAtLeast(0)), color = Color(pal.gold), fontSize = 11.sp)
+                        Text(h.score.toString(), fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 19.sp, color = c.text)
+                        Text("★".repeat(h.stars) + "☆".repeat((3 - h.stars).coerceAtLeast(0)), color = c.gold, fontSize = 11.sp)
                     }
                 }
-                HorizontalDivider(thickness = 0.5.dp, color = c.line)
             }
         }
         if (all.isNotEmpty()) SecondaryButton("清空历史", Modifier.fillMaxWidth().padding(vertical = 10.dp)) { confirm = true }
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("清空历史？") }, text = { Text("只清空对局记录；拼写掌握和闯关进度保留。") },
         confirmButton = { YButton("清空", kind = ButtonKind.DESTRUCTIVE, compact = true) { state.game.clearHistory(); confirm = false } },
-        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { confirm = false } }, containerColor = c.surface)
+        dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { confirm = false } }, containerColor = c.surface, shape = RoundedCornerShape(28.dp))
 }
 
 /** v1.0.19 开局红心：按模式默认 / 1 / 3 / 5 / 10 / 无限 / 自定义（1–99）。只影响新开的局。 */
@@ -773,8 +906,8 @@ internal fun StartLivesPicker(value: Int, onChange: (Int) -> Unit) {
     val custom = value > 0 && value !in StartLives.CHOICES
     var editing by remember { mutableStateOf(custom) }
     var text by remember(value) { mutableStateOf(if (value > 0) value.toString() else "") }
-    Column(Modifier.padding(16.dp)) {
-        Text("开局红心", style = MaterialTheme.typography.bodyLarge)
+    Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+        Text("开局红心", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = LocalYejian.current.text)
         Caption("每局开始时有几颗心；漏掉一个词扣一颗。「按模式默认」就是以前的规则（闯关 3 颗，自由模式按预设）。选「无限」顶栏显示 ∞，不会因为扣心结束。")
         Spacer(Modifier.height(8.dp))
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -786,7 +919,7 @@ internal fun StartLivesPicker(value: Int, onChange: (Int) -> Unit) {
         if (editing) {
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(text, { t -> val d = t.filter { it.isDigit() }.take(2); text = d; d.toIntOrNull()?.takeIf { it in 1..99 }?.let(onChange) },
-                Modifier.fillMaxWidth(), singleLine = true, label = { Text("红心数（1–99）") },
+                Modifier.fillMaxWidth(), singleLine = true, label = { Text("红心数（1–99）") }, shape = RoundedCornerShape(16.dp), colors = yFieldColors(),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
         }
     }

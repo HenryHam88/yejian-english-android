@@ -39,14 +39,14 @@ import androidx.compose.ui.window.PopupProperties
 import app.yejian.english.ui.theme.LocalYejian
 
 /*
- * 按钮与控件原语（编辑式极简）：
- * 主按钮曜石实底；次按钮纯表面 + 细边框；幽灵按钮无底色，按压时浮现暖石底；危险按钮为克制的绯红。
- * 统一 12dp 圆角、15sp Medium 标签、≥48dp 触控高度、按压 0.97 缩放。
+ * 按钮与控件原语（v1.0.23 新视觉）：
+ * 主按钮深鼠尾草绿胶囊白字；次按钮奶油底 + 细边框；幽灵按钮无底色，按压时浮现暖米底；危险按钮为克制的陶土红。
+ * 胶囊圆角、15sp SemiBold 标签、≥48dp 触控高度、按压 0.97 缩放。
  */
 enum class ButtonKind { PRIMARY, SECONDARY, GHOST, DESTRUCTIVE }
 
-private val BtnShape = RoundedCornerShape(12.dp)
-private val BtnLabel = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.1.sp, lineHeight = 20.sp)
+private val BtnShape = RoundedCornerShape(999.dp)
+private val BtnLabel = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.sp, lineHeight = 20.sp)
 
 @Composable
 fun YButton(text: String, modifier: Modifier = Modifier, kind: ButtonKind = ButtonKind.PRIMARY, enabled: Boolean = true, icon: ImageVector? = null, compact: Boolean = false, loading: Boolean = false, onClick: () -> Unit) {
@@ -55,13 +55,13 @@ fun YButton(text: String, modifier: Modifier = Modifier, kind: ButtonKind = Butt
     val pressed by src.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed && enabled) 0.97f else 1f, spring(dampingRatio = 0.7f, stiffness = 900f), label = "press")
     val (bg, fg, border) = when (kind) {
-        ButtonKind.PRIMARY -> Triple(if (pressed) c.primary.copy(alpha = 0.88f) else c.primary, c.onPrimary, Color.Transparent)
+        ButtonKind.PRIMARY -> Triple(if (pressed) c.hero.copy(alpha = 0.88f) else c.hero, c.onHero, Color.Transparent)
         ButtonKind.SECONDARY -> Triple(if (pressed) c.track else c.surface, c.text, c.line)
         ButtonKind.GHOST -> Triple(if (pressed) c.track else Color.Transparent, c.text, Color.Transparent)
         ButtonKind.DESTRUCTIVE -> Triple(if (pressed) c.danger.copy(alpha = 0.88f) else c.danger, Color.White, Color.Transparent)
     }
     Row(modifier.graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (enabled) 1f else if (loading) 0.72f else 0.38f }
-        .heightIn(min = 48.dp).clip(BtnShape).background(bg).border(1.dp, border, BtnShape)
+        .heightIn(min = 52.dp).clip(BtnShape).background(bg).border(1.dp, border, BtnShape)
         .clickable(src, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = if (compact) 14.dp else 20.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -86,18 +86,18 @@ fun IconActionButton(icon: ImageVector, contentDescription: String, modifier: Mo
     val pressed by src.collectIsPressedAsState()
     Box(modifier.size(48.dp).clickable(src, indication = null, enabled = enabled, role = Role.Button, onClickLabel = contentDescription, onClick = onClick)
         .semantics { this.contentDescription = contentDescription }, contentAlignment = Alignment.Center) {
-        Box(Modifier.size(40.dp).clip(CircleShape).background(if (pressed) c.track else Color.Transparent), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(if (pressed) c.track else c.surface.copy(alpha = 0.85f)).border(1.dp, c.line.copy(alpha = 0.6f), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = (tint ?: c.text).copy(alpha = if (enabled) 1f else 0.38f), modifier = Modifier.size(20.dp))
         }
     }
 }
 
-/** 胶囊筛选：未选为暖石底，选中为墨色实底；高度 36dp、外层触控区 48dp。 */
+/** 胶囊筛选：未选为奶油底，选中为深绿实底；外层触控区 48dp。 */
 @Composable
 fun YChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = LocalYejian.current
-    val bg by animateColorAsState(if (selected) c.primary else c.track, label = "chip")
-    val fg by animateColorAsState(if (selected) c.onPrimary else c.text2, label = "chipFg")
+    val bg by animateColorAsState(if (selected) c.hero else c.track, label = "chip")
+    val fg by animateColorAsState(if (selected) c.onHero else c.text2, label = "chipFg")
     Box(modifier.heightIn(min = 48.dp).clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Tab, onClick = onClick).semantics { this.selected = selected },
         contentAlignment = Alignment.Center) {
         Text(label, Modifier.clip(RoundedCornerShape(999.dp)).background(if (selected) bg else c.surface).border(1.dp, if (selected) bg else c.line, RoundedCornerShape(999.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
@@ -105,24 +105,24 @@ fun YChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onCli
     }
 }
 
-/** 分段控件：暖石轨道 + 滑动的浮起选中块。 */
+/** 分段控件：奶油轨道 + 滑动的深绿选中胶囊（设计图外观主题同款）。 */
 @Composable
 fun <T> SegmentedControl(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
     val c = LocalYejian.current
-    val track = RoundedCornerShape(12.dp); val thumb = RoundedCornerShape(9.dp)
-    BoxWithConstraints(modifier.clip(track).background(c.track).padding(3.dp)) {
+    val track = RoundedCornerShape(999.dp); val thumb = RoundedCornerShape(999.dp)
+    BoxWithConstraints(modifier.shadow(4.dp, track, ambientColor = Color(0xFF8A7A5C).copy(alpha = 0.16f), spotColor = Color(0xFF8A7A5C).copy(alpha = 0.2f)).clip(track).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), track).padding(5.dp)) {
         val n = options.size.coerceAtLeast(1)
         val idx = options.indexOfFirst { it.first == selected }
         if (maxWidth != Dp.Infinity && idx >= 0) {
             val w = maxWidth / n
             val x by animateDpAsState(w * idx, spring(dampingRatio = 0.85f, stiffness = 520f), label = "seg")
-            Box(Modifier.offset(x = x).width(w).height(42.dp).shadow(1.5.dp, thumb, clip = false).clip(thumb).background(c.raised).border(0.5.dp, c.line, thumb))
+            Box(Modifier.offset(x = x).width(w).height(46.dp).shadow(3.dp, thumb, clip = false, ambientColor = Color(0xFF2E4238).copy(alpha = 0.3f), spotColor = Color(0xFF2E4238).copy(alpha = 0.35f)).clip(thumb).background(c.hero))
         }
         Row(Modifier.fillMaxWidth()) {
             options.forEach { (v, label) ->
                 val sel = v == selected
-                val fg by animateColorAsState(if (sel) c.text else c.text2, label = "segFg")
-                Box(Modifier.weight(1f).height(42.dp).clip(thumb).clickable(remember { MutableInteractionSource() }, indication = null) { onSelect(v) }
+                val fg by animateColorAsState(if (sel) c.onHero else c.text2, label = "segFg")
+                Box(Modifier.weight(1f).height(46.dp).clip(thumb).clickable(remember { MutableInteractionSource() }, indication = null) { onSelect(v) }
                     .semantics { role = Role.Tab; this.selected = sel }, contentAlignment = Alignment.Center) {
                     Text(label, style = TextStyle(fontSize = 14.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, lineHeight = 20.sp), color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -147,7 +147,7 @@ fun HelpTooltipIcon(text: String, title: String? = null, modifier: Modifier = Mo
         }
         if (open) Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, with(density) { 40.dp.roundToPx() }), onDismissRequest = { open = false },
             properties = PopupProperties(focusable = true)) {
-            val shape = RoundedCornerShape(12.dp)
+            val shape = RoundedCornerShape(20.dp)
             Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp).widthIn(max = 288.dp)
                 .shadow(14.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.18f))
                 .clip(shape).background(c.surface).border(0.5.dp, c.line, shape).padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 14.dp)) {

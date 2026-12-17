@@ -31,6 +31,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -56,7 +58,6 @@ import app.yejian.english.domain.game.*
 import app.yejian.english.game.GameScreen
 import app.yejian.english.game.PlayRequest
 import app.yejian.english.ui.*
-import app.yejian.english.ui.theme.DarkYejian
 import app.yejian.english.ui.theme.LocalYejian
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -66,7 +67,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.sin
 
-@Composable fun isDarkGame(): Boolean = LocalYejian.current.bg == DarkYejian.bg
+@Composable fun isDarkGame(): Boolean = LocalYejian.current.isDark
 
 /** 一局：准备图片 → 玩 → 结算。全屏显示（隐藏底部导航）。 */
 @Composable
@@ -81,7 +82,7 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
     var skip by remember(req.nonce) { mutableStateOf(false) }
     // v1.0.19：这里不再收集图片进度 / 准备进度（后台一直在画图，每画一张都会让整局重组一次 → 卡顿）；准备进度只在准备页里收集
     val cardPx = with(LocalDensity.current) { 80.dp.roundToPx() }
-    val cardRadius = with(LocalDensity.current) { 11.dp.toPx() }
+    val cardRadius = with(LocalDensity.current) { 15.dp.toPx() }
     val scope = rememberCoroutineScope()
     var words by remember(req.nonce) { mutableStateOf(req.resume?.words ?: req.words) }
     var notice by remember(req.nonce) { mutableStateOf<Pair<List<DepictVerdict>, String?>?>(null) }
@@ -158,9 +159,9 @@ fun PrepScreen(st: app.yejian.english.ai.GameImagePipeline.State, fails: List<ap
     val c = LocalYejian.current
     val zhOf = zhLookup(st.words)
     BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize().background(c.bg).padding(24.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c.bg, c.bgAlt))).padding(24.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(80.dp))
-        Text("正在准备图片", style = MaterialTheme.typography.headlineSmall)
+        Text("正在准备图片", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = c.text)
         Spacer(Modifier.height(8.dp))
         Column(Modifier.fillMaxWidth()) { PrepProgressLines(st) }
         Spacer(Modifier.height(10.dp))
@@ -257,14 +258,16 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color(pal.bg))) {
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c.bg, c.bgAlt)))) {
         Column(Modifier.fillMaxSize()) {
             // 顶栏
             Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconActionButton(Icons.AutoMirrored.Filled.ArrowBack, "暂停") { pause() }
                 val title = if (meta.mode == SessionMeta.MODE_CAMPAIGN) meta.title + " · 第 " + (meta.levelIndex + 1) + " 关" else meta.title + " · 第 " + level + " 关"
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, color = Color(pal.text))
-                if (secLeft >= 0) TimerPill(secLeft, pal)
+                Text(title, Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(c.surface.copy(alpha = 0.85f))
+                    .border(1.dp, c.line.copy(alpha = 0.7f), RoundedCornerShape(999.dp)).padding(horizontal = 14.dp, vertical = 7.dp),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, color = c.text)
+                if (secLeft >= 0) TimerPill(secLeft)
                 IconActionButton(app.yejian.english.ui.YIcons.Pause, "暂停") { pause() }
             }
             // 游戏区：一块画布
@@ -276,7 +279,7 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 InputBox(e, pal, frame, edit, Modifier.weight(1f), autoFocus = autoRun)
                 if (e.s.buyHint) { Spacer(Modifier.width(8.dp))
-                    SmallPill("提示 −" + e.s.buyHintCost, pal, dim = !hintAfford) {
+                    SmallPill("提示 −" + e.s.buyHintCost, dim = !hintAfford) {
                         when (e.buyHintResult()) {
                             GameEngine.HintResult.OK -> pillNote = null
                             GameEngine.HintResult.SCORE -> note("分数不够")
@@ -285,33 +288,39 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
                             GameEngine.HintResult.OFF -> note("现在不能用提示")
                         } } }
                 if (e.s.hintSpeak) { Spacer(Modifier.width(6.dp))
-                    SmallPill("读音", pal) {
+                    SmallPill("读音", filled = true) {
                         val c = e.mostUrgentCard()
                         if (c == null) note("现在没有卡片") else { e.markSpoken(c); state.speakGame(e.words[c.word].word) { msg -> note(msg) } } } }
             }
-            pillNote?.let { Text(it, color = Color(pal.soft), fontSize = 12.sp, modifier = Modifier.padding(start = 20.dp, bottom = 4.dp)) }
-            if (fakeIme != null) Box(Modifier.fillMaxWidth().height(fakeIme).background(Color(if (dark) 0xFF1C1C1A.toInt() else 0xFFECEAE4.toInt())), contentAlignment = Alignment.Center) {
-                Text("系统输入法（英文键盘，已关闭联想与纠错）", color = Color(pal.mut2), style = MaterialTheme.typography.bodyMedium) }
+            pillNote?.let { Text(it, color = c.warn, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp, bottom = 6.dp).clip(RoundedCornerShape(999.dp)).background(c.roseSoft).border(1.dp, c.warn.copy(alpha = 0.4f), RoundedCornerShape(999.dp)).padding(horizontal = 10.dp, vertical = 3.dp)) }
+            if (fakeIme != null) Box(Modifier.fillMaxWidth().height(fakeIme).background(c.bgAlt), contentAlignment = Alignment.Center) {
+                Text("系统输入法（英文键盘，已关闭联想与纠错）", color = c.text2, style = MaterialTheme.typography.bodyMedium) }
         }
         if (paused) PauseOverlay(onResume = { resume() }, onRestart = onRestart, onEnd = { e.paused = false; paused = false; e.quit() }, onSaveExit = onQuitSave)
     }
 }
 
-@Composable private fun TimerPill(sec: Int, pal: GamePalette) {
+@Composable private fun TimerPill(sec: Int) {
+    val c = LocalYejian.current
     val m = sec / 60; val s = sec % 60
-    Row(Modifier.padding(end = 4.dp).clip(RoundedCornerShape(13.dp)).background(Color(pal.card)).border(1.dp, Color(pal.border), RoundedCornerShape(13.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
+    Row(Modifier.padding(start = 6.dp, end = 2.dp).clip(RoundedCornerShape(999.dp)).background(c.surface.copy(alpha = 0.9f)).border(1.dp, c.line, RoundedCornerShape(999.dp)).padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text("⏱", color = Color(pal.soft), fontSize = 12.sp); Spacer(Modifier.width(4.dp))
-        Text(m.toString() + ":" + s.toString().padStart(2, '0'), color = if (sec <= 10) Color(pal.red) else Color(pal.text), fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        Text("⏱", color = c.clay, fontSize = 12.sp); Spacer(Modifier.width(4.dp))
+        Text(m.toString() + ":" + s.toString().padStart(2, '0'), color = if (sec <= 10) c.danger else c.text, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
     }
 }
 
-@Composable private fun SmallPill(label: String, pal: GamePalette, dim: Boolean = false, onClick: () -> Unit) {
+/** 提示 = 金软底奶油胶囊（分数不够时变灰）；读音 = 深鼠尾草绿实底胶囊。文案与点击逻辑不变。 */
+@Composable private fun SmallPill(label: String, dim: Boolean = false, filled: Boolean = false, onClick: () -> Unit) {
+    val c = LocalYejian.current
     val shape = RoundedCornerShape(999.dp)
+    val bg = when { dim -> c.track; filled -> c.hero; else -> c.goldSoft }
+    val fg = when { dim -> c.text2; filled -> c.onHero; else -> c.text }
+    val bd = when { dim -> c.line; filled -> c.hero; else -> c.gold.copy(alpha = 0.55f) }
     Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.clip(shape).background(Color(pal.card)).border(1.dp, Color(pal.inputBorder), shape)
-            .clickableNoRipple(onClick).padding(horizontal = 12.dp, vertical = 9.dp)) {
-            Text(label, color = Color(if (dim) pal.mut2 else pal.soft), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Box(Modifier.clip(shape).background(bg).border(1.dp, bd, shape)
+            .clickableNoRipple(onClick).padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }
@@ -368,19 +377,22 @@ internal fun clearIfUnchanged(v: EditText, was: String, finished: Boolean) {
 @Composable
 private fun InputBox(e: GameEngine, pal: GamePalette, frame: MutableLongState, edit: MutableState<EditText?>, modifier: Modifier, autoFocus: Boolean) {
     val d = LocalDensity.current.density
-    val shape = RoundedCornerShape(14.dp)
-    Box(modifier.height(46.dp)
+    var focused by remember { mutableStateOf(false) }
+    Box(modifier.height(50.dp)
         .graphicsLayer { frame.longValue; val dt = (e.realT - e.wrongAt).toFloat(); translationX = if (e.wrongAt >= 0 && dt in 0f..0.55f) sin(dt * PI.toFloat() * 2 * 5.5f) * 9f * d * (1f - dt / 0.55f) else 0f }
         .drawBehind { frame.longValue
             val dt = (e.realT - e.wrongAt).toFloat(); val red = if (e.wrongAt >= 0 && dt in 0f..0.7f) 1f - dt / 0.7f else 0f
-            drawRoundRect(Color(Ease.mix(pal.inputBg, pal.inputBgWrong, red)), cornerRadius = CornerRadius(14.dp.toPx()))
-            drawRoundRect(Color(Ease.mix(pal.inputBorder, pal.red, red)), cornerRadius = CornerRadius(14.dp.toPx()), style = Stroke(1.2.dp.toPx())) },
+            drawRoundRect(Color(pal.shadow), topLeft = Offset(0f, 3.dp.toPx()), size = size, cornerRadius = CornerRadius(25.dp.toPx()))
+            drawRoundRect(Color(Ease.mix(pal.inputBg, pal.inputBgWrong, red)), cornerRadius = CornerRadius(25.dp.toPx()))
+            val bd = if (red > 0f) Ease.mix(pal.inputBorder, pal.red, red) else if (focused) pal.sage else pal.inputBorder
+            drawRoundRect(Color(bd), cornerRadius = CornerRadius(25.dp.toPx()), style = Stroke(if (focused && red <= 0f) 1.8.dp.toPx() else 1.2.dp.toPx())) },
         contentAlignment = Alignment.CenterStart) {
         AndroidView(factory = { ctx -> EditText(ctx).apply {
             configureGameInput(this)
             layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
             gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
-            background = null; setPadding((16 * d).toInt(), 0, (12 * d).toInt(), 0)
+            background = null; setPadding((20 * d).toInt(), 0, (16 * d).toInt(), 0)
+            setOnFocusChangeListener { _, f -> focused = f }
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f); typeface = android.graphics.Typeface.SERIF
             setTextColor(pal.text); setHintTextColor(pal.mut2); hint = "输入英文单词"
             addTextChangedListener(object : TextWatcher {
@@ -399,15 +411,16 @@ private fun InputBox(e: GameEngine, pal: GamePalette, frame: MutableLongState, e
 private fun PauseOverlay(onResume: () -> Unit, onRestart: () -> Unit, onEnd: () -> Unit, onSaveExit: () -> Unit) {
     val c = LocalYejian.current
     Box(Modifier.fillMaxSize().background(c.bg.copy(alpha = 0.92f)).clickableNoRipple { }, contentAlignment = Alignment.Center) {
-        Column(Modifier.padding(32.dp).widthIn(max = 360.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("已暂停", style = MaterialTheme.typography.headlineSmall)
+        YCard(Modifier.padding(28.dp).widthIn(max = 360.dp), padding = 24.dp) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("已暂停", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = c.text)
             Spacer(Modifier.height(6.dp)); Caption("进度已自动保存，退出 App 回来也能继续")
             Spacer(Modifier.height(24.dp))
             PrimaryButton("继续", Modifier.fillMaxWidth(), onClick = onResume)
             Spacer(Modifier.height(10.dp)); SecondaryButton("重新开始（同一批词）", Modifier.fillMaxWidth(), onClick = onRestart)
             Spacer(Modifier.height(10.dp)); SecondaryButton("结束本局，看结算", Modifier.fillMaxWidth(), onClick = onEnd)
             Spacer(Modifier.height(10.dp)); SecondaryButton("保存并退出", Modifier.fillMaxWidth(), onClick = onSaveExit)
-        }
+        } }
     }
 }
 
@@ -429,7 +442,7 @@ fun GameResultsScreen(state: AppState, req: PlayRequest, r: GameResult, onExit: 
     val starAnims = remember { List(3) { Animatable(0f) } }
     LaunchedEffect(r) { starAnims.forEachIndexed { i, a -> if (i < r.stars) launch { delay(750L + i * 400L); a.animateTo(1f, tween(450)) } } }
     var added by remember { mutableStateOf<Int?>(null) }
-    Column(Modifier.fillMaxSize().background(c.bg).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c.bg, c.bgAlt))).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(56.dp))
         Text(title, color = c.text2, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(10.dp))
@@ -438,14 +451,14 @@ fun GameResultsScreen(state: AppState, req: PlayRequest, r: GameResult, onExit: 
         Stars(r.stars, starAnims.map { it.value }, pal)
         Spacer(Modifier.height(18.dp))
         Text("得分", color = c.text2, style = MaterialTheme.typography.bodyMedium)
-        Text(roll.value.toInt().toString(), fontSize = 48.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, color = c.text)
+        Text(roll.value.toInt().toString(), fontSize = 48.sp, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, color = if (c.isDark) c.gold else c.hero)
         Spacer(Modifier.height(16.dp))
         YCard(Modifier.fillMaxWidth(), padding = 0.dp) {
             StatLine("正确率", (r.accuracy * 100).toInt().toString() + "%")
             GroupDivider()
             StatLine("用时", fmtDuration(r.durationMs))
             GroupDivider()
-            StatLine("错词", r.wrongWords.size.toString(), if (r.wrongWords.isNotEmpty()) Color(pal.red) else null)
+            StatLine("错词", r.wrongWords.size.toString(), if (r.wrongWords.isNotEmpty()) c.danger else null)
             GroupDivider()
             StatLine("最高连击", "×" + r.maxCombo)
         }
@@ -496,6 +509,7 @@ fun fmtDuration(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); return
 
 /** 三颗星：灰底，拿到的逐个弹出点亮（中间那颗大一点）。 */
 @Composable fun Stars(n: Int, anim: List<Float>, pal: GamePalette, big: Boolean = true) {
+    val c = LocalYejian.current
     val starPath = remember { Path().apply { for (i in 0 until 10) { val a = -PI / 2 + i * PI / 5; val rad = if (i % 2 == 1) 0.46f else 1f
         val x = (kotlin.math.cos(a) * rad).toFloat(); val y = (kotlin.math.sin(a) * rad).toFloat(); if (i == 0) moveTo(x, y) else lineTo(x, y) }; close() } }
     Canvas(Modifier.width(if (big) 240.dp else 72.dp).height(if (big) 96.dp else 24.dp)) {
@@ -504,12 +518,12 @@ fun fmtDuration(ms: Long): String { val s = (ms / 1000).coerceAtLeast(0); return
         pos.forEachIndexed { i, (x, y, r0) ->
             val r = r0 * u
             withTransform({ translate(x * u, y * u); scale(r, r, androidx.compose.ui.geometry.Offset.Zero) }) {
-                drawPath(starPath, Color(if (pal.dark) 0xFF262523.toInt() else 0xFFEDEAE3.toInt()))
-                drawPath(starPath, Color(if (pal.dark) 0xFF3A3834.toInt() else 0xFFDAD5CB.toInt()), style = Stroke(1.2f / r0))
+                drawPath(starPath, c.track)
+                drawPath(starPath, c.line, style = Stroke(1.2f / r0))
             }
             val p = if (i < n) anim.getOrElse(i) { 1f } else 0f
             if (p > 0f) withTransform({ translate(x * u, y * u); val s = r * Ease.lerp(0.2f, 1f, Ease.outBack(p)); scale(s, s, androidx.compose.ui.geometry.Offset.Zero) }) {
-                drawPath(starPath, Color(pal.gold).copy(alpha = Ease.clamp(p * 3f))) }
+                drawPath(starPath, c.gold.copy(alpha = Ease.clamp(p * 3f))) }
         }
     }
 }

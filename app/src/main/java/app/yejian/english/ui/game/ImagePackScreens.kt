@@ -21,11 +21,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -63,8 +66,8 @@ fun BytesThumb(key: Any, size: Dp, modifier: Modifier = Modifier, onClick: ((Ima
     val c = LocalYejian.current
     val px = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(48)
     val bmp by produceState<ImageBitmap?>(null, key, px) { value = withContext(Dispatchers.IO) { runCatching { load()?.let { GameImageCodec.decodeForCard(it, px) } }.getOrNull() } }
-    val shape = RoundedCornerShape(10.dp)
-    Box(modifier.size(size).clip(shape).border(1.dp, c.line, shape).background(c.bgAlt)
+    val shape = RoundedCornerShape(16.dp)
+    Box(modifier.size(size).clip(shape).border(1.dp, c.line.copy(alpha = 0.65f), shape).background(c.track.copy(alpha = 0.6f))
         .then(if (onClick != null) Modifier.clickable { bmp?.let(onClick) } else Modifier), contentAlignment = Alignment.Center) {
         bmp?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
@@ -147,7 +150,7 @@ fun PackExportScreen(state: AppState) {
 
     GameSubPage("导出配图包", { if (!running) state.game.go(GameScreen.Gallery) }, "把本机已经画好的配图打包成一个 .zip（图片 + manifest.json），可以发给别人或放到 GitHub 上。只导出有图的词；压缩只作用于导出的副本，本机原图不变。") {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            SectionTitle("范围")
+            SectionHeader("范围")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ExportScope.entries.forEach { s -> YChip(s.zh, sc == s) { sc = s } }
             }
@@ -159,38 +162,39 @@ fun PackExportScreen(state: AppState) {
             }
             if (sc == ExportScope.WORDS) {
                 Spacer(Modifier.height(10.dp))
-                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("搜索单词或释义") })
+                OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("搜索单词或释义") }, shape = RoundedCornerShape(16.dp), colors = yFieldColors())
                 val shown = remember(all, query) { val q = query.trim().lowercase(); if (q.isEmpty()) all else all.filter { it.word.lowercase().contains(q) || it.zh.contains(q) } }
                 Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Caption("已选 " + pickedKeys.size + " 个", Modifier.weight(1f))
                     YButton("全选", kind = ButtonKind.SECONDARY, compact = true) { shown.forEach { picked[it.key] = true } }
                     YButton("清空", kind = ButtonKind.SECONDARY, compact = true) { picked.clear() }
                 }
-                val shape = RoundedCornerShape(12.dp)
-                LazyColumn(Modifier.fillMaxWidth().height(240.dp).clip(shape).border(1.dp, c.line, shape)) {
+                val shape = RoundedCornerShape(20.dp)
+                LazyColumn(Modifier.fillMaxWidth().height(240.dp).clip(shape).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), shape)) {
                     items(shown, key = { it.key }) { im ->
                         Row(Modifier.fillMaxWidth().clickable { picked[im.key] = !(picked[im.key] ?: false) }.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(picked[im.key] == true, { v -> picked[im.key] = v })
-                            Text(im.word, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            Checkbox(picked[im.key] == true, { v -> picked[im.key] = v }, colors = CheckboxDefaults.colors(checkedColor = c.hero, checkmarkColor = c.onHero, uncheckedColor = c.line))
+                            Text(im.word, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             Spacer(Modifier.width(8.dp)); Caption(GameText.sense(im.zh))
                         }
                     }
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth().clickable { onlyNew = !onlyNew }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
+                .clickable { onlyNew = !onlyNew }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("只导出上次导出后新增的", style = MaterialTheme.typography.bodyLarge)
+                    Text("只导出上次导出后新增的", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = c.text)
                     Caption(mark?.let { "上次导出：" + dateFmt.format(java.util.Date(it.at)) + " · 累计 " + it.keys.size + " 张" } ?: "这个范围还没导出过（会导出全部）")
                 }
-                Switch(onlyNew, { onlyNew = it })
+                Switch(onlyNew, { onlyNew = it }, colors = ySwitchColors())
             }
-            SectionTitle("画质")
+            SectionHeader("画质")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { PackQuality.entries.forEach { q -> YChip(q.zh, quality == q) { quality = q } } }
             Caption(if (quality == PackQuality.COMPRESSED) "WebP，长边不超过 512px，每张约 10–20 KB，游戏卡片上看足够清楚。本机本来就是 320px 的小图原样放进包里，不二次压缩。" else "和本机保存的文件一模一样。", Modifier.padding(top = 6.dp))
             Spacer(Modifier.height(12.dp))
             YCard(Modifier.fillMaxWidth()) {
-                Text("将导出 " + items.size + " 张", style = MaterialTheme.typography.titleMedium)
+                Text("将导出 " + items.size + " 张", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = c.text)
                 Caption(scopeLabel + "：" + inScope.first + " 个词 · 有图 " + inScope.second.size + " · 没图 " + (inScope.first - inScope.second.size).coerceAtLeast(0) + "（没图的不导出）")
                 if (onlyNew) Caption("其中上次导出后新增 " + items.size + " 张")
                 Caption("预计约 " + mb(est) + (if (est > ImagePack.PART_LIMIT) " · 超过 1.9GB，会分成 " + ((est + ImagePack.PART_LIMIT - 1) / ImagePack.PART_LIMIT) + " 个文件（每个都能单独导入）" else ""))
@@ -198,7 +202,7 @@ fun PackExportScreen(state: AppState) {
             }
             Spacer(Modifier.height(12.dp))
             if (running) {
-                LinearProgressIndicator(progress = { if (total == 0) 0f else done.toFloat() / total }, Modifier.fillMaxWidth(), color = c.text, trackColor = c.line)
+                LinearProgressIndicator(progress = { if (total == 0) 0f else done.toFloat() / total }, Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)), color = c.gold, trackColor = c.track)
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Caption("已写入 " + done + "/" + total, Modifier.weight(1f))
                     YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { cancel.set(true) }
@@ -253,16 +257,16 @@ fun PackImportScreen(state: AppState) {
 
     GameSubPage("导入配图包", { if (busy == null) state.game.go(GameScreen.Gallery) }, "导入别人分享的配图包（.zip）。新词的图直接可用，不再发生图请求；和本机一样的图自动跳过。") {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            SectionTitle("从文件")
+            SectionHeader("从文件")
             SecondaryButton("选择配图包文件（分卷可以一起选）", Modifier.fillMaxWidth(), enabled = busy == null && dl == null) { opener.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")) }
-            SectionTitle("从链接")
-            OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("配图包链接（如 GitHub Release 附件）") })
+            SectionHeader("从链接")
+            OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("配图包链接（如 GitHub Release 附件）") }, shape = RoundedCornerShape(16.dp), colors = yFieldColors())
             val resumable = remember(url, dl) { if (url.isBlank()) 0L else runCatching { packs.downloader.partial(url) }.getOrDefault(0L) }
             if (resumable > 0 && dl == null) Caption("上次下到 " + mb(resumable) + "，会接着下", Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(8.dp))
             val d = dl
             if (d != null) {
-                LinearProgressIndicator(progress = { if (d.total > 0) d.bytes.toFloat() / d.total else 0f }, Modifier.fillMaxWidth(), color = c.text, trackColor = c.line)
+                LinearProgressIndicator(progress = { if (d.total > 0) d.bytes.toFloat() / d.total else 0f }, Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)), color = c.gold, trackColor = c.track)
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Caption("已下载 " + mb(d.bytes) + (if (d.total > 0) " / " + mb(d.total) else ""), Modifier.weight(1f))
                     YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { job?.cancel() }
@@ -301,9 +305,10 @@ fun PackImportScreen(state: AppState) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ImportPreviewCard(p: ImportPreview, mode: ConflictMode, onMode: (ConflictMode) -> Unit, onImport: () -> Unit) {
+    val c = LocalYejian.current
     Spacer(Modifier.height(16.dp))
     YCard(Modifier.fillMaxWidth()) {
-        Text("预览", style = MaterialTheme.typography.titleMedium)
+        Text("预览", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = c.text)
         p.manifests.firstOrNull()?.let { m ->
             Caption("来自 页间 " + m.app.ifBlank { "?" } + " · " + java.text.SimpleDateFormat("yyyy/M/d", java.util.Locale.CHINA).format(java.util.Date(m.createdAt)) +
                 (if (m.style.isNotBlank()) " · 画风 " + m.style else "") + (if (m.incremental) " · 增量包" else "") + (if (p.files.size > 1) " · " + p.files.size + " 个文件" else ""))
@@ -320,7 +325,7 @@ fun ImportPreviewCard(p: ImportPreview, mode: ConflictMode, onMode: (ConflictMod
         if (p.invalid.size > 5) Caption("…还有 " + (p.invalid.size - 5) + " 条")
         if (p.conflicts.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            Text("同一个词 + 义项本机已经有图（" + p.conflicts.size + " 张）", style = MaterialTheme.typography.bodyLarge)
+            Text("同一个词 + 义项本机已经有图（" + p.conflicts.size + " 张）", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = c.text)
             Spacer(Modifier.height(6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ConflictMode.entries.forEach { m -> YChip(m.zh + (if (m == ConflictMode.SKIP) "（默认）" else ""), mode == m) { onMode(m) } } }
@@ -364,7 +369,7 @@ fun PackCompareScreen(state: AppState) {
         GameSubPage("对比配图", leave, "上面是本机现在的图，下面是新的。左右滑动切换；点图放大。换下来的旧图放进回收站，7 天内可恢复。") {
             val f = finished
             if (f != null) {
-                YCard(Modifier.fillMaxWidth()) { Text(f, style = MaterialTheme.typography.bodyLarge) }
+                YCard(Modifier.fillMaxWidth()) { Text(f, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = c.text) }
                 Spacer(Modifier.height(12.dp))
                 PrimaryButton("完成", Modifier.fillMaxWidth()) { packs.compare.value = null; back() }
                 return@GameSubPage
@@ -401,10 +406,10 @@ fun PackCompareScreen(state: AppState) {
         }
         zoom?.let { z ->
             BackHandler { zoom = null }
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.88f)).clickable(remember { MutableInteractionSource() }, null) { zoom = null }, contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().background(Color(0xFF2A2118).copy(alpha = 0.92f)).clickable(remember { MutableInteractionSource() }, null) { zoom = null }, contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Image(z, null, Modifier.fillMaxWidth().aspectRatio(1f).padding(16.dp).clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Fit)
-                    Text("点任意处关闭", color = Color(0xFFD9D6CF), style = MaterialTheme.typography.bodyMedium)
+                    Image(z, null, Modifier.fillMaxWidth().aspectRatio(1f).padding(16.dp).clip(RoundedCornerShape(24.dp)), contentScale = ContentScale.Fit)
+                    Text("点任意处关闭", color = c.onHero.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -414,16 +419,17 @@ fun PackCompareScreen(state: AppState) {
 @Composable
 private fun CompareBlock(label: String, key: String, word: String, zh: String, modifier: Modifier, onZoom: (ImageBitmap) -> Unit, load: () -> ByteArray?) {
     val c = LocalYejian.current
-    val shape = RoundedCornerShape(16.dp)
-    BoxWithConstraints(modifier.fillMaxWidth().clip(shape).border(1.dp, c.line, shape).padding(10.dp)) {
+    val shape = RoundedCornerShape(24.dp)
+    BoxWithConstraints(modifier.fillMaxWidth()
+        .shadow(5.dp, shape, ambientColor = c.brown.copy(alpha = 0.18f), spotColor = c.brown.copy(alpha = 0.22f))
+        .clip(shape).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), shape).padding(12.dp)) {
       val side = minOf(maxHeight, maxWidth * 0.62f)
       Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         BytesThumb(key, side, onClick = onZoom, load = load)
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
-            val ls = RoundedCornerShape(50)
-            Text(label, style = MaterialTheme.typography.labelLarge, color = c.text, softWrap = false, maxLines = 1, modifier = Modifier.clip(ls).border(1.dp, c.line, ls).padding(horizontal = 10.dp, vertical = 3.dp))
+            Pill(label, if (label == "新的") Tone.STRONG else Tone.ACCENT)
             Spacer(Modifier.height(8.dp))
-            Text(word, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            Text(word, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = c.text, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             Text(GameText.sense(zh).ifBlank { "（没有释义）" }, style = MaterialTheme.typography.bodyMedium, color = c.text2, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
             Caption("点图放大")
@@ -436,6 +442,7 @@ private fun CompareBlock(label: String, key: String, word: String, zh: String, m
 
 @Composable
 fun RecycleScreen(state: AppState) {
+    val c = LocalYejian.current
     val packs = state.imagePacks
     val scope = rememberCoroutineScope()
     val ver by packs.version.collectAsState()
@@ -449,21 +456,22 @@ fun RecycleScreen(state: AppState) {
         Spacer(Modifier.height(8.dp))
         if (items.isEmpty()) EmptyState(Icons.Default.Delete, "回收站是空的", "换图或删除时，旧图会先放在这里。")
         else {
-            LazyColumn(Modifier.weight(1f)) {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
                 items(items, key = { it.id }) { r ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val rowShape = RoundedCornerShape(20.dp)
+                    Row(Modifier.fillMaxWidth().clip(rowShape).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), rowShape)
+                        .padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         BytesThumb(r.id, 56.dp) { packs.recycle.bytes(r) }
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(r.image.word, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(r.image.word, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Caption(GameText.sense(r.image.zh) + (if (r.reason.isNotBlank()) " · " + r.reason else ""), Modifier)
                             Caption(dateFmt.format(java.util.Date(r.at)) + " · 还剩 " + packs.recycle.daysLeft(r) + " 天")
                         }
-                        YButton("恢复", kind = ButtonKind.SECONDARY, compact = true) {
+                        YButton("恢复", kind = ButtonKind.SECONDARY, compact = true, icon = Icons.Default.Refresh) {
                             scope.launch { val ok = withContext(Dispatchers.IO) { packs.recycle.restore(r, state.gameImageCache) }; packs.changed(); tick++
                                 note = if (ok) "已恢复「" + r.image.word + "」" else "没恢复成" }
                         }
                     }
-                    Hairline()
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -505,16 +513,22 @@ fun ImageActionSheet(state: AppState, im: CachedImage, onDismiss: () -> Unit, on
         }
     }
     BackHandler(enabled = busy == null) { onDismiss() }
-    Box(Modifier.fillMaxSize().bleed(20.dp).background(Color.Black.copy(alpha = 0.32f)).clickable(remember { MutableInteractionSource() }, null) { if (busy == null) onDismiss() }, contentAlignment = Alignment.BottomCenter) {
-        val shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-        Column(Modifier.fillMaxWidth().clip(shape).background(c.surface).border(1.dp, c.line, shape)
-            .clickable(remember { MutableInteractionSource() }, null) {}.padding(20.dp)) {
+    Box(Modifier.fillMaxSize().bleed(20.dp).background(Color(0xFF2A2118).copy(alpha = 0.38f)).clickable(remember { MutableInteractionSource() }, null) { if (busy == null) onDismiss() }, contentAlignment = Alignment.BottomCenter) {
+        val shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
+        Column(Modifier.fillMaxWidth().clip(shape).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), shape)
+            .clickable(remember { MutableInteractionSource() }, null) {}.padding(horizontal = 20.dp, vertical = 14.dp)) {
+            Box(Modifier.align(Alignment.CenterHorizontally).width(44.dp).height(5.dp).clip(RoundedCornerShape(999.dp)).background(c.line))
+            Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BytesThumb(im.key + "@" + im.at, 96.dp) { state.gameImageCache.bytes(im.key) }
                 Column(Modifier.padding(start = 14.dp).weight(1f)) {
-                    Text(im.word, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(im.word, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 22.sp, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(GameText.sense(im.zh).ifBlank { "（没有释义）" }, style = MaterialTheme.typography.bodyLarge, color = c.text2)
-                    Caption(mb(im.bytes) + (if (alts.isNotEmpty()) " · 备选图 " + alts.size + " 张" else ""))
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Pill("已配图", Tone.ACCENT)
+                        Caption(mb(im.bytes) + (if (alts.isNotEmpty()) " · 备选图 " + alts.size + " 张" else ""))
+                    }
                 }
             }
             if (alts.isNotEmpty()) {
@@ -527,9 +541,9 @@ fun ImageActionSheet(state: AppState, im: CachedImage, onDismiss: () -> Unit, on
                 }
             }
             Spacer(Modifier.height(14.dp))
-            SecondaryButton("从相册选图", Modifier.fillMaxWidth(), enabled = busy == null) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            SecondaryButton("从相册选图", Modifier.fillMaxWidth(), enabled = busy == null, icon = Icons.Default.Add) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
             Spacer(Modifier.height(8.dp))
-            SecondaryButton(if (busy?.startsWith("正在生成") == true) busy!! else "重新生成", Modifier.fillMaxWidth(), enabled = busy == null) {
+            SecondaryButton(if (busy?.startsWith("正在生成") == true) busy!! else "重新生成", Modifier.fillMaxWidth(), enabled = busy == null, icon = Icons.Default.Refresh) {
                 busy = "正在生成…"; err = null
                 scope.launch {
                     val w = withContext(Dispatchers.IO) { state.game.redrawWord(im) }
@@ -540,12 +554,12 @@ fun ImageActionSheet(state: AppState, im: CachedImage, onDismiss: () -> Unit, on
                 }
             }
             Spacer(Modifier.height(8.dp))
-            SecondaryButton("删除（放进回收站）", Modifier.fillMaxWidth(), enabled = busy == null) {
+            SecondaryButton("删除（放进回收站）", Modifier.fillMaxWidth(), enabled = busy == null, icon = Icons.Default.Delete) {
                 scope.launch { withContext(Dispatchers.IO) { packs.recycle.add(im, state.gameImageCache.file(im.key), "在单词配图页删除"); state.gameImageCache.delete(im.key) }
                     packs.changed(); onChanged(); onDismiss() }
             }
             Spacer(Modifier.height(8.dp))
-            TextButton({ if (busy == null) onDismiss() }, Modifier.fillMaxWidth()) { Text("取消", color = c.text2) }
+            GhostButton("取消", Modifier.fillMaxWidth(), enabled = busy == null) { if (busy == null) onDismiss() }
             busy?.let { Caption(it) }
             err?.let { Text(it, color = c.warn, style = MaterialTheme.typography.bodyMedium) }
         }

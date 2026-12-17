@@ -1,5 +1,7 @@
 package app.yejian.english.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -10,11 +12,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -34,9 +40,10 @@ import java.time.LocalTime
 @Composable fun ArticleRow(title: String, sub: String, onClick: () -> Unit) {
     val c = LocalYejian.current
     Spacer(Modifier.height(8.dp))
-    YCard(onClick = onClick, padding = 14.dp) {
+    YCard(onClick = onClick, padding = 16.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis); Text(sub, style = MaterialTheme.typography.bodySmall, color = c.text2) }
+            IconBadge(Icons.AutoMirrored.Filled.List, title); Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) { Text(title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis); Text(sub, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 2.dp)) }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2)
         }
     }
@@ -63,13 +70,16 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
     val real = SpaceScope.articlesIn(articles, selSp).filter { !it.isDemo }
     val scopeIds = remember(selSp, articles) { SpaceScope.articleIds(articles, selSp) }
     Column(Modifier.verticalScroll(rememberScrollState())) {
+        Spacer(Modifier.height(18.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) { Text(dateLine(), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = c.text2, modifier = Modifier.weight(1f)); SpaceFilterPill(state) }
+        Spacer(Modifier.height(10.dp))
+        Text(greeting(), style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.semantics { heading() })
+        Text("把今天读完，就是实实在在的进步。", style = MaterialTheme.typography.bodyLarge, color = c.text2, modifier = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(20.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) { Text(dateLine(), style = MaterialTheme.typography.bodyMedium, color = c.text2, modifier = Modifier.weight(1f)); SpaceFilterPill(state) }
-        Text(greeting(), style = MaterialTheme.typography.headlineSmall.copy(fontSize = 28.sp), modifier = Modifier.semantics { heading() })
-        Spacer(Modifier.height(16.dp))
         if (real.isEmpty() && articles.any { !it.isDemo }) {
             YCard { EmptyState(Icons.Default.Search, "这个空间还没有文章", "切换到「全部空间」，或点「导入新文章」存入当前空间。") }
-            Spacer(Modifier.height(12.dp)); QuietButton("导入新文章", Modifier.fillMaxWidth(), onClick = onImport)
+            Spacer(Modifier.height(14.dp)); YButton("导入新文章", Modifier.fillMaxWidth(), kind = ButtonKind.PRIMARY, icon = Icons.Default.Add, onClick = onImport)
+            Spacer(Modifier.height(32.dp))
             return@Column
         }
         if (real.isEmpty()) {
@@ -82,34 +92,56 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
                     }
                 }
             }
+            Spacer(Modifier.height(32.dp))
             return@Column
         }
         val cont = real.firstOrNull { it.id == last } ?: real.first()
         val p = progress[cont.id] ?: 0f
-        YCard(emphasized = true, onClick = { state.openTab = 0; onOpen(cont.id) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) { Pill("继续上次", Tone.STRONG); Spacer(Modifier.width(8.dp)); Text("已读 " + (p * 100).toInt() + "%", style = MaterialTheme.typography.bodySmall, color = c.text2) }
-            Spacer(Modifier.height(10.dp))
-            Text(cont.title, style = MaterialTheme.typography.titleLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontWeight = FontWeight.SemiBold), maxLines = 2)
-            Text(cont.current.segments.firstOrNull()?.text ?: "", style = MaterialTheme.typography.bodyMedium, color = c.text2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-            Spacer(Modifier.height(12.dp)); ThinProgress(p)
-            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("阅读" to 0, "闪卡" to 1, "翻译" to 2, "练习" to 3).forEach { (l, t) -> TextButton({ state.openTab = t; onOpen(cont.id) }, Modifier.heightIn(min = 48.dp)) { Text(l, color = if (t == 0) c.text else c.text2) } }
+        val heroShape = RoundedCornerShape(28.dp)
+        Box(Modifier.fillMaxWidth().shadow(10.dp, heroShape).clip(heroShape).background(c.hero).clickable { state.openTab = 0; onOpen(cont.id) }) {
+            // 纯视觉装饰：右上半透明大圆（token alpha，无硬编码色）
+            Box(Modifier.align(Alignment.TopEnd).offset(x = 56.dp, y = (-72).dp).size(190.dp).clip(RoundedCornerShape(999.dp)).background(c.onHero.copy(alpha = 0.07f)))
+            Box(Modifier.align(Alignment.TopEnd).offset(x = 96.dp, y = (-96).dp).size(190.dp).clip(RoundedCornerShape(999.dp)).border(1.dp, c.onHero.copy(alpha = 0.10f), RoundedCornerShape(999.dp)))
+            Column(Modifier.fillMaxWidth().padding(22.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("继续上次", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = Color(0xFF2E4238),
+                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFF3E7C8)).padding(horizontal = 14.dp, vertical = 7.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Text("已读 " + (p * 100).toInt() + "%", style = MaterialTheme.typography.bodyMedium, color = c.heroMuted)
+                }
+                Spacer(Modifier.height(18.dp))
+                Text(cont.title, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 29.sp, lineHeight = 36.sp), color = c.onHero, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(cont.current.segments.firstOrNull()?.text ?: "", style = MaterialTheme.typography.bodyLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, lineHeight = 25.sp), color = c.heroMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
+                Spacer(Modifier.height(20.dp)); ThinProgress(p, height = 5.dp, color = c.gold, trackColor = c.onHero.copy(alpha = 0.25f))
+                Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf(Triple("阅读", 0, Icons.AutoMirrored.Filled.List), Triple("闪卡", 1, Icons.Default.Star), Triple("翻译", 2, Icons.Default.Edit), Triple("练习", 3, Icons.Default.CheckCircle)).forEach { (l, t, icon) ->
+                        val sel = t == 0
+                        Column(Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(20.dp))
+                            .background(if (sel) Color(0xFFFBF6EA) else Color.Transparent)
+                            .border(1.dp, if (sel) Color.Transparent else c.onHero.copy(alpha = 0.28f), RoundedCornerShape(20.dp))
+                            .clickable { state.openTab = t; onOpen(cont.id) }.padding(vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                            Icon(icon, null, tint = if (sel) Color(0xFF2E4238) else c.onHero, modifier = Modifier.size(21.dp))
+                            Text(l, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = if (sel) Color(0xFF2E4238) else c.onHero, modifier = Modifier.padding(top = 5.dp))
+                        }
+                    }
+                }
             }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
         val now = System.currentTimeMillis()
         val due = remember(v, selSp) { state.scheduler.queue(QueueKind.DUE_TODAY, SpaceScope.cardsIn(state.book.cards.values.filter { !it.isDemo }, scopeIds).map { it.id }, emptySet(), now, now + 86_400_000L).size }
         val sugs = remember(sugTick, v) { state.suggestions.summary() }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatTile(due.toString(), "到期复习", Modifier.weight(1f)) { state.openTab = 1; onOpen(cont.id) }
-            StatTile(retry.size.toString(), "待改译文", Modifier.weight(1f)) { state.openTab = 2; onOpen(cont.id) }
-            StatTile(sugs.size.toString(), "待再练", Modifier.weight(1f)) { state.openTab = 3; onOpen(cont.id) }
+            StatTile(due.toString(), "到期复习", Modifier.weight(1f), dot = c.sage) { state.openTab = 1; onOpen(cont.id) }
+            StatTile(retry.size.toString(), "待改译文", Modifier.weight(1f), dot = c.clay) { state.openTab = 2; onOpen(cont.id) }
+            StatTile(sugs.size.toString(), "待再练", Modifier.weight(1f), dot = c.gold) { state.openTab = 3; onOpen(cont.id) }
         }
         if (sugs.isNotEmpty()) SettingsGroup("加练建议 · 确认后才执行", "答错或忘记时只会生成建议，不会自动建卡或发起请求") {
             sugs.forEachIndexed { i, s -> if (i > 0) GroupDivider()
                 var open by remember(s.id) { mutableStateOf(false) }
                 Column(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Text(s.reason, style = MaterialTheme.typography.bodyLarge)
+                    Text(s.reason, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = c.text)
                     Text(s.questionCount.toString() + " 题 · 约 " + s.estMinutes + " 分钟 · 新增长期卡 " + s.newLongTermCards, style = MaterialTheme.typography.bodySmall, color = c.text2)
                     if (open) Text("依据：" + s.id.substringBefore(":") + " 记录 · " + s.id.substringAfter(":"), style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
@@ -121,14 +153,15 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         }
         Spacer(Modifier.height(12.dp))
         val week = remember(v, selSp) { val t = LocalDate.now(); StatsEngine(SpaceScope.statsIn(state.statEvents(), scopeIds)).firstRecall(t.minusDays(6), t) }
-        YCard(onClick = { stats = true }) {
+        YCard(onClick = { stats = true }, padding = 18.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text("本周学习小结", style = MaterialTheme.typography.titleMedium); Text("首次回忆 · " + week.display, style = MaterialTheme.typography.bodySmall, color = c.text2) }
+                IconBadge(Icons.Default.DateRange, "本周学习小结", size = 52.dp); Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) { Text("本周学习小结", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 18.sp), color = c.text); Text("首次回忆 · " + week.display, style = MaterialTheme.typography.bodyMedium, color = c.text2, modifier = Modifier.padding(top = 3.dp)) }
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2)
             }
         }
-        Spacer(Modifier.height(12.dp))
-        QuietButton("导入新文章", Modifier.fillMaxWidth(), onClick = onImport)
+        Spacer(Modifier.height(14.dp))
+        YButton("导入新文章", Modifier.fillMaxWidth(), kind = ButtonKind.PRIMARY, icon = Icons.Default.Add, onClick = onImport)
         Spacer(Modifier.height(32.dp))
     }
 }
