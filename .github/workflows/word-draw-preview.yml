@@ -17,10 +17,20 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-37.1 build-tools;37.0.0'
-      - run: bash gradlew --no-daemon :app:assembleDebug
+      - name: Label the isolated test app
+        run: sed -i 's/>页间</>页间·抽词体验</' app/src/main/res/values/strings.xml
+      - run: bash gradlew --no-daemon -PwordDrawPreview=true :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: yejian-word-draw-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+      - run: rm -f screenshots/v1018*.png
       - run: bash gradlew --no-daemon :app:testDebugUnitTest --tests '*V1018DrawTest' --tests '*V1018Screens'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: word-draw-checks
+          path: |
+            screenshots/v1018*.png
+            app/build/test-results/testDebugUnitTest/*.xml

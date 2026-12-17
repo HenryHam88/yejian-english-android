@@ -1,7 +1,8 @@
 package app.yejian.english.ui.game
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,7 +42,8 @@ private fun DrawMetric(label: String, value: Int, modifier: Modifier) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DrawDialog(state: AppState, label: String, total: Int, done: Int, pictured: Int, visible: Int,
-               onDismiss: () -> Unit, onDraw: (DrawPrefs, Boolean) -> Unit) {
+               onDismiss: () -> Unit, preview: (DrawPrefs, Boolean) -> WordDraw.Result,
+               onDraw: (DrawPrefs, WordDraw.Result) -> Unit) {
     val c = LocalYejian.current
     val prefs by state.game.drawPrefs.collectAsState()
     val presets = listOf(10, 20, 30, 50)
@@ -56,15 +58,32 @@ fun DrawDialog(state: AppState, label: String, total: Int, done: Int, pictured: 
     var confirm by remember { mutableStateOf(false) }
     val options = DrawPrefs(review, images, n, exclude, repeatWords)
     val exhausted = total > 0 && done == total && !repeatWords && review < 100
-    if (confirm) {
+    var result by remember(options, exhausted) { mutableStateOf<WordDraw.Result?>(null) }
+    LaunchedEffect(options, exhausted) {
+        if (n > 0) result = withContext(Dispatchers.Default) { preview(options, exhausted) }
+    }
+    val ready = result
+    val actual = ready?.picked?.size ?: 0
+    if (confirm && ready != null) {
         AlertDialog(onDismissRequest = { confirm = false }, containerColor = c.surface,
             title = { Text("开始新一轮？") },
             text = { Text("当前来源的 $total 个词都已抽过。重新洗牌会重置这些词在其他来源中的已抽标记，保留已选、词单和拼写记录。") },
-            confirmButton = { TextButton({ onDraw(options, true) }) { Text("重新洗牌") } },
+            confirmButton = { TextButton({ onDraw(options, ready) }) { Text("重新洗牌") } },
             dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
         return
     }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("随机抽", fontWeight = FontWeight.Bold) },
+    AlertDialog(onDismissRequest = onDismiss, title = {
+            Column {
+                Text("随机抽", fontWeight = FontWeight.Bold)
+                Caption(when {
+                    n <= 0 -> "请输入抽取数量"
+                    ready == null -> "正在计算可抽数量…"
+                    actual == 0 -> "没有可抽的词，请检查已选、词单排除和复习比例"
+                    else -> (if (exhausted) "重新洗牌后" else "本次") + "可抽 $actual / $n 个 · 复习 ${ready.review} · 新词 ${ready.fresh}" +
+                        (if (ready.reused > 0) " · 重抽 ${ready.reused}" else "")
+                })
+            }
+        },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 Caption(label)
@@ -103,8 +122,8 @@ fun DrawDialog(state: AppState, label: String, total: Int, done: Int, pictured: 
             }
         },
         confirmButton = { YButton(if (exhausted) "新一轮" else "抽取", kind = ButtonKind.PRIMARY,
-            compact = true, enabled = n > 0 && visible > 0) {
-            if (exhausted) confirm = true else onDraw(options, false)
+            compact = true, enabled = actual > 0) {
+            if (exhausted) confirm = true else if (ready != null) onDraw(options, ready)
         } },
         dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true, onClick = onDismiss) },
         containerColor = c.surface, shape = RoundedCornerShape(28.dp))

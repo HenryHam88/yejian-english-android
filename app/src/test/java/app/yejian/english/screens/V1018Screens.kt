@@ -65,6 +65,7 @@ class V1018Screens {
         val tag = if (dark) "-dark" else "-light"
         save("v1018-picker" + tag + ".png")
         rule.onNodeWithText("随机抽").performClick(); settle()
+        rule.waitUntil(15_000) { rule.onAllNodesWithText("本次可抽 20 / 20", substring = true).fetchSemanticsNodes().isNotEmpty() }
         save("v1018-draw-dialog" + tag + ".png")
         rule.onNodeWithText("抽取").performClick(); settle(800)
         save("v1018-picker-drawn" + tag + ".png")
