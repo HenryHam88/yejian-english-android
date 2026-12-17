@@ -73,6 +73,9 @@ import kotlin.math.sin
 @Composable
 fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
     val c = LocalYejian.current
+    val hideWords = remember(req.nonce) {
+        req.meta.mode == SessionMeta.MODE_CAMPAIGN && state.game.prefs.value.entry == EntryMode.DIRECT
+    }
     var phase by remember(req.nonce) { mutableStateOf("prep") }
     var engine by remember(req.nonce) { mutableStateOf<GameEngine?>(null) }
     var bitmaps by remember(req.nonce) { mutableStateOf<Array<Bitmap?>>(emptyArray()) }
@@ -133,9 +136,9 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
         decodeAndStart()
     }
 
-    notice?.let { (items, note) -> DepictNotice(items, note, onUseZh = { noticeAns = 1 }, onRemove = { noticeAns = 2 }, onBack = onExit); return }
+    notice?.let { (items, note) -> DepictNotice(items, note, onUseZh = { noticeAns = 1 }, onRemove = { noticeAns = 2 }, onBack = onExit, hideWords = hideWords); return }
     when (phase) {
-        "prep" -> PrepRoute(state, prepFails, waiting = prepWaiting, onSkip = { skip = true; prepWaiting = false }, onStart = { prepWaiting = false }, onBack = onExit,
+        "prep" -> PrepRoute(state, prepFails, hideWords, waiting = prepWaiting, onSkip = { skip = true; prepWaiting = false }, onStart = { prepWaiting = false }, onBack = onExit,
             onStop = { state.game.prep.cancel(); skip = true; prepWaiting = false })
         "play" -> engine?.let { e ->
             GamePlayScreen(state, e, bitmaps, req.meta, autoRun = true, onFinished = { r -> result = r; state.game.recordResult(req.meta, r); phase = "result" },
@@ -148,14 +151,14 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
 
 /** 只有准备页收集准备进度：进度变化只重组这一页，不会波及正在玩的那一局。 */
 @Composable
-private fun PrepRoute(state: AppState, fails: List<app.yejian.english.ai.GameImageService.Failure>, waiting: Boolean, onSkip: () -> Unit, onStart: () -> Unit, onBack: () -> Unit, onStop: () -> Unit) {
+private fun PrepRoute(state: AppState, fails: List<app.yejian.english.ai.GameImageService.Failure>, hideWords: Boolean, waiting: Boolean, onSkip: () -> Unit, onStart: () -> Unit, onBack: () -> Unit, onStop: () -> Unit) {
     val st by state.game.prep.state.collectAsState()
-    PrepScreen(st, fails, waiting, onSkip, onStart, onBack, onStop)
+    PrepScreen(st, fails, waiting, onSkip, onStart, onBack, onStop, hideWords)
 }
 
 @Composable
 fun PrepScreen(st: app.yejian.english.ai.GameImagePipeline.State, fails: List<app.yejian.english.ai.GameImageService.Failure>, waiting: Boolean, onSkip: () -> Unit, onStart: () -> Unit, onBack: () -> Unit,
-               onStop: () -> Unit = onSkip) {
+               onStop: () -> Unit = onSkip, hideWords: Boolean = false) {
     val c = LocalYejian.current
     val zhOf = zhLookup(st.words)
     BackHandler(onBack = onBack)
@@ -166,8 +169,10 @@ fun PrepScreen(st: app.yejian.english.ai.GameImagePipeline.State, fails: List<ap
         Column(Modifier.fillMaxWidth()) { PrepProgressLines(st) }
         Spacer(Modifier.height(10.dp))
         Caption("画好的图会永久保存在本机，下次同一个词直接用，不再花 Token。")
-        st.checkError?.let { Spacer(Modifier.height(8.dp)); Caption("检测：" + it) }
-        if (fails.isNotEmpty()) {
+        if (!hideWords) st.checkError?.let { Spacer(Modifier.height(8.dp)); Caption("检测：" + it) }
+        if (hideWords && fails.isNotEmpty()) {
+            Caption("${fails.size} 个词配图失败，本局改用中文卡。")
+        } else if (fails.isNotEmpty()) {
             Spacer(Modifier.height(20.dp))
             YCard(Modifier.fillMaxWidth()) {
                 Text("以下 " + fails.size + " 个词没画成，这一局改用中文卡：", style = MaterialTheme.typography.titleMedium)

@@ -32,6 +32,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@Composable
+internal fun CampaignPreviewSettings(state: AppState) {
+    val prefs by state.game.prefs.collectAsState()
+    val enabled = prefs.entry != EntryMode.DIRECT
+    SettingsGroup("拼写闯关") {
+        SwitchRow("闯关前显示单词", if (enabled) "点关卡先看本关词表" else "点关卡直接挑战，仍可手动查看关卡详情", enabled) { show ->
+            state.game.updatePrefs { it.copy(entry = if (show) EntryMode.ALWAYS else EntryMode.DIRECT) }
+        }
+        if (enabled) {
+            GroupDivider()
+            SwitchRow("仅首次显示", "已有成绩的关卡直接开始", prefs.entry == EntryMode.FIRST) { first ->
+                state.game.updatePrefs { it.copy(entry = if (first) EntryMode.FIRST else EntryMode.ALWAYS) }
+            }
+        }
+    }
+}
+
 internal fun enterLevel(state: AppState, list: SavedList, index: Int) {
     val progress = state.game.progressOf(list.id)
     if (!progress.unlocked(index) || index !in 0 until list.levelCount) return
@@ -66,13 +83,9 @@ internal fun CampaignControls(state: AppState, index: Int) {
     val custom = draft.customLevel
     fun change(next: GameSettings) { draft = draft.copy(customLevel = next) }
     AlertDialog(onDismissRequest = { open = false }, containerColor = LocalYejian.current.surface,
-        title = { Text("闯关设置") }, text = {
+        title = { Text("闯关难度") }, text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 Caption("适用于全部词单，保留星级和进度。")
-                Text("进关方式", modifier = Modifier.padding(top = 10.dp), fontWeight = FontWeight.Bold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    EntryMode.entries.forEach { m -> YChip(m.title, draft.entry == m) { draft = draft.copy(entry = m) } }
-                }
                 Text("难度", modifier = Modifier.padding(top = 10.dp), fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Difficulty.entries.forEach { d -> YChip(d.title, draft.difficulty == d) { draft = draft.copy(difficulty = d) } }
@@ -93,7 +106,7 @@ internal fun CampaignControls(state: AppState, index: Int) {
                     if (custom.timer == TimerMode.COUNTDOWN) SliderRow("限时", custom.countdownSec.toFloat(), 10f..600f, 589, "${custom.countdownSec} 秒") { change(custom.copy(countdownSec = it.toInt())) }
                 }
             }
-        }, confirmButton = { TextButton({ state.game.setPrefs(draft); open = false }) { Text("保存") } },
+        }, confirmButton = { TextButton({ state.game.updatePrefs { it.copy(difficulty = draft.difficulty, customLevel = draft.customLevel) }; open = false }) { Text("保存") } },
         dismissButton = { TextButton({ open = false }) { Text("取消") } })
 }
 

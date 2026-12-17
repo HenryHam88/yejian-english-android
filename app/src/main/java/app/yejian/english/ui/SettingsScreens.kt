@@ -106,6 +106,7 @@ fun SettingsScreen(state: AppState) {
             GroupDivider()
             NavRow("学习小结", "今天 / 7 天 / 30 天", Icons.Default.DateRange) { page = SettingsPage.STATS }
         }
+        app.yejian.english.ui.game.CampaignPreviewSettings(state)
         val configured = remember(av) { app.yejian.english.ai.config.AiUse.visible.count { state.aiBook.resolved(it).model.isNotEmpty() } }
         SettingsGroup("AI") {
             NavRow("AI 模型", "已配置 " + configured + "/" + app.yejian.english.ai.config.AiUse.visible.size, Icons.Default.Build) { page = SettingsPage.AI }

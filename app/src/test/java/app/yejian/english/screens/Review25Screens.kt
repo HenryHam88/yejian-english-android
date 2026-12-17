@@ -61,6 +61,36 @@ class Review25Screens {
         settle()
     }
 
+    @Test fun switchOutsideMapControlsNumberedNode() {
+        val s = state()
+        val list = s.game.saveList("测试", words, 5)
+        s.game.setPrefs(GamePrefs(difficulty = Difficulty.CUSTOM))
+        s.game.go(GameScreen.Map(list.id))
+        val settings = androidx.compose.runtime.mutableStateOf(true)
+        render(false) { if (settings.value) SettingsScreen(s) else GameTab(s) }
+        rule.onNodeWithText("闯关前显示单词").performScrollTo().performClick()
+        rule.onNodeWithText("仅首次显示").assertDoesNotExist()
+        save("review25-switch.png")
+        val saved = GameKv.decPrefs(GameKv.encPrefs(s.game.prefs.value))
+        assertEquals(EntryMode.DIRECT, saved.entry)
+        assertEquals(Difficulty.CUSTOM, saved.difficulty)
+        rule.runOnIdle { settings.value = false }
+        rule.onNodeWithText("1").performClick()
+        rule.onNodeWithText("apple").assertDoesNotExist()
+        assertEquals(5, s.game.playing.value!!.words.size)
+        rule.runOnIdle {
+            s.game.playing.value = null
+            s.game.go(GameScreen.Map(list.id))
+            settings.value = true
+        }
+        rule.onNodeWithText("闯关前显示单词").performScrollTo().performClick()
+        assertEquals(EntryMode.ALWAYS, s.game.prefs.value.entry)
+        rule.runOnIdle { settings.value = false }
+        rule.onNodeWithText("1").performClick()
+        rule.onNodeWithText("apple").assertExists()
+        assertNull(s.game.playing.value)
+    }
+
     @Test fun mapToStudyAndPlay() {
         val s = state()
         val list = s.game.saveList("初中词", words, 5)

@@ -23,8 +23,8 @@ android {
     buildTypes {
         if (providers.gradleProperty("levelReviewPreview").orNull == "true") {
             getByName("debug") {
-                applicationIdSuffix = ".levelpreview"
-                versionNameSuffix = "-level-preview"
+                applicationIdSuffix = ".levelpreview2"
+                versionNameSuffix = "-level-preview2"
             }
         }
         if (wordDrawPreview) {

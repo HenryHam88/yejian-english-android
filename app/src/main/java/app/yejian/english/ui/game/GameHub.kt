@@ -243,6 +243,7 @@ fun GameHub(state: AppState) {
             SettingsRow("历史", icon = Icons.Default.DateRange, onClick = { state.game.go(GameScreen.History) },
                 trailing = { NavCount(hist.size.toString() + " 局") })
         }
+        CampaignPreviewSettings(state)
         SettingsGroup("图片卡") {
             Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
                 if (imgOk) Text(buildAnnotatedString {
@@ -441,16 +442,16 @@ fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (Str
 
 /** 「以下 N 个词没有具体形象，无法出图」：逐词列出原因，让用户选改用中文卡还是从本局移除。 */
 @Composable
-fun DepictNotice(items: List<DepictVerdict>, modelNote: String?, onUseZh: () -> Unit, onRemove: () -> Unit, onBack: () -> Unit) {
+fun DepictNotice(items: List<DepictVerdict>, modelNote: String?, onUseZh: () -> Unit, onRemove: () -> Unit, onBack: () -> Unit, hideWords: Boolean = false) {
     val c = LocalYejian.current
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().background(c.bg).padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
         Spacer(Modifier.height(48.dp))
         Text("有些词画不出来", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = c.text)
         Spacer(Modifier.height(6.dp))
-        Caption("以下 " + items.size + " 个词没有具体形象，无法出图：")
+        Caption(if (hideWords) "${items.size} 个词无法配图，已隐藏单词。" else "以下 " + items.size + " 个词没有具体形象，无法出图：")
         Spacer(Modifier.height(12.dp))
-        YCard(Modifier.fillMaxWidth()) {
+        if (!hideWords) YCard(Modifier.fillMaxWidth()) {
             items.forEachIndexed { i, v ->
                 if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp), thickness = 1.dp, color = c.line.copy(alpha = 0.55f))
                 Row(verticalAlignment = Alignment.Top) {
@@ -463,7 +464,7 @@ fun DepictNotice(items: List<DepictVerdict>, modelNote: String?, onUseZh: () -> 
                 }
             }
         }
-        if (modelNote != null) Caption(modelNote, Modifier.padding(top = 8.dp))
+        if (!hideWords && modelNote != null) Caption(modelNote, Modifier.padding(top = 8.dp))
         Spacer(Modifier.height(20.dp))
         PrimaryButton("这些词改用中文卡", Modifier.fillMaxWidth(), onClick = onUseZh)
         Spacer(Modifier.height(8.dp))
@@ -477,7 +478,7 @@ fun DepictNotice(items: List<DepictVerdict>, modelNote: String?, onUseZh: () -> 
 /** 预生成图片：后台「检测 + 画图」（离开页面也继续）。检测每批一出结果就马上开始画这一批能画的词。
  * 进度分两行：「检测 x/y」「已画 x/y」，各带进度条。进行中按钮是「停止」（两段一起停）。 */
 @Composable
-fun ImagePrepPanel(state: AppState, words: List<GameWord>) {
+fun ImagePrepPanel(state: AppState, words: List<GameWord>, hideWords: Boolean = false) {
     val c = LocalYejian.current
     val st by state.game.prep.state.collectAsState()
     val imgOk = state.gameImageConfigured()
@@ -493,13 +494,19 @@ fun ImagePrepPanel(state: AppState, words: List<GameWord>) {
                 PrepProgressLines(st)
             }
             val nd = st.notDepictable
-            if (nd.isNotEmpty()) Caption("以下 " + nd.size + " 个词没有具体形象，不出图（用中文卡）：" + nd.take(12).joinToString("、") { it.word + zhOf(it.word, it.key).let { z -> if (z.isBlank()) "" else " " + z } + "（" + it.reason + "）" } + (if (nd.size > 12) "…" else ""), Modifier.padding(top = 8.dp))
-            st.checkError?.let { Caption("检测：" + it, Modifier.padding(top = 6.dp)) }
-            if (st.failures.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                Text("没画成 " + st.failures.size + " 个：", color = c.warn, style = MaterialTheme.typography.bodyMedium)
-                st.failures.take(8).forEach { f -> Caption(f.word + zhOf(f.word, f.key).let { z -> if (z.isBlank()) "" else " " + z } + " — " + f.reason) }
-                if (st.failures.size > 8) Caption("…还有 " + (st.failures.size - 8) + " 个")
+            if (hideWords) {
+                if (nd.isNotEmpty()) Caption("${nd.size} 个词将使用中文卡")
+                if (st.checkError != null) Caption("图片检测异常")
+                if (st.failures.isNotEmpty()) Caption("${st.failures.size} 个词配图失败")
+            } else {
+                if (nd.isNotEmpty()) Caption("以下 " + nd.size + " 个词没有具体形象，不出图（用中文卡）：" + nd.take(12).joinToString("、") { it.word + zhOf(it.word, it.key).let { z -> if (z.isBlank()) "" else " " + z } + "（" + it.reason + "）" } + (if (nd.size > 12) "…" else ""), Modifier.padding(top = 8.dp))
+                st.checkError?.let { Caption("检测：" + it, Modifier.padding(top = 6.dp)) }
+                if (st.failures.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("没画成 " + st.failures.size + " 个：", color = c.warn, style = MaterialTheme.typography.bodyMedium)
+                    st.failures.take(8).forEach { f -> Caption(f.word + zhOf(f.word, f.key).let { z -> if (z.isBlank()) "" else " " + z } + " — " + f.reason) }
+                    if (st.failures.size > 8) Caption("…还有 " + (st.failures.size - 8) + " 个")
+                }
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -720,7 +727,7 @@ fun LevelMapScreen(state: AppState, listId: String) {
                     SecondaryButton("编辑词单", Modifier.weight(1f)) { state.game.go(GameScreen.Picker("list", listId = l.id)) }
                     SecondaryButton("全部词自由练", Modifier.weight(1f)) { state.game.go(GameScreen.Setup(l.words)) }
                 }
-                ImagePrepPanel(state, l.words)
+                ImagePrepPanel(state, l.words, hideWords = state.game.prefs.collectAsState().value.entry == EntryMode.DIRECT)
                 Spacer(Modifier.height(24.dp))
             }
         }
