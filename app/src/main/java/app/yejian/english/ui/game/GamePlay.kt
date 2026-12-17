@@ -10,6 +10,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.flow.first
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -204,7 +205,8 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
     val density = LocalDensity.current
     val renderer = remember(e, dark) { GameRenderer(e, pal, density.density, density.fontScale * density.density, bitmaps) }
     SideEffect { GamePerf.playCompositions++ }
-    val frame = remember { mutableLongStateOf(0L) }
+    val frame = remember(e) { mutableLongStateOf(0L) }
+    val inputFrame = remember(e) { mutableLongStateOf(0L) }
     // v1.0.21：提示 / 读音按钮的反馈
     var hintAfford by remember { mutableStateOf(true) }
     var pillNote by remember { mutableStateOf<String?>(null) }
@@ -217,6 +219,7 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
     var confirmQuit by remember { mutableStateOf(false) }
     val prefs by state.game.prefs.collectAsState()
     val view = LocalView.current
+    if (autoRun && !paused) GameRefreshPreference()
     val sfx = remember { GameSfx() }
     val edit = remember { mutableStateOf<EditText?>(null) }
     val scope = rememberCoroutineScope()
@@ -237,12 +240,21 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
     // ———— 单一帧循环：按相邻两帧的时间差推进（60 / 90 / 120Hz 都一样），只让画布重画，不触发重组 ————
     if (autoRun) LaunchedEffect(e) {
         var last = -1L; var cCorrect = e.evCorrect; var cWrong = e.evWrong; var cMiss = e.evMiss; var cLevel = e.evLevel; var done = false
+        var animatingInput = false
         while (isActive && !done) {
+            if (paused) {
+                snapshotFlow { paused }.first { !it }
+                last = -1L // 恢复后重新取时间基准，不追算暂停时长
+            }
             withFrameNanos { t ->
                 if (renderer.warmFrames > 0) last = -1 // 预热中：只画，不推进
                 else if (last >= 0) e.step((t - last) / 1e9)
                 if (renderer.warmFrames <= 0 || last >= 0) last = t
                 frame.longValue = t
+                // 输入框只在拼错后的抖动、渐变期间重画，结束时再画一次复原。
+                val active = e.wrongAt >= 0 && e.realT - e.wrongAt <= 0.7
+                if (active || animatingInput) inputFrame.longValue = t
+                animatingInput = active
             }
             // v1.0.21：分数跨过提示价格时才重组一次（按钮变灰 / 恢复）
             val afford = e.score >= e.s.buyHintCost
@@ -282,7 +294,7 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
             }
             // 输入
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                InputBox(e, pal, frame, edit, Modifier.weight(1f), autoFocus = autoRun)
+                InputBox(e, pal, inputFrame, edit, Modifier.weight(1f), autoFocus = autoRun)
                 if (e.s.buyHint) { Spacer(Modifier.width(8.dp))
                     SmallPill("提示 −" + e.s.buyHintCost, dim = !hintAfford) {
                         when (e.buyHintResult()) {

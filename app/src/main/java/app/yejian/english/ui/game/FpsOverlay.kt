@@ -26,8 +26,8 @@ fun FpsOverlay(modifier: Modifier = Modifier, preview: String? = null) {
     val view = LocalView.current
     var text by remember { mutableStateOf(preview ?: "FPS …") }
     if (preview == null) LaunchedEffect(Unit) {
-        val hz = (view.display?.refreshRate ?: 60f).coerceIn(30f, 240f)
-        val period = 1e9 / hz
+        var hz = view.display?.refreshRate ?: 60f
+        var period = 1e9 / hz
         var last = -1L; var winStart = -1L; var frames = 0; var dropped = 0; var totalDropped = 0; var longest = 0L; var longestAll = 0L
         while (isActive) {
             withFrameNanos { t ->
@@ -37,6 +37,9 @@ fun FpsOverlay(modifier: Modifier = Modifier, preview: String? = null) {
                 if (t - winStart >= 500_000_000L) {
                     val fps = frames * 1e9 / (t - winStart)
                     text = fpsLabel(fps.toInt(), hz.toInt(), dropped, totalDropped, longest / 1e6, longestAll / 1e6)
+                    // 动态刷新率可能在浮层打开后变化，每个统计窗口重新采样。
+                    hz = view.display?.refreshRate?.takeIf { it > 0f } ?: hz
+                    period = 1e9 / hz
                     frames = 0; dropped = 0; longest = 0L; winStart = t
                 }
             }
