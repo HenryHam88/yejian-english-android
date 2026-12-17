@@ -724,7 +724,10 @@ fun LevelMapScreen(state: AppState, listId: String) {
                 Spacer(Modifier.height(24.dp))
             }
         }
-        PrimaryButton(if ((p.stars[cur] ?: 0) > 0) "再玩第 " + (cur + 1) + " 关" else "开始第 " + (cur + 1) + " 关", Modifier.fillMaxWidth().padding(vertical = 10.dp)) { enterLevel(state, l, cur) }
+        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SecondaryButton("关卡详情", Modifier.weight(1f)) { state.game.go(GameScreen.Preview(l.id, cur)) }
+            PrimaryButton(if ((p.stars[cur] ?: 0) > 0) "再玩第 " + (cur + 1) + " 关" else "开始第 " + (cur + 1) + " 关", Modifier.weight(1.3f)) { enterLevel(state, l, cur) }
+        }
     }
 }
 

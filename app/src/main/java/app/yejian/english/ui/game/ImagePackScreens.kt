@@ -148,7 +148,7 @@ fun PackExportScreen(state: AppState, initial: Set<String> = emptySet(), onClose
             made.forEach { runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, it) } } }
     }
 
-    GameSubPage("导出配图包", { if (!running) onClose?.invoke() ?: state.game.go(GameScreen.Gallery) }, "把本机已经画好的配图打包成一个 .zip（图片 + manifest.json），可以发给别人或放到 GitHub 上。只导出有图的词；压缩只作用于导出的副本，本机原图不变。") {
+    GameSubPage("导出配图包", { if (!running) { if (onClose != null) onClose() else state.game.go(GameScreen.Gallery) } }, "把本机已经画好的配图打包成一个 .zip（图片 + manifest.json），可以发给别人或放到 GitHub 上。只导出有图的词；压缩只作用于导出的副本，本机原图不变。") {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             SectionHeader("范围")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

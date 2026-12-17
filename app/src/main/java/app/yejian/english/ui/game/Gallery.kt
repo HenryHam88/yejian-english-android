@@ -105,6 +105,7 @@ fun GalleryScreen(state: AppState) {
         job = scope.launch {
             var tmp: File? = null
             try {
+                status = if (action == "删除") "正在移入回收站…" else "正在重画…"
                 if (action == "删除") {
                     val count = withContext(Dispatchers.IO) {
                         targets.count { im ->
@@ -125,7 +126,9 @@ fun GalleryScreen(state: AppState) {
                         ensureActive()
                         status = "正在重画 ${index + 1} / ${targets.size}"
                         val word = withContext(Dispatchers.IO) { state.game.redrawWord(im) }
-                        state.game.ensureBriefs(listOf(word))
+                        try { state.game.ensureBriefs(listOf(word)) }
+                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { /* 可继续使用已有释义 */ }
                         val bytes = state.game.images.drawPreview(word).getOrNull() ?: continue
                         val file = File(folder, index.toString())
                         withContext(Dispatchers.IO) { file.writeBytes(bytes) }
@@ -138,7 +141,7 @@ fun GalleryScreen(state: AppState) {
                                 val decision = choices[index] ?: Decision.KEEP
                                 decision != Decision.KEEP && runCatching {
                                     val data = pair.newBytes()
-                                    data == null || cache.get(pair.current.key) != pair.current ||
+                                    data == null || cache.get(pair.current.key)?.at != pair.current.at ||
                                         packs.importer.applyOne(pair.current, pair.word, data, decision, "批量重画时换下") == null
                                 }.getOrDefault(true)
                             }
@@ -181,8 +184,10 @@ fun GalleryScreen(state: AppState) {
             } else {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (multi) {
-                        YChip("全选结果", false) { selected = visible.mapTo(hashSetOf()) { it.key } }
-                        YChip("清空选择", false) { selected = emptySet() }
+                        if (selected.isNotEmpty() && chosen.size == visible.size)
+                            YChip("取消全选", false) { selected = emptySet() }
+                        else YChip("全选结果", false) { selected = visible.mapTo(hashSetOf()) { it.key } }
+                        if (chosen.isEmpty()) Caption("点图片勾选", Modifier.padding(top = 12.dp))
                     } else {
                         YChip("导入配图包", false) { state.game.go(GameScreen.PackImport) }
                         YChip("回收站 $recycled", false) { state.game.go(GameScreen.Recycle) }
@@ -200,6 +205,11 @@ fun GalleryScreen(state: AppState) {
                 if (status.isNotEmpty()) Caption(status)
             }
             if (progress.running) Caption(progress.label)
+            if (filtered && !multi && !busy) {
+                val name = lists.find { it.id == list }?.name
+                val title = listOfNotNull(name, listOf(null, "已掌握", "未掌握")[mastery]).joinToString(" · ")
+                if (title.isNotBlank()) Caption(title)
+            }
             if (prep.running) PrepProgressLines(prep)
             if (prep.stage != app.yejian.english.ai.GameImagePipeline.Stage.IDLE)
                 DrawCountsLine(prep.counts, title = "本次预生成")

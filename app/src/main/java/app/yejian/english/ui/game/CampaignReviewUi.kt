@@ -48,6 +48,7 @@ private fun ruleLine(s: GameSettings): String {
         if (s.timer == TimerMode.COUNTDOWN) " · 限时 ${s.countdownSec} 秒" else ""
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CampaignControls(state: AppState, index: Int) {
     val prefs by state.game.prefs.collectAsState()
@@ -67,11 +68,13 @@ internal fun CampaignControls(state: AppState, index: Int) {
     AlertDialog(onDismissRequest = { open = false }, containerColor = LocalYejian.current.surface,
         title = { Text("闯关设置") }, text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                Caption("适用于全部词单，保留星级和进度。左右滑动查看更多选项。")
-                ChipRow("进关方式") {
+                Caption("适用于全部词单，保留星级和进度。")
+                Text("进关方式", modifier = Modifier.padding(top = 10.dp), fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     EntryMode.entries.forEach { m -> YChip(m.title, draft.entry == m) { draft = draft.copy(entry = m) } }
                 }
-                ChipRow("难度") {
+                Text("难度", modifier = Modifier.padding(top = 10.dp), fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Difficulty.entries.forEach { d -> YChip(d.title, draft.difficulty == d) { draft = draft.copy(difficulty = d) } }
                 }
                 Caption(ruleLine(draft.levelRules(index, 10)))
@@ -310,10 +313,16 @@ internal fun CampaignResults(state: AppState, req: PlayRequest, r: GameResult, e
                 item {
                     Caption(if (practice) "错词练习 · 不计闯关星级" else "${list?.name ?: meta.title} · 第 ${i + 1} 关")
                     Text(heading, fontSize = 28.sp, color = c.text, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 6.dp))
-                    if (!practice && !quit) Stars(r.stars, List(3) { if (it < r.stars) 1f else 0f }, GamePalette(c.isDark), big = false)
+                    if (!practice && !quit) {
+                        val stars = remember(r) { List(3) { androidx.compose.animation.core.Animatable(0f) } }
+                        LaunchedEffect(r) {
+                            stars.take(r.stars).forEach { it.animateTo(1f, androidx.compose.animation.core.tween(220)) }
+                        }
+                        Stars(r.stars, stars.map { it.value }, GamePalette(c.isDark), big = false)
+                    }
                     val failures = list?.let { state.game.progressOf(it.id).failures[i] } ?: 0
                     if (!practice && !win && !quit) Caption(when {
-                        failures >= 2 -> "连续 $failures 次未过关，建议先练错词，或在关卡地图调慢速度。"
+                        failures >= 2 -> "连续 $failures 次未过关，建议在关卡地图调慢速度，再试一次。"
                         r.cleared -> "正确率达到 60% 可获得一星。"
                         else -> "漏接 ${r.missed} 次 · 拼错 ${r.wrongSubmits} 次，未作答的词不算错。"
                     })
@@ -328,6 +337,7 @@ internal fun CampaignResults(state: AppState, req: PlayRequest, r: GameResult, e
                         }
                     }
                     if (shown.isEmpty()) Caption("本组没有单词")
+                    else Caption("点单词查看详情，点配图可更换。")
                 }
                 itemsIndexed(shown) { j, w ->
                     val outcome = stats[w.key]
