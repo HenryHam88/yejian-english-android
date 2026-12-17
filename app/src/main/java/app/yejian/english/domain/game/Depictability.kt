@@ -167,7 +167,11 @@ Never describe any text, letters or numbers in the scene."""
 
     fun parse(content: String, words: List<GameWord>): Map<Int, ModelItem> {
         val raw = content.trim().replace(Regex("^\u0060\u0060\u0060[a-zA-Z]*\\s*"), "").replace(Regex("\\s*\u0060\u0060\u0060\\s*$"), "").trim()
-        val byWord = HashMap<String, Int>(); words.forEachIndexed { i, w -> byWord.putIfAbsent(GameText.norm(w.word), i) }
+        // 同拼写不同义项只能按编号匹配，不能把第二个义项写到第一个词上。
+        val groups = words.indices.groupBy { GameText.norm(words[it].word) }
+        val byWord = groups.filterValues { it.size == 1 }.mapValues { it.value.first() }
+        val repeated = groups.filterValues { it.size > 1 }.values.flatten().toSet()
+        val conflicts = mutableSetOf<Int>()
         val out = LinkedHashMap<Int, ModelItem>()
         fun boolOf(e: JsonElement?): Boolean? { val p = e as? JsonPrimitive ?: return null
             p.booleanOrNull?.let { return it }
@@ -176,36 +180,46 @@ Never describe any text, letters or numbers in the scene."""
         fun take(o: JsonObject, pos: Int) {
             fun str(vararg k: String) = k.firstNotNullOfOrNull { (o[it] as? JsonPrimitive)?.contentOrNull }
             val d = boolOf(o["depictable"] ?: o["ok"] ?: o["concrete"] ?: o["drawable"] ?: o["can_draw"] ?: o["result"]) ?: return
-            val idx = str("i", "index", "id")?.trim()?.toIntOrNull()?.minus(1)?.takeIf { it in words.indices }
-                ?: str("word", "w")?.let { byWord[GameText.norm(it)] } ?: pos.takeIf { it in words.indices } ?: return
+            val label = str("word", "w")?.let { GameText.norm(it) }
+            val id = str("i", "index", "id")
+            val idx = when {
+                id != null -> id.trim().toIntOrNull()?.minus(1)?.takeIf { it in words.indices }
+                label != null -> byWord[label]
+                else -> pos.takeIf { it in words.indices && it !in repeated }
+            } ?: return
+            if (label != null && label != GameText.norm(words[idx].word)) return
+            if (idx in out) { conflicts += idx; return }
             out[idx] = ModelItem(words[idx].word, d, str("reason", "why", "note").orEmpty().trim(), str("zh", "meaning", "chinese", "meaning_zh").orEmpty().trim().take(16), sceneOf(str("scene", "brief", "visual", "image_prompt", "description")))
         }
         fun walk(e: JsonElement) {
             val arr: JsonArray? = when (e) { is JsonArray -> e; is JsonObject -> (e["items"] ?: e["results"] ?: e["words"] ?: e["data"]) as? JsonArray; else -> null }
             if (arr != null) arr.forEachIndexed { i, x -> (x as? JsonObject)?.let { take(it, i) } }
+            else if (e is JsonObject && ("depictable" in e || "ok" in e || "drawable" in e || "concrete" in e) && ("word" in e || "w" in e || "i" in e)) take(e, -1)
             else if (e is JsonObject) { // {"apple": true, ...} 或 {"apple": {"depictable": true}}
                 e.forEach { (k, v) -> val idx = byWord[GameText.norm(k)] ?: return@forEach
                     val d = boolOf(v) ?: (v as? JsonObject)?.let { boolOf(it["depictable"] ?: it["ok"]) } ?: return@forEach
                     out[idx] = ModelItem(words[idx].word, d, ((v as? JsonObject)?.get("reason") as? JsonPrimitive)?.contentOrNull.orEmpty()) }
             }
         }
+        var structured = false
         val start = raw.indexOfFirst { it == '{' || it == '[' }
         val end = raw.lastIndexOfAny(charArrayOf('}', ']'))
         if (start >= 0 && end > start) {
             val body = raw.substring(start, end + 1)
             val el = runCatching { Json.parseToJsonElement(body) }.getOrNull()
                 ?: runCatching { Json.parseToJsonElement(body.replace(Regex(",\\s*([}\\]])"), "$1")) }.getOrNull()
-            if (el != null) walk(el)
+            if (el != null) { structured = true; walk(el) }
         }
-        if (out.isEmpty()) { // 逐条兜底：截断 / 不合法的 JSON
+        if (!structured && out.isEmpty()) { // 逐条兜底：截断 / 不合法的 JSON
             Regex("\"(?:word|w)\"\\s*:\\s*\"([^\"]+)\"[^{}]*?\"(?:depictable|ok|concrete|drawable)\"\\s*:\\s*\"?(true|false|yes|no)\"?(?:[^{}]*?\"reason\"\\s*:\\s*\"([^\"]*)\")?", RegexOption.IGNORE_CASE)
                 .findAll(raw).forEach { m -> val idx = byWord[GameText.norm(m.groupValues[1])] ?: return@forEach
                     out[idx] = ModelItem(words[idx].word, m.groupValues[2].lowercase() in setOf("true", "yes"), m.groupValues[3]) }
             // 只有序号没有单词：{"i":1,"depictable":true}
             Regex("\\{[^{}]*?\"(?:i|index|id)\"\\s*:\\s*\"?(\\d+)\"?[^{}]*?\"(?:depictable|ok|concrete|drawable)\"\\s*:\\s*\"?(true|false|yes|no)\"?(?:[^{}]*?\"reason\"\\s*:\\s*\"([^\"]*)\")?", RegexOption.IGNORE_CASE)
                 .findAll(raw).forEach { m -> val idx = (m.groupValues[1].toIntOrNull() ?: return@forEach) - 1
-                    if (idx in words.indices && idx !in out) out[idx] = ModelItem(words[idx].word, m.groupValues[2].lowercase() in setOf("true", "yes"), m.groupValues[3]) }
+                    if (idx in words.indices && idx !in repeated && idx !in out) out[idx] = ModelItem(words[idx].word, m.groupValues[2].lowercase() in setOf("true", "yes"), m.groupValues[3]) }
         }
+        conflicts.forEach { out.remove(it) }
         return out
     }
 }

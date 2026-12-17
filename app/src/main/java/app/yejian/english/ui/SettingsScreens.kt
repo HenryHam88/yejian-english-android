@@ -77,7 +77,7 @@ fun SettingsScreen(state: AppState) {
     when (page) {
         SettingsPage.AI -> { AiModelsScreen(state, back); return }
         SettingsPage.OCR -> { OcrSettingsScreen(state, back); return }
-        SettingsPage.PROMPTS -> { PromptsScreen(state, back); BackHandler(onBack = back); return }
+        SettingsPage.PROMPTS -> { BackHandler(onBack = back); PromptsScreen(state, back); return }
         SettingsPage.STATS -> { StatsScreen(state, back); BackHandler(onBack = back); return }
         SettingsPage.VOICE -> { VoicePage(state, back); BackHandler(onBack = back); return }
         SettingsPage.REQUESTS -> { RequestStatsPage(back); return }

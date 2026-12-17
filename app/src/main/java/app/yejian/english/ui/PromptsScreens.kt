@@ -37,6 +37,7 @@ fun PromptsScreen(state: AppState, onBack: () -> Unit) {
     var advanced by remember { mutableStateOf(false) }
     val picture = task == PromptTask.GAME_IMAGE_STYLE || task == PromptTask.GAME_DETECT
     fun back() { if (advanced) advanced = false else if (task != null) task = null else onBack() }
+    androidx.activity.compose.BackHandler(enabled = picture) { back() }
     var tick by remember { mutableIntStateOf(0) }
     // 选中的提示词和提示文字放在外层：保存 / 启用后编辑区重建也不丢
     val selIds = remember { mutableStateMapOf<PromptTask, String>() }
@@ -113,7 +114,7 @@ private fun PromptTaskEditor(state: AppState, t: PromptTask, selIds: MutableMap<
     if (t == PromptTask.GAME_IMAGE_STYLE) {
         val customsAll = customs.flatMap { it.versions }.sortedByDescending { it.version }
         val newest = customsAll.firstOrNull()
-        if (newest != null && newest.version != active.version && (active.builtin || newest.version > active.version)) {
+        if (newest != null && PicturePresets.styles.none { it.text == newest.text } && newest.version != active.version && (active.builtin || newest.version > active.version)) {
             Warn("已保存 v" + newest.version + "，但还没启用：现在配图仍用「" + (if (active.builtin) "内置" else active.name.ifBlank { "我的提示词" } + " · v" + active.version) + "」画风。" +
                 (if (newest.validated) "点下面「启用」（旧版本在版本列表里点「启用此版本」）后才会生效。" else "先选中它，点「检查已保存版本」，再点「启用」，之后才会生效。"))
         } else if (!active.builtin) Caption("配图正在使用这个自定义画风。已有的图不会自动变，要在「单词配图」里重新生成或「用新提示词重画全部」。")
@@ -252,11 +253,12 @@ private fun PictureChoices(state: AppState, task: PromptTask, tick: Int, advance
         }
     }
     if (!image) {
+        Caption("只影响新的模型检测，已缓存的结果不会自动重查。")
         val prefs by state.game.prefs.collectAsState()
         Caption(when {
             prefs.forceImages -> "已开启全部出图，自动配图会跳过检测。"
             !state.gameTextConfigured() -> "尚未配置通用文本模型，当前使用本地规则。"
-            else -> "只影响之后发给模型的新检测。已有结果继续使用，不会自动重新检测。"
+            else -> "先按本地规则过滤，再由通用文本模型判断。"
         })
         if (prefs.abstractImages) Caption("已开启抽象词配图，部分抽象词仍可用象征画面。")
     }

@@ -34,6 +34,16 @@ class Review25PictureTest {
         }
     }
 
+    @Test fun ambiguousRepliesAreNotCachedAgainstTheFirstWord() {
+        val batch = listOf(GameWord("bank","银行"), GameWord("bank","河岸"), GameWord("apple", "苹果"))
+        val raw = """[{"word":"bank","depictable":true,"scene":"river"},{"word":"apple","depictable":true}]"""
+        assertEquals(setOf(2), Depictability.parse(raw, batch).keys)
+        val duplicate = """[{"i":1,"word":"bank","depictable":true},{"i":1,"word":"bank","depictable":false}]"""
+        assertTrue(Depictability.parse(duplicate, batch).isEmpty())
+        val mismatch = """[{"i":1,"word":"apple","depictable":true}]"""
+        assertTrue(Depictability.parse(mismatch, batch).isEmpty())
+    }
+
     @Test fun homographsKeepDistinctScenes() {
         val words = listOf(GameWord("bank","银行"), GameWord("bank","河岸"))
         val raw = """{"items":[{"i":2,"word":"bank","depictable":true,"scene":"river"},{"i":1,"word":"bank","depictable":true,"scene":"teller"}]}"""
