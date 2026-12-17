@@ -96,7 +96,7 @@ fun SettingsScreen(state: AppState) {
     val last by state.lastExport.collectAsState()
     var tick by remember { mutableIntStateOf(0) }
     Column(Modifier.verticalScroll(rememberScrollState())) {
-        PageTitle("设置")
+        Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { PageTitle("设置") }; HelpButton(state) }
         SectionHeader("外观主题", Modifier.padding(top = 0.dp))
         Segmented(listOf<Pair<Boolean?, String>>(null to "跟随系统", false to "浅色", true to "深色"), dark, { state.setDark(it) })
         SettingsGroup("学习") {

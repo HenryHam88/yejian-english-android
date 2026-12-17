@@ -77,14 +77,13 @@ private fun creamFieldColors() = OutlinedTextFieldDefaults.colors(
 fun ArticleScreen(state: AppState, article: Article, onBack: () -> Unit) {
     val c = LocalYejian.current
     var tab by rememberSaveable(article.id) { mutableIntStateOf(state.openTab.also { state.openTab = 0 }) }
-    LaunchedEffect(article.id) { state.markOpened(article.id) }
+    LaunchedEffect(article.id, tab) { if (tab == 0) state.markOpened(article.id) }
     // v1.0.22：离开文章时停止朗读
     DisposableEffect(Unit) { onDispose { state.stopSpeak() } }
     var showPrefs by rememberSaveable { mutableStateOf(false) }
-    val readerList = rememberLazyListState()
-    val readFrac by remember(article.id) { derivedStateOf { val n = article.current.paragraphs.size.coerceAtLeast(1); val info = readerList.layoutInfo
-        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1; if (lastVisible < 0) 0f else ((lastVisible + 1).toFloat() / n).coerceIn(0f, 1f) } }
-    LaunchedEffect(readFrac) { if (readFrac > 0f) state.setReadProgress(article.id, maxOf(readFrac, state.readProgress.value[article.id] ?: 0f)) }
+    val readerKey = state.translationKey(article)
+    val saved = remember(readerKey) { state.readerPositions[readerKey] }
+    val readerList = key(readerKey) { rememberLazyListState(saved?.first?.coerceIn(0,article.current.paragraphs.size) ?: 0, saved?.second?.coerceAtLeast(0) ?: 0) }
     BackHandler { state.lookup.close(); onBack() }
     Scaffold(containerColor = c.bg, topBar = {
         Column {
@@ -149,6 +148,21 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
     }
     val onTapLatest by rememberUpdatedState<(Int, String, String, Int) -> Unit>(::onTap)
     fun close() { state.lookup.close(); savedScroll?.let { (i, o) -> scope.launch { list.scrollToItem(i, o) } }; savedScroll = null }
+    fun savePosition() {
+        val (i, offset) = savedScroll ?: (list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset)
+        state.rememberReading(state.translationKey(article), i, offset)
+    }
+    DisposableEffect(list, v) { onDispose { savePosition() } }
+    LaunchedEffect(list, v) {
+        snapshotFlow { list.isScrollInProgress to (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) }
+            .collect { (scrolling, last) ->
+                if (!scrolling && last >= 0 && savedScroll == null) {
+                    savePosition()
+                    val fraction = last.coerceAtMost(v.paragraphs.size).toFloat() / v.paragraphs.size.coerceAtLeast(1)
+                    if (fraction > (state.readProgress.value[article.id] ?: 0f)) state.setReadProgress(article.id, fraction)
+                }
+            }
+    }
     LaunchedEffect(article.id) { state.prefetchSenses(article) }
     val trAll by state.translations.collectAsState(); val shownTr by state.showTranslation.collectAsState()
     val tk = state.translationKey(article); val tr = trAll[tk]; val showTr = tk in shownTr && tr != null
@@ -293,7 +307,7 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
     val ver by state.cardsVersion.collectAsState()
     val ready by state.dictReady.collectAsState()
     var studying by rememberSaveable(article.id) { mutableStateOf(false) }
-    val articleCardIds = remember(ver) { state.book.cards.values.filter { card -> card.occurrences.any { it.articleId == article.id } }.map { it.id }.toSet() }
+    val articleCardIds = remember(ver,article.id) { state.book.cards.values.filter { card -> !card.excluded && card.occurrences.any { it.articleId == article.id } }.map { it.id }.toSet() }
     if (studying) { StudyView(state, article, articleCardIds, edge) { studying = false }; return }
     // 词典加载完成后重新生成（v1.0.7 的 bug：只在词典没加载时算了一次，只剩 hope）
     val base = remember(article.current.versionNo, ready) { state.candidateGen.generate(article.id, article.current) }
@@ -403,20 +417,33 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
 }
 
 @Composable
-fun StudyView(state: AppState, article: Article, articleCardIds: Set<String>, edge: androidx.compose.ui.unit.Dp, onExit: () -> Unit) {
+fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, edge: androidx.compose.ui.unit.Dp, supplied: List<String>? = null, scopeIds: Set<String>? = null, onExit: () -> Unit) {
     val c = LocalYejian.current
     // v1.0.22：离开闪卡学习时停止朗读
     DisposableEffect(Unit) { onDispose { state.stopSpeak() } }
-    var kindIdx by rememberSaveable { mutableIntStateOf(1) }
+    var kindIdx by rememberSaveable { mutableIntStateOf(if (supplied != null) 0 else 1) }
     val kind = QueueKind.entries[kindIdx]
     val now = System.currentTimeMillis()
-    val queue = rememberSaveable(kindIdx) { state.scheduler.queue(kind, state.book.cards.keys.toList(), articleCardIds, now, now + 86_400_000L) }
+    val queue = rememberSaveable(kindIdx) { supplied ?: if (kind == QueueKind.DUE_TODAY) state.dueQueue(state.scopeArticleIds(), now) else state.scheduler.queue(kind, articleCardIds, articleCardIds, now, state.endOfToday(now)) }
     var idx by rememberSaveable(kindIdx) { mutableIntStateOf(0) }
     var flipped by rememberSaveable(kindIdx, idx) { mutableStateOf(false) }
     var done by rememberSaveable(kindIdx) { mutableIntStateOf(0) }
+    val history = remember(kindIdx) { mutableStateListOf<ReviewRecord>() }
+    val missed = remember(kindIdx) { mutableStateListOf<String>() }
+    BackHandler(onBack = onExit)
+    @Composable fun undoButton() {
+        val free = kind == QueueKind.FREE_PRACTICE
+        if (idx > 0 && (free || history.isNotEmpty())) TextButton({
+            if (idx > 0 && (free || history.lastOrNull()?.let { state.undoRate(it) } == true)) {
+                if (!free) history.removeAt(history.lastIndex)
+                idx--; done = (done - 1).coerceAtLeast(0); flipped = false
+                missed.remove(queue[idx])
+            }
+        }) { Text(if (free) "返回上一张" else "撤销上一张（恢复排期）") }
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = edge).verticalScroll(rememberScrollState())) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 8.dp).horizontalScroll(rememberScrollState())) {
-            listOf("今天到期", "本文新卡", "本文到期", "自由练习").forEachIndexed { i, l -> YChip(l, kindIdx == i) { kindIdx = i } }
+            if (supplied != null) QuietButton("返回今天") { onExit() } else listOf("今天到期", "本文新卡", "本文到期", "自由练习").forEachIndexed { i, l -> YChip(l, kindIdx == i) { kindIdx = i } }
         }
         if (kind == QueueKind.FREE_PRACTICE) Caption("自由练习不改变排期")
         val id = queue.getOrNull(idx)
@@ -427,7 +454,8 @@ fun StudyView(state: AppState, article: Article, articleCardIds: Set<String>, ed
                 Caption("本次完成 $done 张", Modifier.padding(top = 4.dp))
             }
             if (done > 0) SuggestionSummary(state)
-            QuietButton("返回候选") { onExit() }
+            undoButton()
+            QuietButton(if (supplied == null) "返回候选" else "完成") { onExit() }
             return@Column
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
@@ -435,9 +463,13 @@ fun StudyView(state: AppState, article: Article, articleCardIds: Set<String>, ed
             Spacer(Modifier.width(12.dp))
             ThinProgress(if (queue.isEmpty()) 0f else idx.toFloat() / queue.size, Modifier.weight(1f), height = 5.dp, color = c.gold, trackColor = c.track)
         }
-        val occ = card.occurrences.firstOrNull { it.articleId == article.id } ?: card.occurrences.first()
-        val seg = state.article(occ.articleId)?.current?.segment(occ.anchor.segmentId)
-        val faces = remember(card.id, state.dictReady.collectAsState().value) { app.yejian.english.domain.cards.CardFaceBuilder.build(card.copy(occurrences = listOf(occ) + (card.occurrences - occ)), seg?.text, state.dict, state.dict.full, state.banks.examTags(card.point.headword)) }
+        val sources = card.occurrences.filter { state.article(it.articleId) != null }
+        val scope = if (supplied != null) scopeIds else if (kind == QueueKind.DUE_TODAY) state.scopeArticleIds() else setOfNotNull(article?.id)
+        val occ = sources.filter { scope == null || it.articleId in scope }.sortedByDescending { it.articleId == article?.id }
+            .firstOrNull { state.resolveOccurrence(it) != null }
+        val seg = occ?.let(state::resolveOccurrence)
+        val faces = remember(card.id, seg, state.dictReady.collectAsState().value) { CardFaceBuilder.build(
+            card.copy(occurrences = listOfNotNull(occ) + sources.filter { it != occ }), seg, state.dict, state.dict.full, state.banks.examTags(card.point.headword)) }
         FlashcardView(state, faces, flipped) { flipped = !flipped }
         if (!flipped) PrimaryButton("翻面（或点卡片）", Modifier.fillMaxWidth()) { flipped = true }
         else {
@@ -445,11 +477,13 @@ fun StudyView(state: AppState, article: Article, articleCardIds: Set<String>, ed
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Rating.entries.forEachIndexed { ri, r ->
                     val days = ((preview[r]!!.due!! - now) / 86_400_000L)
-                    val dayLabel = if (days < 1) "<1天" else "${days}天"
+                    val dayLabel = if (kind == QueueKind.FREE_PRACTICE) "不排期" else if (days < 1) "<1天" else "${days}天"
                     val (soft, ink) = when (ri) { 0 -> c.roseSoft to c.warn; 1 -> c.claySoft to c.clay; 2 -> c.goldSoft to c.brown; else -> c.sageSoft to c.sage }
                     Column(Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(20.dp)).background(soft).border(1.dp, ink.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
                         .clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                            state.rate(card.id, r, kind, article.id, article.isDemo, helped = false)
+                            if (queue.getOrNull(idx) != card.id) return@clickable
+                            state.rate(card.id, r, kind, occ?.articleId, card.isDemo, helped = false)?.let { history.add(it) }
+                            if (r == Rating.AGAIN) missed.add(card.id)
                             if (r == Rating.AGAIN) state.suggestions.offer(PracticeSuggestion("again:${card.id}", "「${card.point.headword}」本次忘了", 3, 2, 0))
                             done++; idx++
                         }.semantics { contentDescription = r.zh + " " + dayLabel }.padding(vertical = 10.dp),
@@ -460,7 +494,7 @@ fun StudyView(state: AppState, article: Article, articleCardIds: Set<String>, ed
                 }
             }
         }
-        if (idx > 0) TextButton({ state.undoRate(); idx--; done = (done - 1).coerceAtLeast(0) }, Modifier.heightIn(min = 48.dp)) { Text("撤销上一张（恢复排期）", color = c.text2) }
+        undoButton()
     }
 }
 

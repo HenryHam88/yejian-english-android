@@ -81,6 +81,11 @@ class ReviewScheduler(var fsrs: Fsrs = Fsrs()) {
         states[cardId] = after
         return ReviewRecord(cardId, before, after, r, now).also { history.addLast(it) }
     }
+    fun reset() { history.clear(); states.clear() }
+    fun undoIfCurrent(expected: ReviewRecord): Boolean {
+        if (history.lastOrNull() !== expected || states[expected.cardId] != expected.after) return false
+        return undoLast() != null
+    }
     fun undoLast(): ReviewRecord? { val rec = history.removeLastOrNull() ?: return null; states[rec.cardId] = rec.before; return rec }
 
     /** 队列：今天到期 / 本文新卡 / 本文到期 / 自由练习。 */

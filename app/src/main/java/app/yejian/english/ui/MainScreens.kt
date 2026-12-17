@@ -69,13 +69,22 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
     val selSp by state.selectedSpace.collectAsState()
     val real = SpaceScope.articlesIn(articles, selSp).filter { !it.isDemo }
     val scopeIds = remember(selSp, articles) { SpaceScope.articleIds(articles, selSp) }
+    var reviewing by remember(selSp) { mutableStateOf<List<String>?>(null) }
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30000); today = LocalDate.now() } }
+    val dueIds = remember(v, scopeIds, today) { state.dueQueue(scopeIds, System.currentTimeMillis()) }
+    reviewing?.let { queue ->
+        StudyView(state, null, emptySet(), 0.dp, queue, scopeIds) { reviewing = null }
+        return
+    }
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Spacer(Modifier.height(18.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) { Text(dateLine(), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = c.text2, modifier = Modifier.weight(1f)); SpaceFilterPill(state) }
+        Row(verticalAlignment = Alignment.CenterVertically) { Text(dateLine(), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = c.text2, modifier = Modifier.weight(1f)); HelpButton(state); SpaceFilterPill(state) }
         Spacer(Modifier.height(10.dp))
         Text(greeting(), style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.semantics { heading() })
         Text("把今天读完，就是实实在在的进步。", style = MaterialTheme.typography.bodyLarge, color = c.text2, modifier = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(20.dp))
+        if (real.isEmpty() && dueIds.isNotEmpty()) PrimaryButton("到期复习 · " + dueIds.size + " 张", Modifier.fillMaxWidth()) { reviewing = dueIds }
         if (real.isEmpty() && articles.any { !it.isDemo }) {
             YCard { EmptyState(Icons.Default.Search, "这个空间还没有文章", "切换到「全部空间」，或点「导入新文章」存入当前空间。") }
             Spacer(Modifier.height(14.dp)); YButton("导入新文章", Modifier.fillMaxWidth(), kind = ButtonKind.PRIMARY, icon = Icons.Default.Add, onClick = onImport)
@@ -130,10 +139,10 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         }
         Spacer(Modifier.height(14.dp))
         val now = System.currentTimeMillis()
-        val due = remember(v, selSp) { state.scheduler.queue(QueueKind.DUE_TODAY, SpaceScope.cardsIn(state.book.cards.values.filter { !it.isDemo }, scopeIds).map { it.id }, emptySet(), now, now + 86_400_000L).size }
+        val due = dueIds.size
         val sugs = remember(sugTick, v) { state.suggestions.summary() }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatTile(due.toString(), "到期复习", Modifier.weight(1f), dot = c.sage) { state.openTab = 1; onOpen(cont.id) }
+            StatTile(due.toString(), "到期复习", Modifier.weight(1f), dot = c.sage) { reviewing = dueIds }
             StatTile(retry.size.toString(), "待改译文", Modifier.weight(1f), dot = c.clay) { state.openTab = 2; onOpen(cont.id) }
             StatTile(sugs.size.toString(), "待再练", Modifier.weight(1f), dot = c.gold) { state.openTab = 3; onOpen(cont.id) }
         }

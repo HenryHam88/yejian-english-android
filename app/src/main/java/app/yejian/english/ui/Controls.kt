@@ -145,6 +145,7 @@ fun HelpTooltipIcon(text: String, title: String? = null, modifier: Modifier = Mo
         Box(Modifier.size(18.dp).clip(CircleShape).background(if (open) c.track else Color.Transparent).border(1.dp, c.text2.copy(alpha = 0.45f), CircleShape), contentAlignment = Alignment.Center) {
             Text("?", style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold, lineHeight = 12.sp), color = c.text2)
         }
+        val ask = LocalAsk.current
         if (open) Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, with(density) { 40.dp.roundToPx() }), onDismissRequest = { open = false },
             properties = PopupProperties(focusable = true)) {
             val shape = RoundedCornerShape(20.dp)
@@ -156,6 +157,7 @@ fun HelpTooltipIcon(text: String, title: String? = null, modifier: Modifier = Mo
                     IconActionButton(Icons.Default.Close, "关闭说明", tint = c.text2) { open = false }
                 }
                 Text(text, style = TextStyle(fontSize = 13.5.sp, lineHeight = 20.sp), color = c.text2, modifier = Modifier.padding(end = 10.dp))
+                if (ask != null) TextButton({ open = false; ask("请解释「" + (title ?: "这个功能") + "」的用法。") }) { Text("继续问 AI") }
             }
         }
     }

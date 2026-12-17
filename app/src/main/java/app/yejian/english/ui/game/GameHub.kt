@@ -135,6 +135,7 @@ fun GameHub(state: AppState) {
         Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("游戏", style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = c.text,
                 modifier = Modifier.weight(1f).semantics { heading() })
+            HelpButton(state)
             val pill = RoundedCornerShape(999.dp)
             Row(Modifier.shadow(4.dp, pill, ambientColor = c.brown.copy(alpha = 0.18f), spotColor = c.brown.copy(alpha = 0.22f))
                 .clip(pill).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), pill)

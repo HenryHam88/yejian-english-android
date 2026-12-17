@@ -341,6 +341,24 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         if (ttsReady) t.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") else ttsPending = text }
     override fun onCleared() { tts?.shutdown(); super.onCleared() }
     val readProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
+    val readerPositions = mutableMapOf<String, Pair<Int,Int>>()
+    fun rememberReading(key: String, index: Int, offset: Int) {
+        if (readerPositions[key] == (index to offset)) return
+        readerPositions[key] = index to offset
+        viewModelScope.launch { repo.putKv("pos:anchor:" + key, "$index,$offset") }
+    }
+    fun dueQueue(source: Set<String>?, now: Long): List<String> {
+        val cards = app.yejian.english.domain.space.SpaceScope.cardsIn(book.cards.values.filter { !it.isDemo && !it.excluded }, source)
+        return scheduler.queue(QueueKind.DUE_TODAY, cards.map { it.id }, emptySet(), now, endOfToday(now))
+    }
+    fun endOfToday(now: Long) = java.time.Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
+        .plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() - 1
+    fun resolveOccurrence(o: Occurrence): String? {
+        val v = article(o.articleId)?.versions?.firstOrNull { it.versionNo == o.anchor.versionNo } ?: return null
+        val sentence = v.segment(o.anchor.segmentId)?.text ?: return null
+        val (start, end) = o.anchor.start to o.anchor.end
+        return sentence.takeIf { start >= 0 && end in (start + 1)..it.length && it.substring(start, end).equals(o.surface, true) }
+    }
     val lastOpened = MutableStateFlow<String?>(null)
     fun setReadProgress(id: String, f: Float) { if ((readProgress.value[id] ?: -1f) == f) return; readProgress.value = readProgress.value + (id to f); viewModelScope.launch { repo.putKv("pos:read:" + id, f.toString()) } }
     /** 打开文章：记住“上次”，并更新最近打开时间；未开始 → 学习中。 */
@@ -348,10 +366,10 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         article(id)?.let { updateArticle(app.yejian.english.domain.space.Shelf.opened(it, System.currentTimeMillis())) } }
     // —— 书架 / 批量管理 ——
     fun shelf(): List<app.yejian.english.domain.space.ShelfSummary> { val now = System.currentTimeMillis()
-        val due = scheduler.queue(QueueKind.DUE_TODAY, book.cards.values.filter { !it.isDemo }.map { it.id }, emptySet(), now, now + 86_400_000L).toSet()
-        return app.yejian.english.domain.space.Shelf.summaries(spaceBook, articles.value, due, book.cards.values.filter { !it.isDemo }) }
+        val due = scheduler.queue(QueueKind.DUE_TODAY, book.cards.values.filter { !it.isDemo && !it.excluded }.map { it.id }, emptySet(), now, endOfToday(now)).toSet()
+        return app.yejian.english.domain.space.Shelf.summaries(spaceBook, articles.value, due, book.cards.values.filter { !it.isDemo && !it.excluded }) }
     fun dueCount(articleIds: Set<String>?): Int { val now = System.currentTimeMillis()
-        return scheduler.queue(QueueKind.DUE_TODAY, app.yejian.english.domain.space.SpaceScope.cardsIn(book.cards.values.filter { !it.isDemo }, articleIds).map { it.id }, emptySet(), now, now + 86_400_000L).size }
+        return scheduler.queue(QueueKind.DUE_TODAY, app.yejian.english.domain.space.SpaceScope.cardsIn(book.cards.values.filter { !it.isDemo && !it.excluded }, articleIds).map { it.id }, emptySet(), now, endOfToday(now)).size }
     private fun writeArticles(changed: List<Article>) { if (changed.isEmpty()) return; val m = changed.associateBy { it.id }
         articles.value = articles.value.map { m[it.id] ?: it }; viewModelScope.launch { changed.forEach { repo.saveArticle(it) } } }
     fun setStatus(ids: Set<String>, s: app.yejian.english.domain.space.ReadingStatus) = writeArticles(app.yejian.english.domain.space.Shelf.setStatus(articles.value, ids, s))
@@ -393,8 +411,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         viewModelScope.launch { moved.forEach { repo.saveArticle(it) }; repo.deleteSpace(id) }; refreshSpaces(); return null }
     fun moveArticle(articleId: String, toSpace: String) { val a = article(articleId) ?: return; val n = spaceBook.move(a, toSpace) ?: return; updateArticle(n); refreshSpaces() }
     fun spaceSummaries(): List<app.yejian.english.domain.space.SpaceSummary> { val now = System.currentTimeMillis()
-        val due = scheduler.queue(QueueKind.DUE_TODAY, book.cards.values.filter { !it.isDemo }.map { it.id }, emptySet(), now, now + 86_400_000L).toSet()
-        return spaceBook.summaries(articles.value.filter { !it.isDemo }, due, book.cards.values.filter { !it.isDemo }) }
+        val due = scheduler.queue(QueueKind.DUE_TODAY, book.cards.values.filter { !it.isDemo && !it.excluded }.map { it.id }, emptySet(), now, endOfToday(now)).toSet()
+        return spaceBook.summaries(articles.value.filter { !it.isDemo }, due, book.cards.values.filter { !it.isDemo && !it.excluded }) }
     fun scopeArticles(): List<Article> = app.yejian.english.domain.space.SpaceScope.articlesIn(articles.value, selectedSpace.value)
     fun scopeArticleIds(): Set<String>? = app.yejian.english.domain.space.SpaceScope.articleIds(articles.value, selectedSpace.value)
     val retryIssues = MutableStateFlow<List<Triple<app.yejian.english.domain.translation.Issue, String, String>>>(emptyList())
@@ -646,9 +664,9 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val segs = a.current.segments
         fun sentenceOf(surface: String) = segs.firstOrNull { it.text.contains(surface) }?.text.orEmpty()
         val cards = book.cards.values.filter { !it.excluded && it.occurrences.any { o -> o.articleId == a.id } }.map { c ->
-            app.yejian.english.domain.game.GameWord(c.point.headword, c.senseZh, c.point.pos, c.occurrences.firstOrNull()?.surface?.let(::sentenceOf).orEmpty(), c.point.headword !in mastered, "闪卡") }
+            app.yejian.english.domain.game.GameWord(c.point.headword, c.senseZh, c.point.pos, c.occurrences.firstOrNull { it.articleId == a.id }?.let(::resolveOccurrence).orEmpty(), c.point.headword !in mastered, "闪卡") }
         val cands = candidateGen.generate(a.id, a.current).filter { it.senseZh.isNotBlank() && wordBook.effective(it.point.headword, lem) != app.yejian.english.domain.vocab.WordStatus.KNOWN }.map { c ->
-            app.yejian.english.domain.game.GameWord(c.point.headword, c.senseZh, c.point.pos, c.occurrences.firstOrNull()?.surface?.let(::sentenceOf).orEmpty(), c.point.headword !in mastered, "文章") }
+            app.yejian.english.domain.game.GameWord(c.point.headword, c.senseZh, c.point.pos, c.occurrences.firstOrNull { it.articleId == a.id }?.let(::resolveOccurrence).orEmpty(), c.point.headword !in mastered, "文章") }
         fillGameMeanings(app.yejian.english.domain.game.WordPool.merge(cards, cands), listOf(a.id))
     }
     /** 生词本：标了「不懂 / 学习中」的词 + 全部闪卡词。 */
@@ -682,7 +700,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val scheduler = ReviewScheduler()
     var book = CardBook()
     val drafts = DraftStore()
-    val events = LearningEventLog()
+    var events = LearningEventLog(); private set
     val suggestions = SuggestionGate { }
 
     val articles = MutableStateFlow<List<Article>>(emptyList())
@@ -703,6 +721,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         articles.value.filter { a -> rawArticles.first { it.id == a.id }.spaceId != a.spaceId }.forEach { repo.saveArticle(it) }
         wordBook.load(repo.loadWords())
         val cs = repo.loadCards()
+        scheduler.reset(); reviewEvents.clear(); drafts.drafts.clear(); drafts.completed.clear()
+        events = LearningEventLog()
         book = CardBook(cs.map { it.first }); cs.forEach { scheduler.states[it.first.id] = it.second }
         repo.loadDrafts().forEach { d -> runCatching { kotlinx.serialization.json.Json.decodeFromString<DraftKey>(d.key) }.getOrNull()?.let { k -> drafts.save(k, d.text); if (d.done) drafts.markDone(k) } }
         repo.loadEvents().forEach { events.record(it) }
@@ -720,6 +740,12 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         refreshSpaces()
         kv["dark"]?.let { dark.value = it.toBooleanStrictOrNull() }
         lastExport.value = kv["lastExport"]
+        readProgress.value = emptyMap()
+        readerPositions.clear()
+        kv.filterKeys { it.startsWith("pos:anchor:") }.forEach { (key, raw) ->
+            val coords = raw.split(",").mapNotNull { it.toIntOrNull() }
+            if (coords.size == 2) readerPositions[key.removePrefix("pos:anchor:")] = coords[0] to coords[1]
+        }
         kv.filterKeys { it.startsWith("pos:read:") }.forEach { (k, x) -> x.toFloatOrNull()?.let { readProgress.value = readProgress.value + (k.removePrefix("pos:read:") to it) } }
         lastOpened.value = kv["pos:last"]
         kv["ui:readfilter"]?.let { f -> runCatching { readFilter.value = app.yejian.english.domain.vocab.ReadFilter.valueOf(f) } }
@@ -801,20 +827,28 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
 
     fun rate(cardId: String, r: Rating, kind: QueueKind, articleId: String?, isDemo: Boolean, helped: Boolean): ReviewRecord? {
         val rec = scheduler.rate(cardId, r, System.currentTimeMillis(), kind)
-        if (rec != null) { persistCards(listOf(cardId)); record(EventType.CARD_REVIEW, cardId, articleId, isDemo, r != Rating.AGAIN, helped = helped, first = rec.before.isNew) }
+        if (rec != null) {
+            val id = UUID.randomUUID().toString()
+            reviewEvents[rec] = Triple(id, articleId, isDemo)
+            persistCards(listOf(cardId))
+            record(EventType.CARD_REVIEW, cardId, articleId, isDemo, r != Rating.AGAIN, helped = helped, first = rec.before.isNew, idKey = id)
+        }
         cardsVersion.value++
         return rec
     }
-    private var lastEventId: String? = null
-    fun undoRate() {
-        val rec = scheduler.undoLast() ?: return
+    private val reviewEvents = java.util.IdentityHashMap<ReviewRecord, Triple<String,String?,Boolean>>()
+    fun undoRate(rec: ReviewRecord): Boolean {
+        val event = reviewEvents[rec] ?: return false
+        if (!scheduler.undoIfCurrent(rec)) return false
+        reviewEvents.remove(rec)
         persistCards(listOf(rec.cardId))
-        lastEventId?.let { prev -> record(EventType.CARD_REVIEW, rec.cardId, null, false, null, undoes = prev) }
+        record(EventType.CARD_REVIEW, rec.cardId, event.second, event.third, null, undoes = event.first)
         cardsVersion.value++
+        return true
     }
     fun record(type: EventType, item: String, articleId: String?, isDemo: Boolean, correct: Boolean?, helped: Boolean = false, first: Boolean = false, undoes: String? = null, idKey: String? = null) {
         val e = LearningEvent(idKey ?: UUID.randomUUID().toString(), type, item, articleId, first, helped, isDemo, System.currentTimeMillis(), ZoneId.systemDefault().id, correct, undoes)
-        if (events.record(e)) { if (undoes == null && type == EventType.CARD_REVIEW) lastEventId = e.eventId; viewModelScope.launch { repo.recordEvent(e) } }
+        if (events.record(e)) { viewModelScope.launch { repo.recordEvent(e) } }
     }
 
     fun saveDraft(k: DraftKey, text: String) { drafts.save(k, text); viewModelScope.launch { repo.saveDraft(kotlinx.serialization.json.Json.encodeToString(DraftKey.serializer(), k), text, k in drafts.completed) } }

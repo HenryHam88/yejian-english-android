@@ -43,7 +43,9 @@ enum class Top(val zh: String) { TODAY("今天"), ARTICLES("文章"), VOCAB("词
 fun AppRoot(state: AppState) {
     val gp by state.game.prefs.collectAsState()
     Box(Modifier.fillMaxSize()) {
-        AppRootContent(state)
+        var question by remember { mutableStateOf<String?>(null) }
+        CompositionLocalProvider(LocalAsk provides { text: String -> question = text }) { AppRootContent(state) }
+        question?.let { HelpDialog(state, it) { question = null } }
         if (gp.fpsOverlay) app.yejian.english.ui.game.FpsOverlay(Modifier.align(androidx.compose.ui.Alignment.TopEnd).statusBarsPadding().padding(top = 4.dp, end = 8.dp))
     }
 }

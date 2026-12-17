@@ -15,8 +15,8 @@ android {
         applicationId = "app.yejian.english"
         minSdk = 26
         targetSdk = 36
-        versionCode = 25
-        versionName = "1.0.25"
+        versionCode = 26
+        versionName = "1.0.26"
     }
 
     val wordDrawPreview = providers.gradleProperty("wordDrawPreview").orNull == "true"
@@ -24,7 +24,7 @@ android {
         if (providers.gradleProperty("levelReviewPreview").orNull == "true") {
             getByName("debug") {
                 applicationIdSuffix = ".levelpreview2"
-                versionNameSuffix = "-level-preview2"
+                versionNameSuffix = "-learning-preview"
             }
         }
         if (wordDrawPreview) {

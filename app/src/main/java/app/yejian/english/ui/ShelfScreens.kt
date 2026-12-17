@@ -250,7 +250,9 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
     val inSpace = if (isAll) articles else articles.filter { it.spaceId == spaceId }
     val searched = if (q.isBlank()) inSpace else Shelf.search(inSpace, q).map { it.article }
     val shown = Shelf.sort(Shelf.filter(searched, status), sort)
-    selected = selected.filter { id -> inSpace.any { it.id == id } }.toSet()
+    val visibleIds = shown.mapTo(hashSetOf()) { it.id }
+    val actionIds = selected.intersect(visibleIds)
+    fun clearHidden() { if (selected.isNotEmpty()) { selected = emptySet(); toast = "筛选已变化，已清空选择" } }
     val due = remember(articles, v, spaceId) { state.dueCount(if (isAll) null else inSpace.map { it.id }.toSet()) }
     val title = if (isAll) "全部文章" else space!!.name
     val target = if (isAll) DEFAULT_SPACE_ID else spaceId
@@ -258,7 +260,7 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
         Row(Modifier.fillMaxWidth().background(c.bg).statusBarsPadding().heightIn(min = 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (selecting) {
                 IconActionButton(Icons.Default.Close, "退出批量") { exitSelect() }
-                Text("已选 " + selected.size + " 篇", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                Text("已选 " + actionIds.size + " 篇", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 4.dp))
                 val allSel = shown.isNotEmpty() && selected.containsAll(shown.map { it.id })
                 GhostButton(if (allSel) "取消全选" else "全选") { selected = Shelf.toggleAll(selected, shown.map { it.id }) }
                 GhostButton("完成") { exitSelect() }
@@ -275,17 +277,17 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
             }
         }
     }, bottomBar = {
-        if (selecting) BatchActionBar(selected.isNotEmpty(), onMove = { moving = selected }, onStatus = { statusFor = selected }, onDelete = { deletingIds = selected })
+        if (selecting) BatchActionBar(actionIds.isNotEmpty(), onMove = { moving = actionIds }, onStatus = { statusFor = actionIds }, onDelete = { deletingIds = actionIds })
     }) { pad ->
         BoxWithConstraints(Modifier.padding(pad).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             val edge = edgePadding(maxWidth)
             LazyColumn(Modifier.fillMaxSize().widthIn(max = 760.dp), contentPadding = PaddingValues(horizontal = edge, vertical = 4.dp)) {
                 item {
-                    ShelfSearchField(q, { q = it }, if (isAll) "搜索全部文章" else "在「" + title + "」中搜索")
+                    ShelfSearchField(q, { clearHidden(); q = it }, if (isAll) "搜索全部文章" else "在「" + title + "」中搜索")
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            YChip("全部 " + searched.size, status == null) { statusName = null }
-                            ReadingStatus.entries.forEach { s -> YChip(s.zh + " " + searched.count { it.status == s }, status == s) { statusName = if (status == s) null else s.name } }
+                            YChip("全部 " + searched.size, status == null) { clearHidden(); statusName = null }
+                            ReadingStatus.entries.forEach { s -> YChip(s.zh + " " + searched.count { it.status == s }, status == s) { clearHidden(); statusName = if (status == s) null else s.name } }
                         }
                         Box {
                             GhostButton(sort.zh, icon = Icons.Default.ArrowDropDown) { sortMenu = true }
