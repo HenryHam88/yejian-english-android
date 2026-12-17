@@ -342,6 +342,13 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     private fun speakSystemOnly(text: String) { val t = ensureTts()
         if (ttsReady) t.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") else ttsPending = text }
     override fun onCleared() { tts?.shutdown(); super.onCleared() }
+    val overview = MutableStateFlow(false)
+    fun preferOverview(on: Boolean) {
+        overview.value = on
+        viewModelScope.launch { repo.putKv("pos:overview", on.toString()) }
+    }
+    var targetDraft: DraftKey? = null
+    var openRetry = false
     val readProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
     val readerPositions = mutableMapOf<String, Pair<Int,Int>>()
     fun rememberReading(key: String, index: Int, offset: Int) {
@@ -445,7 +452,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun markWord(word: String, s: app.yejian.english.domain.vocab.WordStatus) { val m = wordBook.mark(word, s, System.currentTimeMillis()); wordsVersion.value++; viewModelScope.launch { repo.saveWord(m) } }
     /** 卡片词元 → 是否 FSRS 已掌握（稳定度 > 21 天）。 */
     fun cardLemmas(): Map<String, Boolean> { val m = HashMap<String, Boolean>()
-        book.cards.values.filter { !it.excluded }.forEach { c -> val k = c.point.headword.lowercase(); m[k] = (m[k] ?: false) || scheduler.state(c.id).stability > 21 }; return m }
+        book.cards.values.filter { !it.excluded }.forEach { c -> val k = c.point.headword.lowercase(); m[k] = (m[k] ?: true) && scheduler.state(c.id).stability > 21 }; return m }
     fun articleLoad(a: Article) = wordBook.load(a.current.fullText, cardLemmas())
     // —— 学习空间 ——
     val spaceBook = app.yejian.english.domain.space.SpaceBook()
@@ -797,6 +804,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         refreshSpaces()
         kv["dark"]?.let { dark.value = it.toBooleanStrictOrNull() }
         lastExport.value = kv["lastExport"]
+        overview.value = kv["pos:overview"].toBoolean()
         readProgress.value = emptyMap()
         readerPositions.clear()
         kv.filterKeys { it.startsWith("pos:anchor:") }.forEach { (key, raw) ->

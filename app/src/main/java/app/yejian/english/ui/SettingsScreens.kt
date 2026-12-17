@@ -150,6 +150,12 @@ private fun ReadingSettingsPage(state: AppState, onBack: () -> Unit) {
             Spacer(Modifier.height(6.dp))
             Text("Reading slowly is not a weakness. Each sentence you truly understand becomes a place you can return to.", style = readingStyle(p, c))
         }
+        SettingsGroup("读前预习") {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("打开新文章先看概览", Modifier.weight(1f))
+                Switch(state.overview.collectAsState().value, state::preferOverview)
+            }
+        }
         SettingsGroup("字体") { Box(Modifier.padding(12.dp)) { SegmentedControl(listOf(true to "衬线", false to "无衬线"), p.serif, { state.setPrefs(p.copy(serif = it)) }) } }
         SettingsGroup("字号与行距") {
             Column(Modifier.padding(16.dp)) {

@@ -84,9 +84,13 @@ fun ArticleScreen(state: AppState, article: Article, onBack: () -> Unit) {
     val readerKey = state.translationKey(article)
     val saved = remember(readerKey) { state.readerPositions[readerKey] }
     val readerList = key(readerKey) { rememberLazyListState(saved?.first?.coerceIn(0,article.current.paragraphs.size) ?: 0, saved?.second?.coerceAtLeast(0) ?: 0) }
-    BackHandler { state.lookup.close(); onBack() }
+    val readFrac = state.readProgress.collectAsState().value[article.id] ?: 0f
+    var focus by rememberSaveable(readerKey) { mutableStateOf(false) }
+    BackHandler { if (focus) focus = false else { state.lookup.close(); onBack() } }
     Scaffold(containerColor = c.bg, topBar = {
-        Column {
+        if (focus) Row(Modifier.fillMaxWidth().statusBarsPadding(), horizontalArrangement = Arrangement.End) {
+            TextButton({ focus = false }) { Text("退出沉浸") }
+        } else Column {
             var moveMenu by remember { mutableStateOf(false) }
             val spaceNow by state.spaces.collectAsState()
             TopAppBar(title = { Column { Text(article.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 19.sp), color = c.text); if (!article.isDemo) Text(state.spaceName(article.spaceId), style = MaterialTheme.typography.labelSmall, color = c.text2, modifier = Modifier.padding(top = 1.dp).let { if (spaceNow.size > 1) it else it }) } },
@@ -109,7 +113,7 @@ fun ArticleScreen(state: AppState, article: Article, onBack: () -> Unit) {
         BoxWithConstraints(Modifier.padding(pad).fillMaxSize()) {
             val edge = edgePadding(maxWidth); val wide = maxWidth >= 600.dp
             when (tab) {
-                0 -> ReaderTab(state, article, readerList, edge, wide)
+                0 -> ReaderTab(state, article, readerList, edge, wide) { focus = true }
                 1 -> CardsTab(state, article, edge)
                 2 -> TranslateTab(state, article, edge)
                 else -> PracticeTab(state, article, edge)
@@ -123,12 +127,22 @@ fun ArticleScreen(state: AppState, article: Article, onBack: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundation.lazy.LazyListState, edge: androidx.compose.ui.unit.Dp, wide: Boolean) {
+fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundation.lazy.LazyListState, edge: androidx.compose.ui.unit.Dp, wide: Boolean, immerse: () -> Unit = {}) {
     val c = LocalYejian.current
     val prefs by state.prefs.collectAsState()
     val panel by state.lookup.panel.collectAsState()
     val scope = rememberCoroutineScope()
     val v = article.current
+    val version = state.translationKey(article)
+    var overview by rememberSaveable(version) { mutableStateOf(state.overview.value && version !in state.readerPositions) }
+    var deep by rememberSaveable(version) { mutableIntStateOf(-1) }
+    if (overview) {
+        Overview(state, article) { overview = false }
+        return
+    }
+    v.paragraphs.getOrNull(deep)?.let { paragraph ->
+        SentenceReader(state, paragraph.segments.map { it.text }) { deep = -1 }
+    }
     var savedScroll by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val wv by state.wordsVersion.collectAsState(); val cv by state.cardsVersion.collectAsState(); val filter by state.readFilter.collectAsState()
     val cardLemmas = remember(wv, cv) { state.cardLemmas() }
@@ -168,7 +182,14 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
     val tk = state.translationKey(article); val tr = trAll[tk]; val showTr = tk in shownTr && tr != null
     Row(Modifier.fillMaxSize()) {
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = edge, vertical = 16.dp)) {
-            item(key = "translate-bar", contentType = "translate-bar") { TranslateBar(state, article) }
+            item(key = "translate-bar", contentType = "translate-bar") { Column {
+                Row {
+                    TextButton({ overview = true }) { Text("文章概览") }
+                    TextButton(immerse) { Text("沉浸阅读") }
+                    HelpButton(state)
+                }
+                TranslateBar(state, article)
+            } }
             itemsIndexed(v.paragraphs, key = { _, p -> p.id }, contentType = { _, _ -> "paragraph" }) { pi, p ->
                 val pl = paraLayouts.getValue(p.id)
                 val mySel = sel?.takeIf { s -> pl.hasSegment(s.first) }
@@ -185,8 +206,23 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
                             onTapLatest(pi, seg.id, seg.text, ti)
                         }
                     })
-                if (zh != null) Text(zh, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = androidx.compose.ui.unit.TextUnit(1.6f, androidx.compose.ui.unit.TextUnitType.Em)), color = c.text2,
+                var reveal by remember(zh) { mutableStateOf(true) }
+                Row {
+                    if (p.segments.isNotEmpty()) TextButton({ deep = pi }) { Text("逐句精读") }
+                    if (zh != null) TextButton({ reveal = !reveal }) { Text(if (reveal) "收起译文" else "查看译文") }
+                }
+                if (zh != null && reveal) Text(zh, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = androidx.compose.ui.unit.TextUnit(1.6f, androidx.compose.ui.unit.TextUnitType.Em)), color = c.text2,
                     modifier = Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.sageSoft).padding(horizontal = 14.dp, vertical = 12.dp))
+                }
+            }
+            item(key = "summary") {
+                YCard {
+                    SectionTitle("读到这里")
+                    Caption("共 ${v.segments.size} 句 · 本文闪卡 ${articleCardCount(state, article)} 张 · 待改 ${article.corrections.filter { it.key.versionNo == v.versionNo && !it.fixed }.distinctBy { it.key }.size} 处")
+                    if (!article.isDemo && article.readingStatus != "COMPLETED")
+                        QuietButton("标记为已完成") { state.setStatus(setOf(article.id), app.yejian.english.domain.space.ReadingStatus.COMPLETED) }
+                    else if (!article.isDemo) Caption("本文已完成")
+                    QuietButton("回到开头") { scope.launch { list.scrollToItem(0) } }
                 }
             }
         }
@@ -208,6 +244,17 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
     var picked by remember(p.requestId) { mutableStateOf<String?>(null) }
     Column(Modifier.padding(horizontal = 22.dp, vertical = 10.dp).verticalScroll(rememberScrollState())) {
         val e = p.local.entry
+        val known = remember(p.requestId, state.cardsVersion.collectAsState().value) {
+            state.book.cards.values.filter { !it.excluded && it.point.headword.equals(e?.headword ?: p.local.surface, true) }
+        }
+        if (known.isNotEmpty()) {
+            var expand by remember(p.requestId) { mutableStateOf(false) }
+            TextButton({ expand = !expand }) { Text("已收录 ${known.size} 张卡 · " + if (expand) "收起" else "查看义项和出处") }
+            if (expand) known.forEach { card ->
+                Text(card.senseZh + " · 稳定度 " + state.scheduler.state(card.id).stability.toInt() + " 天")
+                card.occurrences.forEach { o -> state.resolveOccurrence(o)?.let { Caption("${state.article(o.articleId)?.title.orEmpty()} · $it") } }
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(if (p.local.isPhrase && e != null) "${p.local.surface} → ${e.headword}" else (e?.headword ?: p.local.surface), style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.weight(1f))
             IconActionButton(Icons.Default.PlayArrow, "发音") { state.speak(e?.headword ?: p.local.surface) }
