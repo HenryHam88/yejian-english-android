@@ -340,7 +340,7 @@ fun WordPickerScreen(state: AppState, s: GameScreen.Picker) {
                     undo = null
                     drawNote = null
                     tick++
-                }) { Text("撤销上次抽取", color = c.hero) }
+                }) { Text("撤销上次抽取", color = c.text, fontWeight = FontWeight.SemiBold) }
             }
         }
         val vis = remember(tick) { picker.visible() }
