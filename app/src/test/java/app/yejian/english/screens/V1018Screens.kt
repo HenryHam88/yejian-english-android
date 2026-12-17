@@ -54,6 +54,7 @@ class V1018Screens {
 
     private fun picker(dark: Boolean) {
         val s = state(); val l = s.game.saveList("初中词", words, 10)
+        s.game.setDrawPrefs(DrawPrefs(reviewPct = 0, excludeSaved = false))
         s.game.go(GameScreen.Picker("list", listId = l.id))
         rule.setContent { YejianTheme(dark) { androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = LocalYejian.current.bg, contentColor = LocalYejian.current.text) { Box(Modifier.padding(horizontal = 20.dp)) { GameTab(s) } } } }
         rule.waitUntil(30_000) { rule.onAllNodesWithText("加载中", substring = true).fetchSemanticsNodes().isEmpty() }
@@ -67,7 +68,11 @@ class V1018Screens {
         save("v1018-draw-dialog" + tag + ".png")
         rule.onNodeWithText("抽取").performClick(); settle(800)
         save("v1018-picker-drawn" + tag + ".png")
-        rule.onNodeWithText("随机抽：加入", substring = true).assertExists()
+        rule.onNodeWithText("新词 20", substring = true).assertExists()
+        assertEquals(20, WordDraw.shared(s.game.decks()).drawn.size)
+        rule.onNodeWithText("撤销上次抽取").performClick(); settle()
+        assertTrue(WordDraw.shared(s.game.decks()).drawn.isEmpty())
+        rule.onNodeWithText("已选 0 /", substring = true).assertExists()
     }
     @Test fun pickerDark() = picker(true)
     @Test fun pickerLight() = picker(false)

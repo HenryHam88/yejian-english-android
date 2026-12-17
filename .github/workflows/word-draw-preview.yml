@@ -14,11 +14,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-37.1" "build-tools;37.0.0"
       - run: bash gradlew --no-daemon :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: yejian-word-draw-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-      - run: bash gradlew --no-daemon :app:testDebugUnitTest --tests '*V1018DrawTest'
+      - run: bash gradlew --no-daemon :app:testDebugUnitTest --tests '*V1018DrawTest' --tests '*V1018Screens'
