@@ -13,6 +13,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.yejian.english.AppState
 import app.yejian.english.ai.config.*
 import app.yejian.english.domain.game.*
+import app.yejian.english.domain.prompts.*
 import app.yejian.english.game.GameScreen
 import app.yejian.english.ui.*
 import app.yejian.english.ui.game.*
@@ -59,6 +60,28 @@ class Review25Screens {
             }
         } }
         settle()
+    }
+
+    @Test fun picturePresetsAreSeparateAndReversible() {
+        val s = state()
+        val pc = s.prompts
+        render(false) { PromptsScreen(s) {} }
+        fun tap(label: String) { rule.onNodeWithText(label).performScrollTo().performClick() }
+        tap("生图提示词")
+        tap("写实摄影")
+        assertTrue(pc.active(PromptTask.GAME_IMAGE_STYLE).builtin)
+        save("review25-photo.png")
+        tap("使用「写实摄影」")
+        assertTrue(pc.active(PromptTask.GAME_IMAGE_STYLE).text.contains("photograph"))
+        tap("← 返回")
+        tap("出图检测")
+        tap("稳妥识别")
+        tap("使用「稳妥识别」")
+        save("review25-detect.png")
+        assertFalse(pc.active(PromptTask.GAME_DETECT).builtin)
+        tap("恢复原版")
+        assertTrue(pc.active(PromptTask.GAME_DETECT).builtin)
+        assertFalse(pc.active(PromptTask.GAME_IMAGE_STYLE).builtin)
     }
 
     @Test fun switchOutsideMapControlsNumberedNode() {

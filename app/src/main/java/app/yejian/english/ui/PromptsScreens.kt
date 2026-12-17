@@ -34,13 +34,17 @@ import app.yejian.english.ui.theme.LocalYejian
 fun PromptsScreen(state: AppState, onBack: () -> Unit) {
     val c = LocalYejian.current
     var task by remember { mutableStateOf<PromptTask?>(null) }
+    var advanced by remember { mutableStateOf(false) }
+    val picture = task == PromptTask.GAME_IMAGE_STYLE || task == PromptTask.GAME_DETECT
+    fun back() { if (advanced) advanced = false else if (task != null) task = null else onBack() }
     var tick by remember { mutableIntStateOf(0) }
     // 选中的提示词和提示文字放在外层：保存 / 启用后编辑区重建也不丢
     val selIds = remember { mutableStateMapOf<PromptTask, String>() }
     val notes = remember { mutableStateMapOf<PromptTask, String>() }
-    Column(Modifier.verticalScroll(rememberScrollState())) {
+    val scroll = key(task, advanced) { rememberScrollState() }
+    Column(Modifier.verticalScroll(scroll)) {
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ if (task != null) task = null else onBack() },
+            TextButton({ back() },
                 Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(999.dp)).background(c.surface).border(1.dp, c.line, RoundedCornerShape(999.dp)).padding(horizontal = 6.dp)) {
                 Text("← 返回", color = c.text, fontWeight = FontWeight.SemiBold) }
         }
@@ -62,6 +66,13 @@ fun PromptsScreen(state: AppState, onBack: () -> Unit) {
                             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2.copy(alpha = 0.75f), modifier = Modifier.size(20.dp))
                         } }
                 } }
+        } else if (picture && !advanced) {
+            PictureChoices(state, t, tick, { advanced = true }) {
+                selIds.remove(t)
+                notes.remove(t)
+                state.savePrompts()
+                tick++
+            }
         } else key(t, tick) { PromptTaskEditor(state, t, selIds, notes, onChanged = { tick++ }) }
     }
 }
@@ -70,6 +81,7 @@ fun PromptsScreen(state: AppState, onBack: () -> Unit) {
 private fun PromptTaskEditor(state: AppState, t: PromptTask, selIds: MutableMap<PromptTask, String>, notes: MutableMap<PromptTask, String>, onChanged: () -> Unit) {
     val c = LocalYejian.current
     val pc = state.prompts
+    val picTask = t == PromptTask.GAME_IMAGE_STYLE || t == PromptTask.GAME_DETECT
     val active = pc.active(t)
     val customs = pc.customPrompts(t)
     // 选中的提示词：默认是当前生效的那条；它被删掉了就回到内置
@@ -103,7 +115,7 @@ private fun PromptTaskEditor(state: AppState, t: PromptTask, selIds: MutableMap<
         val newest = customsAll.firstOrNull()
         if (newest != null && newest.version != active.version && (active.builtin || newest.version > active.version)) {
             Warn("已保存 v" + newest.version + "，但还没启用：现在配图仍用「" + (if (active.builtin) "内置" else active.name.ifBlank { "我的提示词" } + " · v" + active.version) + "」画风。" +
-                (if (newest.validated) "点下面「启用」（旧版本在版本列表里点「启用此版本」）后才会生效。" else "先选中它，点「试运行（替身）」，再点「启用」，之后才会生效。"))
+                (if (newest.validated) "点下面「启用」（旧版本在版本列表里点「启用此版本」）后才会生效。" else "先选中它，点「检查已保存版本」，再点「启用」，之后才会生效。"))
         } else if (!active.builtin) Caption("配图正在使用这个自定义画风。已有的图不会自动变，要在「单词配图」里重新生成或「用新提示词重画全部」。")
     }
 
@@ -134,8 +146,10 @@ private fun PromptTaskEditor(state: AppState, t: PromptTask, selIds: MutableMap<
         else -> {}
     }
 
-    SectionHeader("基础")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Style.entries.forEach { s -> YChip(s.zh, style == s) { style = s } } }
+    if (t != PromptTask.GAME_IMAGE_STYLE && t != PromptTask.GAME_DETECT) {
+        SectionHeader("基础")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Style.entries.forEach { s -> YChip(s.zh, style == s) { style = s } } }
+    }
     SectionHeader("高级")
     if (t.vars.isNotEmpty()) {
         if (t == PromptTask.GAME_IMAGE_STYLE) ModeHint("点变量插入到光标处", "整段生图提示词都在这里，程序不会另外加内容。用单独一行「@@段名」分段：@@有画面说明 / @@无画面说明 是两种情况下发给模型的整段文字；@@画风 是 {{style}}；@@短语规则、@@形容词规则、@@动词规则、@@名词规则 按词性填进 {{pos_rule}}；@@抽象规则 填进 {{abstract_rule}}；@@动词补充 填进 {{verb_action}}；@@词性片段 填进 {{pos_clause}}；@@句末空格 / @@句末句号 填进 {{scene_end}}。@@ 行本身不会发给模型。")
@@ -166,8 +180,8 @@ private fun PromptTaskEditor(state: AppState, t: PromptTask, selIds: MutableMap<
                 val apple = app.yejian.english.domain.game.GameWord("apple", "苹果", "n.")
                 "有画面说明时：\n" + IPT.render(text, apple, "A red apple on a wooden table.") + "\n\n无画面说明时：\n" + IPT.render(text, apple, "")
             } else TemplateEngine.render(t, text, t.vars.associateWith { "‹" + it + " 示例›" }) }.getOrElse { "预览失败：" + it.message } }
-        YButton("试运行（替身）", kind = ButtonKind.SECONDARY) { if (lv == null) note = "先保存为新版本" else { pc.markTrialResult(t, lv.version, structureOk = TemplateEngine.check(t, lv.text) is TemplateCheck.Ok); note = "v" + lv.version + " 试运行结构合格，可启用"; save() } }
-        PrimaryButton("启用") { note = if (lv == null) "先保存为新版本" else pc.tryActivate(t, lv.version)?.let { "不能启用：" + it } ?: run { save(); onChanged(); "已启用 v" + lv.version + "（缓存按版本隔离）" } } }
+        YButton(if (picTask) "检查已保存版本" else "试运行（替身）", kind = ButtonKind.SECONDARY) { if (lv == null || (picTask && text != baseText)) note = "先保存为新版本" else { pc.markTrialResult(t, lv.version, structureOk = TemplateEngine.check(t, lv.text) is TemplateCheck.Ok); note = if (picTask) "已检查文本格式，未调用模型" else "v" + lv.version + " 试运行结构合格，可启用"; save() } }
+        PrimaryButton("启用") { note = if (lv == null || (picTask && text != baseText)) "先保存为新版本" else pc.tryActivate(t, lv.version)?.let { "不能启用：" + it } ?: run { save(); onChanged(); "已启用 v" + lv.version + if (picTask) "，已有图片不变" else "（缓存按版本隔离）" } } }
     note?.let { YResultNote(!it.startsWith("不能启用") && !it.startsWith("未保存") && !it.startsWith("先保存") && !it.startsWith("预览失败"), it, Modifier.padding(top = 10.dp)) }
 
     SectionHeader(if (sel != null) "「" + sel.name + "」的版本" else "版本")
@@ -207,4 +221,83 @@ private class MapVar<K>(private val m: MutableMap<K, String>, private val k: K, 
 private class NoteVar<K>(private val m: MutableMap<K, String>, private val k: K) {
     operator fun getValue(thisRef: Any?, p: kotlin.reflect.KProperty<*>): String? = m[k]
     operator fun setValue(thisRef: Any?, p: kotlin.reflect.KProperty<*>, v: String?) { if (v == null) m.remove(k) else m[k] = v }
+}
+
+@Composable
+private fun PictureChoices(state: AppState, task: PromptTask, tick: Int, advanced: () -> Unit, changed: () -> Unit) {
+    val image = task == PromptTask.GAME_IMAGE_STYLE
+    val pc = state.prompts
+    val current = remember(task, tick) { pc.active(task) }
+    val choices = PicturePresets.choices(task)
+    val name = if (current.builtin) "原版" else choices.firstOrNull { it.text == current.text }?.title
+        ?: current.name.ifBlank { "自定义" } + " · v" + current.version
+    var selected by remember(task, tick) { mutableStateOf(choices.firstOrNull { it.text == current.text }) }
+    var preview by remember(task) { mutableStateOf(false) }
+    var message by remember(task) { mutableStateOf("") }
+    PageTitle(if (image) "配图画风" else "出图检测")
+    Caption(if (image) "选择单词图片的样子。已有图片保留，重新生成时才会换画风。"
+        else "画图前，先判断能不能看图猜词。看不出来的词通常用中文卡。")
+    SettingsGroup("正在使用 · " + name) {
+        choices.forEachIndexed { i, option ->
+            if (i > 0) GroupDivider()
+            Row(Modifier.fillMaxWidth().clickable { selected = option; message = "" }
+                .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(option.title, style = MaterialTheme.typography.titleMedium)
+                    Caption(option.hint)
+                }
+                Spacer(Modifier.width(8.dp))
+                RadioButton(selected == option, onClick = null)
+            }
+        }
+    }
+    if (!image) {
+        val prefs by state.game.prefs.collectAsState()
+        Caption(when {
+            prefs.forceImages -> "已开启全部出图，自动配图会跳过检测。"
+            !state.gameTextConfigured() -> "尚未配置通用文本模型，当前使用本地规则。"
+            else -> "只影响之后发给模型的新检测。已有结果继续使用，不会自动重新检测。"
+        })
+        if (prefs.abstractImages) Caption("已开启抽象词配图，部分抽象词仍可用象征画面。")
+    }
+    Spacer(Modifier.height(12.dp))
+    val pick = selected
+    PrimaryButton(if (pick == null) "请先选择" else if (pick.text == current.text) "正在使用" else "使用「" + pick.title + "」",
+        Modifier.fillMaxWidth(), enabled = pick != null && pick.text != current.text) {
+        if (pick != null) {
+            val error = PicturePresets.use(pc, task, pick)
+            if (error == null) { changed(); message = "已使用「" + pick.title + "」" } else message = error
+        }
+    }
+    if (message.isNotBlank()) Caption(message)
+    Caption("选择和预览不调用模型，不会产生费用。")
+    TextButton({ preview = !preview }) { Text(if (preview) "收起预览" else "预览提示词") }
+    if (preview) {
+        val raw = pick?.text ?: current.text
+        YCard(Modifier.fillMaxWidth()) {
+            if (image) {
+                var word by remember { mutableStateOf("bank") }
+                var sense by remember { mutableStateOf("河岸") }
+                var brief by remember { mutableStateOf("") }
+                @Composable fun field(label: String, value: String, change: (String) -> Unit) {
+                    OutlinedTextField(value, change, label = { Text(label) }, modifier = Modifier.fillMaxWidth(),
+                        shape = YFieldShape, colors = yFieldColors())
+                }
+                field("单词或短语", word) { word = it }
+                field("中文含义", sense) { sense = it }
+                field("画面说明（选填）", brief) { brief = it }
+                Caption("根据以上示例拼出的生图请求")
+                Text(app.yejian.english.domain.game.ImagePromptTemplate.render(raw,
+                    app.yejian.english.domain.game.GameWord(word, sense), brief), style = MaterialTheme.typography.bodySmall)
+            } else {
+                Caption("检测规则 · 实际请求还会附上待判断的单词")
+                Text(raw, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    TextButton(advanced) { Text("高级设置与历史版本") }
+    if (!current.builtin) TextButton({
+        pc.restoreBuiltin(task); changed(); message = "已恢复原版，自定义版本仍保留"
+    }) { Text("恢复原版") }
+    Spacer(Modifier.height(28.dp))
 }
