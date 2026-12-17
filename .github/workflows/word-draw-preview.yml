@@ -1,0 +1,24 @@
+name: Word draw preview
+on:
+  push:
+    branches: [feature/shared-word-draw]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: bash gradlew --no-daemon :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yejian-word-draw-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - run: bash gradlew --no-daemon :app:testDebugUnitTest --tests '*V1018DrawTest'
