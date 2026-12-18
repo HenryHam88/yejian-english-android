@@ -467,7 +467,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun markWord(word: String, s: app.yejian.english.domain.vocab.WordStatus) { val m = wordBook.mark(word, s, System.currentTimeMillis()); wordsVersion.value++; viewModelScope.launch { repo.saveWord(m) } }
     /** 卡片词元 → 是否 FSRS 已掌握（稳定度 > 21 天）。 */
     fun cardLemmas(): Map<String, Boolean> { val m = HashMap<String, Boolean>()
-        book.cards.values.filter { !it.excluded }.forEach { c -> val k = c.point.headword.lowercase(); m[k] = (m[k] ?: true) && scheduler.state(c.id).stability > 21 }; return m }
+        book.cards.values.filter { !it.excluded && !it.isDemo }.forEach { c -> val k = c.point.headword.lowercase(); m[k] = (m[k] ?: true) && scheduler.state(c.id).stability > 21 }; return m }
     fun articleLoad(a: Article) = wordBook.load(a.current.fullText, cardLemmas())
     // —— 学习空间 ——
     val spaceBook = app.yejian.english.domain.space.SpaceBook()
@@ -776,7 +776,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     }
     fun gameBanks(): List<Pair<String, String>> = banks.banks.values.filter { it.entries.isNotEmpty() }.map { it.id to it.name.substringBefore(' ').substringBefore('（') }
     /** 闪卡里 FSRS 已掌握（stability > 21）的词头。 */
-    private fun masteredHeadwords(): Set<String> = book.cards.values.groupBy { it.point.headword }.filter { (_, cs) -> cs.all { scheduler.state(it.id).let { s -> !s.isNew && s.stability > 21 } } }.keys
+    private fun masteredHeadwords(): Set<String> = book.cards.values.filterNot { it.isDemo || it.excluded }.groupBy { it.point.headword }.filter { (_, cs) -> cs.all { scheduler.state(it.id).let { s -> !s.isNew && s.stability > 21 } } }.keys
     /** 错词一键加进闪卡（拼写卡，和考试词表同一个考点编号，已有的只复用不重复建）。返回加入 / 复用的张数。 */
     fun addGameWordsToCards(words: List<app.yejian.english.domain.game.GameWord>): Int {
         if (words.isEmpty()) return 0
@@ -892,7 +892,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         repo.putKv("bank:$id", kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(app.yejian.english.domain.vocab.BankEntry.serializer()), b.entries)) }; banksVersion.value++ }
     fun setBankModes(id: String, modes: Set<CardMode>) { policy.setSource(app.yejian.english.domain.strategy.LearnSource.BankSrc(id), app.yejian.english.domain.strategy.SourcePolicy(modes)); viewModelScope.launch { repo.putKv("strategy:bank:$id", modes.joinToString(",")) }; banksVersion.value++ }
     fun learnState(p: TestPoint): app.yejian.english.domain.vocab.LearnState {
-        val ids = book.cards.values.filter { it.point.headword == p.headword && it.point.pos == p.pos && (p.senseId == null || it.point.senseId == p.senseId) }.map { it.id }
+        val ids = book.cards.values.filter { !it.isDemo && !it.excluded && it.point.headword == p.headword && it.point.pos == p.pos && (p.senseId == null || it.point.senseId == p.senseId) }.map { it.id }
         if (ids.isEmpty()) return app.yejian.english.domain.vocab.LearnState.NOT_IN_CARDS
         val s = ids.map { scheduler.state(it) }
         return when { s.all { it.isNew } -> app.yejian.english.domain.vocab.LearnState.NEW; s.all { it.stability > 21 } -> app.yejian.english.domain.vocab.LearnState.MASTERED; else -> app.yejian.english.domain.vocab.LearnState.LEARNING }
@@ -932,7 +932,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     }
 
     fun commitCards(batchId: String, plan: DedupPlan, mode: CardMode, isDemo: Boolean): BatchResult {
-        val r = book.commit(batchId, plan, mode)
+        val r = book.commit(batchId, plan, mode, isDemo=isDemo)
         persistCards(r.created + r.reusedLinks.map { it.first })
         r.created.forEach { record(EventType.CARD_CREATED, it, null, isDemo, correct = null, idKey = "create:$it") }
         cardsVersion.value++
@@ -940,7 +940,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     }
     fun undoBatch(batchId: String, r: BatchResult) {
         book.undo(batchId)
-        viewModelScope.launch { r.created.forEach { repo.deleteCard(it) } }
+        viewModelScope.launch { articleLock.withLock { db.withTransaction { r.created.forEach { repo.deleteCard(it) } } } }
         persistCards(r.reusedLinks.map { it.first }); cardsVersion.value++
     }
     private fun persistCards(ids: Collection<String>) = viewModelScope.launch {

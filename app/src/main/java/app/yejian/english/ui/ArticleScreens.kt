@@ -256,12 +256,12 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
     val c = LocalYejian.current
     // v1.0.22：关闭查词浮层时停止朗读
     DisposableEffect(Unit) { onDispose { state.stopSpeak() } }
-    var added by remember(p.requestId) { mutableStateOf(false) }
+
     var picked by remember(p.requestId) { mutableStateOf<String?>(null) }
     Column(Modifier.padding(horizontal = 22.dp, vertical = 10.dp).verticalScroll(rememberScrollState())) {
         val e = p.local.entry
         val known = remember(p.requestId, state.cardsVersion.collectAsState().value) {
-            state.book.cards.values.filter { !it.excluded && it.point.headword.equals(e?.headword ?: p.local.surface, true) }
+            state.book.cards.values.filter { !it.excluded && it.isDemo == article.isDemo && it.point.headword.equals(e?.headword ?: p.local.surface, true) }
         }
         if (known.isNotEmpty()) {
             var expand by remember(p.requestId) { mutableStateOf(false) }
@@ -314,12 +314,13 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
         }
         Spacer(Modifier.height(16.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PrimaryButton(if (added) "已收入" else if (binding?.needsConfirm == true) "收进本文（待确认义项）" else "收进本文", Modifier.weight(1f), enabled = !added && e != null) {
+            val occurrence = Occurrence(article.id, app.yejian.english.domain.article.SpanAnchor(p.key.segmentId, p.local.start, p.local.end, p.key.versionNo), p.local.surface)
+            val added = known.any { it.mode == CardMode.RECOGNIZE && it.point == binding?.point && occurrence in it.occurrences }
+            PrimaryButton(if (added) "已收入" else if (binding?.needsConfirm == true) "请先选词义" else "收进本文", Modifier.weight(1f), enabled = !added && binding?.needsConfirm == false) {
                 val b = binding ?: return@PrimaryButton
-                val cand = Candidate(b.point, b.senseZh,
-                    listOf(Occurrence(article.id, app.yejian.english.domain.article.SpanAnchor(p.key.segmentId, p.local.start, p.local.end, p.key.versionNo), p.local.surface)), b.needsConfirm)
-                val plan = state.book.plan(listOf(cand), CardMode.RECOGNIZE)
-                state.commitCards("lookup:${p.key}", plan, CardMode.RECOGNIZE, article.isDemo); added = true
+                val cand = Candidate(b.point, b.senseZh,listOf(occurrence),false)
+                val plan = state.book.plan(listOf(cand), CardMode.RECOGNIZE,article.isDemo)
+                state.commitCards("lookup:" + java.util.UUID.randomUUID(),plan,CardMode.RECOGNIZE,article.isDemo)
             }
             QuietButton("关闭", onClick = onClose)
         }
@@ -371,9 +372,22 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
     val ready by state.dictReady.collectAsState()
     var studying by rememberSaveable(article.id) { mutableStateOf(false) }
     val articleCardIds = remember(ver,article.id) { state.book.cards.values.filter { card -> !card.excluded && card.occurrences.any { it.articleId == article.id } }.map { it.id }.toSet() }
-    if (studying) { StudyView(state, article, articleCardIds, edge) { studying = false }; return }
+    var batchQueue by rememberSaveable(article.id) { mutableStateOf<List<String>?>(null) }
+    if (studying) {
+        StudyView(state, article, articleCardIds, edge, supplied=batchQueue, scopeIds=setOf(article.id)) {
+            studying = false
+            batchQueue = null
+        }
+        return
+    }
     // 词典加载完成后重新生成（v1.0.7 的 bug：只在词典没加载时算了一次，只剩 hope）
-    val base = remember(article.current.versionNo, ready) { state.candidateGen.generate(article.id, article.current) }
+    val base = remember(article.id,article.current.versionNo,ready,ver) {
+        val hints = state.book.cards.values.filter { !it.excluded && it.mode == CardMode.RECOGNIZE && it.isDemo == article.isDemo }
+            .flatMap { card -> card.occurrences.filter { it.articleId == article.id && it.anchor.versionNo == article.current.versionNo }
+                .mapNotNull { o -> card.point.senseId?.let { "${o.anchor.segmentId}:${o.anchor.start}" to it } } }
+            .groupBy({it.first},{it.second}).mapNotNull { (k,v) -> v.distinct().singleOrNull()?.let { k to it } }.toMap()
+        state.candidateGen.generate(article.id,article.current,hints)
+    }
     var ranked by remember(article.current.versionNo, ready) { mutableStateOf<List<String>?>(null) }
     var regen by remember(article.current.versionNo, ready) { mutableIntStateOf(0) }
     val focusKey = remember(base) { state.focusKey(article.id, article.current.versionNo, base, article.current.fullText) }
@@ -391,19 +405,27 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
     var confirm by remember { mutableStateOf<DedupPlan?>(null) }
     var hideOld by rememberSaveable(article.id) { mutableStateOf(false) }
     var expanded by rememberSaveable(article.id) { mutableStateOf(setOf(0)) }
-    tick.let { }
-    val rf = state.readFilter.value; val lem = remember(ver, tick) { state.cardLemmas() }
-    val vis = sel.visible().filter { cand -> !hideOld || state.book.cards.values.none { it.point.headword == cand.point.headword && !it.excluded } }
+    val selection = remember(sel,tick) { sel.selected.toSet() }
+    var search by rememberSaveable(article.id) { mutableStateOf("") }
+    val needle = search.trim()
+    var foldedMatches by remember(needle) { mutableStateOf(emptySet<Int>()) }
+    val rf by state.readFilter.collectAsState()
+    val lem = remember(ver) { state.cardLemmas() }
+    val existing = remember(ver) { state.book.cards.values.filter { !it.excluded && it.isDemo == article.isDemo && it.mode == CardMode.RECOGNIZE }.map { it.point }.toSet() }
+    val headwords = remember(existing) { existing.mapTo(hashSetOf()) { it.headword } }
+    val vis = sel.visible().filter { cand -> !hideOld || cand.point !in existing }
         .filter { cand -> val ws = state.wordBook.effective(cand.point.headword, lem)
             when (rf) { ReadFilter.ALL -> true; ReadFilter.HIDE_FAMILIAR -> ws != WordStatus.KNOWN; ReadFilter.MARKED_ONLY -> ws == WordStatus.MARKED_UNKNOWN } }
-    val groups = ParagraphGroups.of(article.current, vis)
+        .filter { needle.isEmpty() || it.point.headword.contains(needle,true) || it.senseZh.contains(needle) }
+    val groups = remember(article.current,vis) { ParagraphGroups.of(article.current, vis) }
     fun isNewWord(cand: Candidate) = state.wordBook.effective(cand.point.headword, lem) != WordStatus.KNOWN &&
         state.book.cards.values.none { it.point.headword == cand.point.headword && state.learnState(it.point) == app.yejian.english.domain.vocab.LearnState.MASTERED }
     LazyColumn(contentPadding = PaddingValues(horizontal = edge, vertical = 12.dp)) {
         item {
             LabelWithHelp("本文卡片 ${articleCardIds.size} 张", "同一考点（词 + 词性 + 义项）在所有文章中只建一张卡，新文章里再遇到会自动「复用」并追加出处；复习进度全局共享。")
             if (articleCardIds.isNotEmpty()) PrimaryButton("开始学习（${articleCardIds.size} 张）", Modifier.fillMaxWidth().padding(vertical = 8.dp)) { studying = true }
-            SectionTitle("候选词（共 ${cands.size} 项）")
+            SectionTitle("候选词 · ${vis.size} / ${cands.size}")
+            ShelfSearchField(search,{ search = it },"搜索英文或中文释义",Modifier.padding(bottom=8.dp))
             if (!ready) Caption("词典加载中，加载完成后会自动补全释义…")
             if (ranked == null) Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = c.text2); Spacer(Modifier.width(8.dp)); Caption("AI 正在挑重点…") }
             Segmented(listOf(true to "AI 重点", false to "全部"), sel.showAiOnly, { sel.showAiOnly = it; tick++ }, Modifier.fillMaxWidth())
@@ -414,26 +436,38 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
             }
             if (sel.showAiOnly && ranked != null && cands.none { it.aiFocus }) Caption(if (state.aiConfigured()) "AI 这次没挑出重点，切到「全部」看整篇的词" else "配置 AI 模型后，AI 会从整篇里挑出重点词", Modifier.padding(top = 6.dp))
             Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                YButton("全选整篇", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { sel.selectAll(vis); tick++ }
+                YButton("全选当前", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { sel.selectAll(vis); tick++ }
                 YButton("仅选生词", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { sel.selectOnly(vis, ::isNewWord); tick++ }
                 YButton("清空", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { sel.clear(); tick++ }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp)) { Text("排除已有卡片的旧项", style = MaterialTheme.typography.bodyMedium, color = c.text, modifier = Modifier.weight(1f)); Switch(hideOld, { hideOld = it }, colors = ySwitchColors()) }
-            val hidden = sel.hiddenSelectedCount(); if (hidden > 0) Row(Modifier.padding(bottom = 6.dp)) { Pill("另有 $hidden 项已选但被隐藏", Tone.ACCENT) }
-            PrimaryButton("制卡（已选 ${sel.selected.size}）", Modifier.fillMaxWidth().padding(bottom = 12.dp), enabled = sel.selected.isNotEmpty()) {
-                confirm = state.book.plan(cands.filter { it.point.key in sel.selected }, CardMode.RECOGNIZE)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp)) { Text("隐藏已有的相同义项", style = MaterialTheme.typography.bodyMedium, color = c.text, modifier = Modifier.weight(1f)); Switch(hideOld, { hideOld = it }, colors = ySwitchColors()) }
+            val visibleKeys = vis.mapTo(hashSetOf()) { it.point.key }
+            val hidden = selection.count { it !in visibleKeys }
+            if (hidden > 0) Row(verticalAlignment=Alignment.CenterVertically) {
+                Caption("含 $hidden 项隐藏选择",Modifier.weight(1f))
+                TextButton({ sel.selected.retainAll(visibleKeys); tick++ }) { Text("取消隐藏项") }
+            }
+            PrimaryButton("制卡（已选 ${selection.size}）", Modifier.fillMaxWidth().padding(bottom = 12.dp), enabled = sel.selected.isNotEmpty()) {
+                confirm = state.book.plan(cands.filter { it.point.key in sel.selected }, CardMode.RECOGNIZE, article.isDemo)
             }
             lastBatch?.let { (id, r) ->
-                Row(verticalAlignment = Alignment.CenterVertically) { Caption("本批新建 ${r.created.size} · 复用 ${r.reusedLinks.size}", Modifier.weight(1f)); TextButton({ state.undoBatch(id, r); lastBatch = null }) { Text("撤销本批", color = c.text) } }
+                Row(verticalAlignment = Alignment.CenterVertically) { Caption("新建 ${r.created.size} 张 · 新增 ${r.reusedLinks.size} 处出处", Modifier.weight(1f)); TextButton({ state.undoBatch(id, r); lastBatch = null }) { Text("撤销本批", color = c.text) } }
+                if (r.created.isNotEmpty()) PrimaryButton("学习本批新卡 · ${r.created.size} 张",Modifier.fillMaxWidth()) {
+                    batchQueue = r.created
+                    studying = true
+                }
             }
         }
         groups.forEach { g ->
-            val open = g.index in expanded
-            val selN = g.candidates.count { it.point.key in sel.selected }
-            item(key = "pg-" + g.paragraphId + "-" + tick) {
+            val open = if (needle.isEmpty()) g.index in expanded else g.index !in foldedMatches
+            val selN = g.candidates.count { it.point.key in selection }
+            item(key = "pg-" + g.paragraphId) {
                 Surface(color = c.surface, shape = RoundedCornerShape(26.dp), border = BorderStroke(1.dp, c.line.copy(alpha = 0.65f)), shadowElevation = if (c.isDark) 1.dp else 4.dp, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                     Column(Modifier.animateContentSize()) {
-                        Row(Modifier.fillMaxWidth().clickable { expanded = if (open) expanded - g.index else expanded + g.index }.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().clickable {
+                            if (needle.isEmpty()) expanded = if (open) expanded - g.index else expanded + g.index
+                            else foldedMatches = if (open) foldedMatches + g.index else foldedMatches - g.index
+                        }.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("第 ${g.index + 1} 段", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = c.text)
                                 Text(g.preview, style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -445,15 +479,14 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
                         if (open) {
                             HorizontalDivider(color = c.line, thickness = 0.5.dp)
                             g.candidates.forEach { cand ->
-                                val checked = cand.point.key in sel.selected
+                                val checked = cand.point.key in selection
                                 Row(Modifier.fillMaxWidth().clickable { sel.toggle(cand.point.key); tick++ }.heightIn(min = 56.dp).padding(end = 8.dp, top = 4.dp, bottom = 4.dp).semantics(mergeDescendants = true) { stateDescription = if (checked) "已选" else "未选" }, verticalAlignment = Alignment.CenterVertically) {
                                     Checkbox(checked, { sel.toggle(cand.point.key); tick++ }, colors = CheckboxDefaults.colors(checkedColor = c.hero, checkmarkColor = c.onHero, uncheckedColor = c.line))
                                     Column(Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(cand.point.headword, style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold), color = c.text)
                                             if (cand.aiFocus) Pill("AI 重点", Tone.STRONG)
-                                            val existing = state.book.cards.values.firstOrNull { it.point.headword == cand.point.headword }
-                                            if (existing != null) Pill(if (existing.point.senseId == cand.point.senseId) "已有卡" else "熟词新义", Tone.ACCENT)
+                                            if (cand.point.headword in headwords) Pill(if (cand.point in existing) "已有卡" else "熟词新义", Tone.ACCENT)
                                         }
                                         Text(cand.senseZh, style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                     }
@@ -471,11 +504,14 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
             Spacer(Modifier.height(24.dp))
         }
     }
-    confirm?.let { plan ->
-        AlertDialog({ confirm = null }, containerColor = c.surface, shape = RoundedCornerShape(30.dp),
-            title = { Text("确认制卡", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = c.text) }, text = { Column { Text(plan.preview, color = c.text); if (plan.pendingCount > 0) Caption("待判断项需在原文中确认义项后再制卡") } },
-            confirmButton = { TextButton({ val id = "batch:" + article.id + ":" + sel.selected.sorted().joinToString(",").hashCode(); lastBatch = id to state.commitCards(id, plan, CardMode.RECOGNIZE, article.isDemo); confirm = null; sel.clear(); tick++ }) { Text("制卡", color = c.hero, fontWeight = FontWeight.Bold) } },
-            dismissButton = { TextButton({ confirm = null }) { Text("取消", color = c.text2) } })
+    confirm?.let { initial ->
+        CardConfirmation(state,initial,article.isDemo,{ confirm = null }) { plan ->
+            val id = "batch:" + java.util.UUID.randomUUID()
+            lastBatch = id to state.commitCards(id,plan,CardMode.RECOGNIZE,article.isDemo)
+            confirm = null
+            sel.clear()
+            tick++
+        }
     }
 }
 
@@ -484,7 +520,14 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
     val c = LocalYejian.current
     // v1.0.22：离开闪卡学习时停止朗读
     DisposableEffect(Unit) { onDispose { state.stopSpeak() } }
-    var kindIdx by rememberSaveable { mutableIntStateOf(if (supplied != null) 0 else 1) }
+    var kindIdx by rememberSaveable {
+        mutableIntStateOf(when {
+            supplied != null -> 0
+            articleCardIds.any { state.scheduler.state(it).isNew } -> 1
+            state.scheduler.queue(QueueKind.ARTICLE_DUE,articleCardIds,articleCardIds,System.currentTimeMillis(),state.endOfToday(System.currentTimeMillis())).isNotEmpty() -> 2
+            else -> 3
+        })
+    }
     val kind = if (freeOnly) QueueKind.FREE_PRACTICE else QueueKind.entries[kindIdx]
     val now = System.currentTimeMillis()
     val queue = rememberSaveable(kindIdx) { supplied ?: if (kind == QueueKind.DUE_TODAY) state.dueQueue(state.scopeArticleIds(), now) else state.scheduler.queue(kind, articleCardIds, articleCardIds, now, state.endOfToday(now)) }
@@ -524,34 +567,38 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
                     if (!free) state.suggestions.dismiss("again:" + queue[idx])
                 } finally { saving = false }
             }
-        }) { Text(if (free) "返回上一张" else "撤销上一张（恢复排期）") }
+        }) { Text(if (free) "返回上一张" else "撤销上一张") }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = edge).verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().padding(horizontal = edge)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 8.dp).horizontalScroll(rememberScrollState())) {
-            if (supplied != null) QuietButton(if (freeOnly) "返回" else "返回今天") { onExit() } else listOf("今天到期", "本文新卡", "本文到期", "自由练习").forEachIndexed { i, l -> YChip(l, kindIdx == i) { if (!saving) kindIdx = i } }
+            if (supplied != null) QuietButton(if (freeOnly) "返回" else if (article != null) "返回候选" else "返回今天") { onExit() } else listOf("今天到期", "本文新卡", "本文到期", "自由练习").forEachIndexed { i, l -> YChip(l, kindIdx == i) { if (!saving) kindIdx = i } }
         }
         if (writeError.isNotBlank()) Warn(writeError)
         if (kind == QueueKind.FREE_PRACTICE) Caption("自由练习不改变排期")
         val id = queue.getOrNull(idx)
         val card = id?.let { state.book.cards[it] }
         if (card == null) {
-            YCard(emphasized = true) {
-                Text("这一组完成了", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = c.text)
-                Caption("本次完成 $done 张", Modifier.padding(top = 4.dp))
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                YCard(emphasized = true) {
+                    Text(if (queue.isEmpty()) "当前没有待学卡片" else "这一组完成了", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = c.text)
+                    Caption("本次完成 $done 张", Modifier.padding(top = 4.dp))
+                }
+                if (missed.isNotEmpty() && !freeOnly) {
+                    Caption("本轮忘记 ${missed.size} 张 · 加练不改变复习排期")
+                    QuietButton("只练忘记的卡片") { drill = true }
+                    QuietButton("选择单词去拼写") { spelling = true }
+                }
+                undoButton()
+                QuietButton(if (supplied == null) "返回候选" else "完成") { onExit() }
             }
-            if (missed.isNotEmpty() && !freeOnly) {
-                Caption("本轮忘记 ${missed.size} 张 · 加练不改变复习排期")
-                QuietButton("只练忘记的卡片") { drill = true }
-                QuietButton("选择单词去拼写") { spelling = true }
-            }
-            undoButton()
-            QuietButton(if (supplied == null) "返回候选" else "完成") { onExit() }
             return@Column
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-            Caption("${idx + 1} / ${queue.size}")
+            Caption("第 ${idx + 1} / ${queue.size} 张")
             Spacer(Modifier.width(12.dp))
             ThinProgress(if (queue.isEmpty()) 0f else idx.toFloat() / queue.size, Modifier.weight(1f), height = 5.dp, color = c.gold, trackColor = c.track)
+            Spacer(Modifier.width(8.dp))
+            undoButton()
         }
         val sources = card.occurrences.filter { state.article(it.articleId) != null }
         val scope = if (supplied != null) scopeIds else if (kind == QueueKind.DUE_TODAY) state.scopeArticleIds() else setOfNotNull(article?.id)
@@ -560,46 +607,61 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
         val seg = occ?.let(state::resolveOccurrence)
         val faces = remember(card.id, seg, state.dictReady.collectAsState().value) { CardFaceBuilder.build(
             card.copy(occurrences = listOfNotNull(occ) + sources.filter { it != occ }), seg, state.dict, state.dict.full, state.banks.examTags(card.point.headword)) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            YChip("原句挖空", cloze) { cloze = !cloze }
-            YChip("背面配图", picture) { picture = !picture }
-        }
-        if (cloze && !flipped && seg != null && faces.front.cloze != seg) {
-            YCard(onClick = { flipped = true }) {
-                Text(faces.front.cloze, style = MaterialTheme.typography.titleLarge)
-                Caption("想一想，空格里应该填什么？")
+        val scroll = key(kindIdx,idx,flipped) { rememberScrollState() }
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (card.mode != CardMode.SPELL) YChip("原句挖空", cloze) { cloze = !cloze }
+                YChip("背面配图", picture) { picture = !picture }
             }
-        } else {
-            if (cloze && !flipped && seg == null) Caption("这张卡没有可核对的原句，已切换到单词。")
-            FlashcardView(state, faces, flipped) { flipped = !flipped }
-        }
-        if (flipped) {
-            if (picture) {
-                val w = app.yejian.english.domain.game.GameWord(card.point.headword, card.senseZh, card.point.pos)
-                val bytes by produceState<ByteArray?>(null, w.key) {
-                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        state.gameImageCache.find(w)?.let { state.gameImageCache.bytes(it) }
-                    }
+            var spellingDraft by rememberSaveable(card.id) { mutableStateOf("") }
+            if (card.mode == CardMode.SPELL && !flipped) {
+                YCard {
+                    Caption("拼写卡 · 根据释义回想英文")
+                    Text(card.senseZh,style=MaterialTheme.typography.titleLarge)
+                    OutlinedTextField(spellingDraft,{ spellingDraft=it },Modifier.fillMaxWidth(),singleLine=true,label={Text("试着拼写，也可以先默想")})
                 }
-                if (bytes != null) app.yejian.english.ui.game.BytesThumb(w.key, 112.dp) { bytes }
-                else Caption("仅显示本机已有配图")
+            } else if (cloze && !flipped && seg != null && faces.front.cloze != seg) {
+                YCard(onClick = { flipped = true }) {
+                    Text(faces.front.cloze, style = MaterialTheme.typography.titleLarge)
+                    Caption("想一想，空格里应该填什么？")
+                }
+            } else {
+                if (cloze && !flipped && seg == null) Caption("这张卡没有可核对的原句，已切换到单词。")
+                if (card.mode == CardMode.SPELL && spellingDraft.isNotBlank()) {
+                    Caption(if (spellingDraft.trim().equals(card.point.headword,true)) "拼写正确" else "你的拼写：$spellingDraft")
+                }
+                FlashcardView(state, faces, flipped, card.senseZh) { flipped = !flipped }
             }
-            val stats = state.scheduler.state(card.id)
-            Caption("已复习 ${stats.reps} 次 · 遗忘 ${stats.lapses} 次")
-            var expanded by remember(card.id) { mutableStateOf(false) }
-            TextButton({ expanded = !expanded }) { Text(if (expanded) "收起出处" else "查看出处 · ${sources.size}") }
-            if (expanded) sources.forEach { o ->
-                Caption(state.article(o.articleId)?.title.orEmpty())
-                Text(state.resolveOccurrence(o) ?: "原句不可用")
+            if (flipped) {
+                if (picture) {
+                    val w = app.yejian.english.domain.game.GameWord(card.point.headword, card.senseZh, card.point.pos)
+                    val bytes by produceState<ByteArray?>(null, w.key) {
+                        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            state.gameImageCache.find(w)?.let { state.gameImageCache.bytes(it) }
+                        }
+                    }
+                    if (bytes != null) app.yejian.english.ui.game.BytesThumb(w.key, 112.dp) { bytes }
+                    else Caption("仅显示本机已有配图")
+                }
+                val stats = state.scheduler.state(card.id)
+                Caption("已复习 ${stats.reps} 次 · 遗忘 ${stats.lapses} 次")
+                var expanded by remember(card.id) { mutableStateOf(false) }
+                TextButton({ expanded = !expanded }) { Text(if (expanded) "收起出处" else "查看出处 · ${sources.size}") }
+                if (expanded) sources.forEach { o ->
+                    Caption(state.article(o.articleId)?.title.orEmpty())
+                    Text(state.resolveOccurrence(o) ?: "原句不可用")
+                }
             }
         }
-        if (!flipped) PrimaryButton("翻面（或点卡片）", Modifier.fillMaxWidth()) { flipped = true }
+        HorizontalDivider(color=c.line)
+        Spacer(Modifier.height(8.dp))
+        if (!flipped) PrimaryButton("查看答案", Modifier.fillMaxWidth()) { flipped = true }
         else {
             val preview = state.scheduler.fsrs.preview(state.scheduler.state(card.id), now)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Rating.entries.forEachIndexed { ri, r ->
                     val days = ((preview[r]!!.due!! - now) / 86_400_000L)
-                    val dayLabel = if (kind == QueueKind.FREE_PRACTICE) "不排期" else if (days < 1) "<1天" else "${days}天"
+                    val dayLabel = if (kind == QueueKind.FREE_PRACTICE) "不排期" else if (days < 1) "${((preview[r]!!.due!! - now) / 60000L).coerceAtLeast(1)}分钟" else "${days}天"
                     val (soft, ink) = when (ri) { 0 -> c.roseSoft to c.warn; 1 -> c.claySoft to c.clay; 2 -> c.goldSoft to c.brown; else -> c.sageSoft to c.sage }
                     Column(Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(20.dp)).background(soft).border(1.dp, ink.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
                         .clickable(role = androidx.compose.ui.semantics.Role.Button) {
@@ -630,7 +692,7 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
                 }
             }
         }
-        undoButton()
+        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -857,34 +919,47 @@ fun WordMarkChips(state: AppState, word: String, onChange: () -> Unit) {
 
 /** 一张闪卡：正面 词 + 音标 + 发音 + 原句高亮；点击翻面，背面 ECDICT 释义 + 标签 + 本句语境义（参考 ai-flashcards 复习页）。 */
 @Composable
-fun FlashcardView(state: AppState, f: app.yejian.english.domain.cards.CardFaces, flipped: Boolean, onFlip: () -> Unit) {
+fun FlashcardView(state: AppState, f: app.yejian.english.domain.cards.CardFaces, flipped: Boolean, gloss: String = "", onFlip: () -> Unit) {
     val c = LocalYejian.current
     Surface(color = c.surface, shape = RoundedCornerShape(30.dp), border = BorderStroke(1.dp, c.line.copy(alpha = 0.65f)), shadowElevation = if (c.isDark) 2.dp else 7.dp,
         modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).animateContentSize().clickable(onClickLabel = if (flipped) "翻回正面" else "翻面") { onFlip() }) {
-        Column(Modifier.padding(26.dp)) {
+        Column(Modifier.padding(horizontal=18.dp,vertical=20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.size(48.dp))
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(f.front.word, style = MaterialTheme.typography.headlineLarge.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold), color = c.text, textAlign = TextAlign.Center)
+                    Text(f.front.word, style = MaterialTheme.typography.headlineLarge.copy(fontSize=when { f.front.word.length > 16 -> 20.sp; f.front.word.length > 11 -> 24.sp; else -> 32.sp },fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold), color = c.text, textAlign = TextAlign.Center)
                     if (f.front.phonetic.isNotBlank()) Text(f.front.phonetic, style = MaterialTheme.typography.bodyMedium, color = c.text2, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
                 }
                 IconActionButton(Icons.Default.PlayArrow, "发音") { state.speak(f.front.word) }
             }
             Spacer(Modifier.height(12.dp))
-            val hl = buildAnnotatedString {
-                append(f.front.sentence)
-                if (f.front.hlStart >= 0) addStyle(SpanStyle(background = c.selection, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), f.front.hlStart, f.front.hlEnd)
+            val main = f.back.contextZh.ifBlank { gloss.takeUnless { it == CandidateGenerator.UNKNOWN_GLOSS }.orEmpty() }
+                .ifBlank { f.back.definitions.firstOrNull()?.second.orEmpty() }
+            if (flipped && main.isNotBlank()) {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.sageSoft).padding(16.dp)) {
+                    Text("本卡释义",style=MaterialTheme.typography.labelMedium,color=c.sage)
+                    Text(main,Modifier.padding(top=4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        style=MaterialTheme.typography.titleLarge,color=c.text)
+                }
             }
-            Text(hl, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = androidx.compose.ui.unit.TextUnit(1.55f, androidx.compose.ui.unit.TextUnitType.Em)), color = c.text,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.bgAlt.copy(alpha = 0.55f)).padding(16.dp))
-            if (!flipped) Text("•  点击翻面  •", style = MaterialTheme.typography.labelSmall, color = c.text2, modifier = Modifier.fillMaxWidth().padding(top = 14.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            if (f.front.hlStart >= 0) {
+                val hl = buildAnnotatedString {
+                    append(f.front.sentence)
+                    addStyle(SpanStyle(background=c.selection,fontWeight=FontWeight.SemiBold),f.front.hlStart,f.front.hlEnd)
+                }
+                Text(hl,Modifier.fillMaxWidth().padding(top=12.dp),color=c.text,
+                    style=MaterialTheme.typography.bodyLarge.copy(fontFamily=FontFamily.Serif,fontSize=18.sp,lineHeight=28.sp))
+            }
+            if (!flipped) Caption("先回想词义，再点卡片查看答案",Modifier.padding(top=16.dp))
             else {
-                Spacer(Modifier.height(12.dp)); Hairline(); Spacer(Modifier.height(10.dp))
-                f.back.definitions.forEach { (pos, zh) -> Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.Top) {
-                    if (pos.isNotBlank()) Text(pos + ".", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = c.clay, modifier = Modifier.width(44.dp))
-                    Text(zh, style = MaterialTheme.typography.bodyLarge, color = c.text) } }
+                val extra = f.back.definitions.filter { it.second != main }
+                var showExtra by remember(f.front.word,main) { mutableStateOf(false) }
+                if (extra.isNotEmpty()) {
+                    TextButton({ showExtra = !showExtra }) { Text(if (showExtra) "收起词典释义" else "更多词典释义 · ${extra.size}") }
+                    if (showExtra) extra.forEach { (pos,zh) ->
+                        Text(listOf(pos,zh).filter { it.isNotBlank() }.joinToString("  "),Modifier.padding(vertical=4.dp),color=c.text)
+                    }
+                }
                 if (f.back.tags.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { f.back.tags.forEach { Pill(it, Tone.OUTLINE) } }
-                if (f.back.contextZh.isNotBlank()) Column(Modifier.fillMaxWidth().padding(top = 14.dp).clip(RoundedCornerShape(20.dp)).background(c.sageSoft).padding(16.dp)) { Pill("本句语境义", Tone.STRONG); Text(f.back.contextZh, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp), color = c.text, modifier = Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }) }
                 if (f.back.note.isNotBlank()) Caption(f.back.note, Modifier.padding(top = 4.dp))
             }
         }

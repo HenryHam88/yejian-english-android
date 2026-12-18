@@ -120,7 +120,7 @@ internal class StudyLog(
         }
     }
     fun send(source: StudySource, question: String, context: Boolean, translation: Boolean = false,
-             regenerate: Boolean = false, stream: Boolean = true, request: (suspend (JsonArray) -> String)? = null) {
+             regenerate: Boolean = false, thinking: String? = null, request: (suspend (JsonArray) -> String)? = null) {
         if (source in pending || question.isBlank() || !source.validIn(state.article(source.articleId))) return
         val old = threads[source].orEmpty()
         if (translation && old.any { it.translation }) return
@@ -139,7 +139,7 @@ internal class StudyLog(
                     else -> {
                         val m = withContext(app.yejian.english.ai.AiDispatch.io) { state.gameTextModel() } ?: error("未配置")
                         val job = coroutineContext.job
-                        studyStream(m,payload,stream) { text ->
+                        studyStream(m,payload,thinking) { text ->
                             scope.launch { if (jobs[source] === job && job.isActive) partial[source] = text }
                         }
                     }
@@ -155,9 +155,12 @@ internal class StudyLog(
                     persist(turn)
                 }
             } catch (e: CancellationException) { throw e }
+            catch (_: app.yejian.english.ai.ChatOptionRejected) {
+                if (epoch == generation) errors[source] = "当前服务不接受这个思考档位，请换一档或选择默认。"
+            }
             catch (_: Exception) {
                 if (epoch == generation) errors[source] = if (answered) "已收到回答，但未能保存到本机，请先复制。"
-                    else "未收到完整回答，请检查网络或关闭流式输出后重试。"
+                    else "未收到完整回答，请检查网络和模型设置后重试。"
             } finally {
                 if (epoch == generation) { partial.remove(source); pending.remove(source); jobs.remove(source) }
             }

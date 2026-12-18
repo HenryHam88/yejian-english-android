@@ -1,6 +1,7 @@
 package app.yejian.english
 
 import app.yejian.english.domain.srs.*
+import app.yejian.english.domain.cards.*
 import app.yejian.english.ui.askMessages
 import app.yejian.english.ui.parseRetryExample
 import app.yejian.english.ui.retryPrompt
@@ -21,6 +22,28 @@ class Review26Test {
         assertTrue(s.undoIfCurrent(first))
         assertTrue(s.state("a").isNew)
     }
+    @Test fun sparseIdsAndStalePlan() {
+        val p = TestPoint("river","n","river")
+        val saved = StoredCard("c2",p,CardMode.RECOGNIZE,"河流",emptyList(),"saved")
+        val book = CardBook(listOf(saved))
+        val c = Candidate(TestPoint("bank","n","shore"),"河岸",emptyList(),false)
+        val plan = book.plan(listOf(c,c),CardMode.RECOGNIZE)
+        assertEquals(1,book.commit("first",plan,CardMode.RECOGNIZE).created.size)
+        assertEquals(saved,book.cards["c2"])
+        assertTrue(book.commit("second",plan,CardMode.RECOGNIZE).created.isEmpty())
+        val demo = book.commit("demo",plan,CardMode.RECOGNIZE,isDemo=true)
+        assertTrue(book.cards.getValue(demo.created.single()).isDemo)
+    }
+
+    @Test fun againWaitsTenMinutes() {
+        val s = ReviewScheduler()
+        s.rate("a",Rating.AGAIN,0L,QueueKind.ARTICLE_NEW)
+        for (kind in listOf(QueueKind.DUE_TODAY,QueueKind.ARTICLE_DUE)) {
+            assertTrue(s.queue(kind,listOf("a"),setOf("a"),599999L,86400000L).isEmpty())
+            assertEquals(listOf("a"),s.queue(kind,listOf("a"),setOf("a"),600000L,86400000L))
+        }
+    }
+
     @Test fun boundedUndo() {
         val s = ReviewScheduler()
         val first = s.rate("first", Rating.GOOD, 10L, QueueKind.ARTICLE_NEW)!!

@@ -109,6 +109,51 @@ class Review26Screens {
         render(false) { ArticleScreen(s, a) {} }
         save("review26-reader.png")
     }
+    @Test fun createRateUndoAndRelearn() {
+        val s = state()
+        s.online = false
+        val a = s.importArticle(app.yejian.english.domain.text.PasteImporter.prepare("The union. The union.","Union")!!)
+        render(false) { CardsTab(s,a,0.dp) }
+        settle()
+        rule.onNodeWithText("全选当前").performScrollTo().performClick()
+        rule.onNodeWithText("制卡（已选 1）").performScrollTo().performClick()
+        rule.onNodeWithText("制卡").performClick()
+        settle()
+        rule.onNodeWithText("学习本批新卡 · 1 张").performScrollTo().performClick()
+        rule.onNodeWithText("查看答案").assertIsDisplayed().performClick()
+        rule.onNodeWithText("工会").assertIsDisplayed()
+        save("review26-review-front-to-answer.png")
+        rule.onNodeWithText("重来").assertIsDisplayed().performClick()
+        settle()
+        val id = s.book.cards.values.single { it.point.headword == "union" }.id
+        assertEquals(2,s.book.cards.getValue(id).occurrences.size)
+        assertFalse(id in s.dueQueue(null,System.currentTimeMillis()))
+        rule.onNodeWithText("撤销上一张").performClick()
+        settle()
+        assertTrue(s.scheduler.state(id).isNew)
+        rule.onNodeWithText("查看答案").performClick()
+        rule.onNodeWithText("重来").performClick()
+        settle()
+        val scheduled = s.scheduler.state(id)
+        rule.onNodeWithText("只练忘记的卡片").performClick()
+        rule.onNodeWithText("查看答案").performClick()
+        rule.onNodeWithText("良好").performClick()
+        settle()
+        assertEquals(scheduled,s.scheduler.state(id))
+    }
+
+    @Test fun spellingDoesNotRevealAnswer() {
+        val s = state()
+        val card = StoredCard("spell",TestPoint("river","n","river"),CardMode.SPELL,"河流",emptyList(),"b")
+        s.book.cards[card.id] = card
+        render(false) { StudyView(s,null,emptySet(),0.dp,listOf(card.id),null,true) {} }
+        rule.onNodeWithText("river").assertDoesNotExist()
+        rule.onNodeWithText("试着拼写，也可以先默想").performTextInput("rivr")
+        rule.onNodeWithText("查看答案").performClick()
+        rule.onNodeWithText("你的拼写：rivr").assertExists()
+        rule.onNodeWithText("river").assertExists()
+    }
+
     @Test fun failedReviewAndUndoDoNotAdvance() {
         val s = state()
         val card = StoredCard("rollback", TestPoint("bank","n","river"), CardMode.RECOGNIZE,"河岸",emptyList(),"test")
@@ -167,6 +212,9 @@ class Review26Screens {
         save("review26-cloze.png")
         rule.onNodeWithText("The river ____ is green.").performClick()
         rule.onNodeWithText("查看出处 · 1").assertExists()
+        rule.onNodeWithText("河岸").assertIsDisplayed()
+        rule.onNodeWithText("良好").assertIsDisplayed()
+        save("review26-card-answer.png")
     }
     @Test fun overviewIsOptional() {
         val s = state()

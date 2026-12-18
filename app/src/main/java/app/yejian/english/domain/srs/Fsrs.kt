@@ -95,9 +95,18 @@ class ReviewScheduler(var fsrs: Fsrs = Fsrs()) {
     }
     fun undoLast(): ReviewRecord? { val rec = history.removeLastOrNull() ?: return null; states[rec.cardId] = rec.before; return rec }
 
+    // 日计划可提前显示当天的长间隔复习，短时重学必须等到计时结束。
+    private fun dueForReview(id: String, now: Long, endOfDay: Long): Boolean {
+        val s = state(id)
+        val due = s.due ?: return false
+        if (s.isNew) return false
+        val short = s.lastReview?.let { due - it < 86_400_000L } == true
+        return due <= (if (short) now else endOfDay)
+    }
+
     /** 队列：今天到期 / 本文新卡 / 本文到期 / 自由练习。 */
     fun queue(kind: QueueKind, cardIds: Collection<String>, articleCardIds: Set<String>, now: Long, endOfDay: Long): List<String> = when (kind) {
-        QueueKind.DUE_TODAY -> cardIds.filter { val s = state(it); !s.isNew && (s.due ?: 0) <= endOfDay }.sortedBy { state(it).due }
+        QueueKind.DUE_TODAY -> cardIds.filter { dueForReview(it,now,endOfDay) }.sortedBy { state(it).due }
         QueueKind.ARTICLE_NEW -> cardIds.filter { it in articleCardIds && state(it).isNew }
         QueueKind.ARTICLE_DUE -> cardIds.filter { it in articleCardIds && !state(it).isNew && (state(it).due ?: 0) <= endOfDay }
         QueueKind.FREE_PRACTICE -> cardIds.filter { it in articleCardIds }

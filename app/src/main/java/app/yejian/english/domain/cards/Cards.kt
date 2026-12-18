@@ -145,10 +145,11 @@ class CardBook(initial: List<StoredCard> = emptyList()) {
     private val batches = HashMap<String, BatchResult>()
     /** 待确认义项的收词（不建卡，等用户在原文确认义项）。 */
     val pending = LinkedHashMap<String, Candidate>()
-    private var n = cards.size
 
-    fun plan(selected: List<Candidate>, mode: CardMode): DedupPlan = DedupPlan(selected.map { c ->
-        val same = cards.values.firstOrNull { it.point == c.point && it.mode == mode && !it.excluded }
+
+    fun plan(selected: List<Candidate>, mode: CardMode, isDemo: Boolean = false): DedupPlan = DedupPlan(selected.groupBy { it.point }.values.map { group ->
+        val c = group.first().copy(occurrences=group.flatMap { it.occurrences }.distinct())
+        val same = cards.values.firstOrNull { it.point == c.point && it.mode == mode && it.isDemo == isDemo && !it.excluded }
         when {
             c.ambiguous || c.point.senseId == null -> PlanItem(c, PlanAction.PENDING)
             same != null -> PlanItem(c, PlanAction.REUSE, same.id)
@@ -156,13 +157,13 @@ class CardBook(initial: List<StoredCard> = emptyList()) {
         }
     })
 
-    fun commit(batchId: String, plan: DedupPlan, mode: CardMode, failKeys: Set<String> = emptySet()): BatchResult {
+    fun commit(batchId: String, plan: DedupPlan, mode: CardMode, failKeys: Set<String> = emptySet(), isDemo: Boolean = false): BatchResult {
         batches[batchId]?.let { return it } // 幂等：重复提交返回同一结果
         val created = mutableListOf<String>(); val links = mutableListOf<Pair<String, Occurrence>>(); val failed = mutableListOf<String>()
-        for (item in plan.items) {
+        for (item in this.plan(plan.items.map { it.candidate },mode,isDemo).items) {
             if (item.candidate.point.key in failKeys) { failed += item.candidate.point.key; continue }
             when (item.action) {
-                PlanAction.NEW -> { val id = "c" + (++n); cards[id] = StoredCard(id, item.candidate.point, mode, item.candidate.senseZh, item.candidate.occurrences, batchId); created += id }
+                PlanAction.NEW -> { val id = "c" + java.util.UUID.randomUUID(); cards[id] = StoredCard(id, item.candidate.point, mode, item.candidate.senseZh, item.candidate.occurrences, batchId, isDemo); created += id }
                 PlanAction.REUSE -> { val old = cards[item.existingCardId]!!; val add = item.candidate.occurrences.filter { it !in old.occurrences }
                     cards[old.id] = old.copy(occurrences = old.occurrences + add); add.forEach { links += old.id to it } }
                 PlanAction.PENDING -> pending[batchId + "|" + item.candidate.point.key] = item.candidate

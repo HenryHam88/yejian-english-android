@@ -165,16 +165,22 @@ private fun ColumnScope.Conversation(state: AppState, source: StudySource, compa
         }
     }
     var context by rememberSaveable { mutableStateOf(true) }
-    val model = state.aiBook.resolved(app.yejian.english.ai.config.AiUse.TEXT).model
+    val target = state.aiBook.resolved(app.yejian.english.ai.config.AiUse.TEXT)
+    val model = target.model
+    val levels = remember(target) { app.yejian.english.ai.chatLevels(target.kind,model) }
+    val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("study-thinking",0)
+    val key = listOf(target.providerId,target.baseUrl,model).joinToString("|")
+    var choice by remember(key) { mutableStateOf(prefs.getString(key,null)?.takeIf { v -> levels.any { it.id == v } }) }
+    var choosing by remember { mutableStateOf(false) }
     val hasContext = turns.any { !it.translation }
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf("") }
-    var stream by rememberSaveable { mutableStateOf(true) }
+
     fun send(q: String, regenerate: Boolean = false) {
         if (pending != null || q.isBlank()) return
         if (!state.gameTextConfigured()) { log.errors[source] = "请在设置中配置通用文本模型。"; return }
         if (!state.online) { log.errors[source] = "当前离线，已保留你的问题。"; return }
-        log.send(source,q,context,regenerate=regenerate,stream=stream)
+        log.send(source,q,context,regenerate=regenerate,thinking=choice)
     }
     LaunchedEffect(turns.size, pending) {
         if (pending != null) { following = true; list.scrollToItem(turns.size+1) }
@@ -219,11 +225,29 @@ private fun ColumnScope.Conversation(state: AppState, source: StudySource, compa
     Column(Modifier.padding(horizontal=14.dp,vertical=6.dp)) {
         if (turns.isEmpty() && !state.gameTextConfigured() && log.errors[source] == null) Caption("请先在设置中配置通用文本模型。")
         log.errors[source]?.let { Text(it,color=c.danger,style=MaterialTheme.typography.bodySmall) }
-        Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(stream,{stream=it},enabled=pending == null)
-            Text("流式输出",style=MaterialTheme.typography.bodySmall,color=c.text2)
-            if (hasContext) Checkbox(context,{context=it},enabled=pending == null)
-            Text(if (hasContext) "附带最近 3 轮问答" else if (source.help) "  ·  发送问题和说明" else "  ·  发送原句与问题",style=MaterialTheme.typography.bodySmall,color=c.text2)
+        if (levels.isNotEmpty() || hasContext) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            if (levels.isNotEmpty()) Box {
+                val active = levels.find { it.id == (choice ?: target.level) }
+                TextButton({ choosing=true },enabled=pending==null) {
+                    Text("思考 · " + (active?.label ?: "默认"))
+                    Icon(Icons.Default.KeyboardArrowDown,"调整思考程度")
+                }
+                DropdownMenu(choosing,{ choosing=false }) {
+                    val inherited = levels.find { it.id == target.level }
+                    val options = listOf(app.yejian.english.ai.config.ReasoningLevel("",inherited?.let { "默认（${it.label}）" } ?: "模型默认")) + levels
+                    options.forEach { option ->
+                        DropdownMenuItem({ Text(option.label + if (choice.orEmpty()==option.id) "  ✓" else "") }, {
+                            choice = option.id.takeIf { it.isNotBlank() }
+                            prefs.edit().putString(key,choice).apply()
+                            choosing=false
+                        })
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            if (hasContext) TextButton({context = !context},enabled=pending==null) {
+                Text(if (context) "连续对话" else "单独提问")
+            }
         }
         Row(verticalAlignment=Alignment.Bottom) {
             OutlinedTextField(draft,{ log.drafts[source]=it },Modifier.weight(1f),enabled=pending==null,shape=RoundedCornerShape(22.dp),

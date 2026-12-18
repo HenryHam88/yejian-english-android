@@ -87,10 +87,14 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         onOpen(next.key.articleId)
     }
     val scopeIds = remember(selSp, articles) { SpaceScope.articleIds(articles, selSp) }
-    var free by remember(selSp) { mutableStateOf(false) }
-    var reviewing by remember(selSp) { mutableStateOf<List<String>?>(null) }
-    var today by remember { mutableStateOf(LocalDate.now() to java.time.ZoneId.systemDefault()) }
-    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30000); today = LocalDate.now() to java.time.ZoneId.systemDefault() } }
+    var free by androidx.compose.runtime.saveable.rememberSaveable(selSp) { mutableStateOf(false) }
+    var reviewing by androidx.compose.runtime.saveable.rememberSaveable(selSp) { mutableStateOf<List<String>?>(null) }
+    val newIds = remember(v,scopeIds) {
+        SpaceScope.cardsIn(state.book.cards.values.filter { !it.isDemo && !it.excluded },scopeIds)
+            .filter { state.scheduler.state(it.id).isNew }.map { it.id }
+    }
+    var today by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30000); today = System.currentTimeMillis() } }
     val dueIds = remember(v, scopeIds, today) { state.dueQueue(scopeIds, System.currentTimeMillis()) }
     reviewing?.let { queue ->
         StudyView(state, null, emptySet(), 0.dp, queue, scopeIds, free) { reviewing = null; free = false }
@@ -103,6 +107,10 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         Text(greeting(), style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.semantics { heading() })
         Text("把今天读完，就是实实在在的进步。", style = MaterialTheme.typography.bodyLarge, color = c.text2, modifier = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(20.dp))
+        if (newIds.isNotEmpty()) QuietButton("学习新卡 · ${newIds.size} 张") {
+            free = false
+            reviewing = newIds
+        }
         if (real.isEmpty() && dueIds.isNotEmpty()) PrimaryButton("到期复习 · " + dueIds.size + " 张", Modifier.fillMaxWidth()) { reviewing = dueIds }
         if (real.isEmpty() && retry.isNotEmpty()) QuietButton("待改译文 · ${retry.size}") { openCorrection(false) }
         if (real.isEmpty() && practice.isNotEmpty()) QuietButton("待再练 · ${practice.size}") { openCorrection(true) }
