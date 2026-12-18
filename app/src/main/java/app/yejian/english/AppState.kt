@@ -349,6 +349,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     }
     var targetDraft: DraftKey? = null
     var openRetry = false
+    var practiceKind: String? = null
     val readProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
     val readerPositions = mutableMapOf<String, Pair<Int,Int>>()
     fun rememberReading(key: String, index: Int, offset: Int) {
@@ -477,7 +478,11 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         return spaceBook.summaries(articles.value.filter { !it.isDemo }, due, book.cards.values.filter { !it.isDemo && !it.excluded }) }
     fun scopeArticles(): List<Article> = app.yejian.english.domain.space.SpaceScope.articlesIn(articles.value, selectedSpace.value)
     fun scopeArticleIds(): Set<String>? = app.yejian.english.domain.space.SpaceScope.articleIds(articles.value, selectedSpace.value)
-    val retryIssues = MutableStateFlow<List<Triple<app.yejian.english.domain.translation.Issue, String, String>>>(emptyList())
+    fun editCorrections(k: DraftKey, edit: (List<app.yejian.english.domain.article.Correction>) -> List<app.yejian.english.domain.article.Correction>) {
+        revise(setOf(k.articleId)) { item ->
+            if (item.current.versionNo == k.versionNo) item.copy(corrections = edit(item.corrections)) else item
+        }
+    }
     fun saveAiConfig(c: app.yejian.english.ai.config.ServiceConfig) { aiCenter.upsert(c); aiVersion.value++
         viewModelScope.launch { repo.putKv("ai:cfg:" + c.id, kotlinx.serialization.json.Json.encodeToString(app.yejian.english.ai.config.ServiceConfig.serializer(), c)) } }
     fun savePrompts() { val lines = runCatching { prompts.export() }.getOrElse { return }

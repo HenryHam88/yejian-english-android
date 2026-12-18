@@ -3,6 +3,7 @@ package app.yejian.english
 import app.yejian.english.domain.srs.*
 import app.yejian.english.ui.askMessages
 import app.yejian.english.domain.article.*
+import app.yejian.english.domain.translation.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -29,5 +30,20 @@ class Review26Test {
         assertEquals(2,req.size)
         assertEquals("""{"role":"user","content":"hello"}""", req[1].toString())
         assertFalse(askMessages("Hi",true).toString().contains("直接闯关"))
+    }
+    @Test fun correctionsFollowUnitAndVersion() {
+        val key = DraftKey("a", 1, Granularity.SENTENCE, "s1")
+        val issue = Issue("one", Verdict.SUBSTANTIVE_ERROR, "bank", "银行", ErrorType.MEANING, "检查词义")
+        val bad = ValidatedCritique(Verdict.SUBSTANTIVE_ERROR, listOf(issue, issue.copy(id="two")), 0)
+        val good = ValidatedCritique(Verdict.CORRECT, emptyList(), 0)
+        val first = emptyList<Correction>().graded(key, "river bank", "河银行", bad)
+        val confirmed = listOf(first.single().copy(retry = true))
+        assertEquals(confirmed, confirmed.graded(key, "river bank", "河银行", bad))
+        assertEquals(confirmed, confirmed.graded(key.copy(versionNo=2), "river bank", "河岸", good))
+        assertEquals(confirmed, confirmed.graded(key, "river bank", "河岸", good.copy(rejected=1)))
+        val fixed = confirmed.graded(key, "river bank", "河岸", good).single()
+        assertTrue(fixed.fixed && fixed.retry)
+        val json = kotlinx.serialization.json.Json
+        assertEquals(fixed, json.decodeFromString(Correction.serializer(), json.encodeToString(Correction.serializer(), fixed)))
     }
 }

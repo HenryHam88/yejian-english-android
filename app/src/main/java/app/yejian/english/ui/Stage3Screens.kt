@@ -48,7 +48,7 @@ private fun practiceFieldColors() = OutlinedTextFieldDefaults.colors(
 
 @Composable
 fun PracticeHub(state: AppState, article: Article) {
-    var kind by remember { mutableStateOf(PracticeKind.READING) }
+    var kind by remember { mutableStateOf(if (state.openRetry) PracticeKind.ERROR_RETRY.also { state.openRetry = false } else PracticeKind.entries.firstOrNull { it.name == state.practiceKind }?.also { state.practiceKind = null } ?: PracticeKind.READING) }
     var count by remember { mutableIntStateOf(3) }
     var diff by remember { mutableStateOf(Difficulty.MEDIUM) }
     var fullText by remember { mutableStateOf(true) }
@@ -61,12 +61,32 @@ fun PracticeHub(state: AppState, article: Article) {
                 IconBadge(when (k) { PracticeKind.PARAPHRASE -> Icons.Default.Create; PracticeKind.ERROR_RETRY -> Icons.Default.Refresh; PracticeKind.READING -> Icons.Default.Edit }, k.zh)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) { Text(k.zh, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = LocalYejian.current.text)
-                    Text(when (k) { PracticeKind.PARAPHRASE -> "用 AI 新例句考本文卡片的同一义项"; PracticeKind.ERROR_RETRY -> "针对翻译批改中的错因出新句再练"; PracticeKind.READING -> "主旨 / 细节 / 推断，答后回到原文证据" }, style = MaterialTheme.typography.bodySmall, color = LocalYejian.current.text2) }
+                    Text(when (k) { PracticeKind.PARAPHRASE -> "用 AI 新例句考本文卡片的同一义项"; PracticeKind.ERROR_RETRY -> "重译原句，自查上次的错误"; PracticeKind.READING -> "主旨 / 细节 / 推断，答后回到原文证据" }, style = MaterialTheme.typography.bodySmall, color = LocalYejian.current.text2) }
                 if (kind == k) Pill("已选", Tone.STRONG)
             }
         }
     }
     Spacer(Modifier.height(12.dp))
+    if (kind == PracticeKind.ERROR_RETRY) {
+        val entries = article.corrections.filter { it.retry && it.key.versionNo == article.current.versionNo }
+        val item = entries.firstOrNull()
+        if (item == null) { Caption("可在「翻译 → 错题本」选取要再练的原句。"); return }
+        key(item) {
+            var draft by remember { mutableStateOf("") }
+            var show by remember { mutableStateOf(false) }
+            Caption("还剩 ${entries.distinctBy { it.key }.size} 题 · 离线自查，不改变正式批改结果")
+            Text(item.source)
+            OutlinedTextField(draft, { draft = it }, label = { Text("重新翻译这段原文") }, modifier = Modifier.fillMaxWidth())
+            if (!show) TextButton({ show = true }, enabled = draft.isNotBlank()) { Text("对照上次译文") }
+            else {
+                Caption("上次 · " + item.draft)
+                entries.filter { it.key == item.key }.forEach { Caption(it.issue.sourceSpan + " · " + it.issue.hint) }
+                TextButton({ state.editCorrections(item.key) { list -> list.map { if (it.key == item.key) it.copy(retry = false) else it } } }) { Text("已自查，移出再练") }
+                TextButton({ show = false; draft = "" }) { Text("再试一次") }
+            }
+        }
+        return
+    }
     Text("题数", style = MaterialTheme.typography.labelLarge, color = LocalYejian.current.text, modifier = Modifier.padding(bottom = 6.dp))
     Segmented(listOf(1 to "1 题", 3 to "3 题", 5 to "5 题"), count, { count = it })
     Spacer(Modifier.height(8.dp)); Text("难度", style = MaterialTheme.typography.labelLarge, color = LocalYejian.current.text, modifier = Modifier.padding(bottom = 6.dp))
@@ -81,7 +101,7 @@ fun PracticeHub(state: AppState, article: Article) {
         when (kind) {
             PracticeKind.READING -> state.practiceAi.reading(article, covered).filter { PracticeValidator.reading(it, article, covered) is Validation.Ok }.take(count).forEach(s::add)
             PracticeKind.PARAPHRASE -> articleCards.mapNotNull { state.practiceAi.paraphrase(it) }.take(count).forEach(s::add)
-            PracticeKind.ERROR_RETRY -> state.retryIssues.value.take(count).map { (i, src, d) -> state.practiceAi.errorRetry(i, src, d) }.forEach(s::add)
+            PracticeKind.ERROR_RETRY -> Unit
         }
         session = s; tick++ }
     val s = session ?: return

@@ -203,6 +203,7 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
     val dark = isDarkGame(); val pal = remember(dark) { GamePalette(dark) }
     val c = LocalYejian.current
     val density = LocalDensity.current
+    val temporary = meta.mode == "review"
     val renderer = remember(e, dark) { GameRenderer(e, pal, density.density, density.fontScale * density.density, bitmaps) }
     SideEffect { GamePerf.playCompositions++ }
     val frame = remember(e) { mutableLongStateOf(0L) }
@@ -230,9 +231,9 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
         (v.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0) } } }
     DisposableEffect(Unit) { onDispose { sfx.release(); state.stopSpeak() } }
     // v1.0.22：提前合成屏幕上卡片的读音，点「读音」直接从缓存播放
-    LaunchedEffect(e) { if (!autoRun) return@LaunchedEffect; while (true) { kotlinx.coroutines.delay(700); val ws = e.cards.filter { it.active && it.state == GameEngine.CardState.FALLING }.map { e.words[it.word].word }; if (ws.isNotEmpty()) state.prefetchSpeech(ws) } }
+    LaunchedEffect(e) { if (!autoRun || temporary) return@LaunchedEffect; while (true) { kotlinx.coroutines.delay(700); val ws = e.cards.filter { it.active && it.state == GameEngine.CardState.FALLING }.map { e.words[it.word].word }; if (ws.isNotEmpty()) state.prefetchSpeech(ws) } }
 
-    fun pause() { if (e.finished) return; e.paused = true; paused = true; state.game.saveSession(e.snapshot(meta)) }
+    fun pause() { if (e.finished) return; e.paused = true; paused = true; if (!temporary) state.game.saveSession(e.snapshot(meta)) }
     fun resume() { e.paused = false; paused = false; edit.value?.let { v -> v.requestFocus(); (v.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(v, 0) } }
     BackHandler { if (paused) resume() else pause() }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { pause() }
@@ -313,7 +314,7 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
             if (fakeIme != null) Box(Modifier.fillMaxWidth().height(fakeIme).background(c.bgAlt), contentAlignment = Alignment.Center) {
                 Text("系统输入法（英文键盘，已关闭联想与纠错）", color = c.text2, style = MaterialTheme.typography.bodyMedium) }
         }
-        if (paused) PauseOverlay(onResume = { resume() }, onRestart = onRestart, onEnd = { e.paused = false; paused = false; e.quit() }, onSaveExit = onQuitSave)
+        if (paused) PauseOverlay(temporary, onResume = { resume() }, onRestart = onRestart, onEnd = { e.paused = false; paused = false; e.quit() }, onSaveExit = onQuitSave)
     }
 }
 
@@ -425,18 +426,18 @@ private fun InputBox(e: GameEngine, pal: GamePalette, frame: MutableLongState, e
 }
 
 @Composable
-private fun PauseOverlay(onResume: () -> Unit, onRestart: () -> Unit, onEnd: () -> Unit, onSaveExit: () -> Unit) {
+private fun PauseOverlay(temporary: Boolean, onResume: () -> Unit, onRestart: () -> Unit, onEnd: () -> Unit, onSaveExit: () -> Unit) {
     val c = LocalYejian.current
     Box(Modifier.fillMaxSize().background(c.bg.copy(alpha = 0.92f)).clickableNoRipple { }, contentAlignment = Alignment.Center) {
         YCard(Modifier.padding(28.dp).widthIn(max = 360.dp), padding = 24.dp) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("已暂停", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = c.text)
-            Spacer(Modifier.height(6.dp)); Caption("进度已自动保存，退出 App 回来也能继续")
+            Spacer(Modifier.height(6.dp)); Caption(if (temporary) "本轮为临时加练，不覆盖原有游戏存档" else "进度已自动保存，退出 App 回来也能继续")
             Spacer(Modifier.height(24.dp))
             PrimaryButton("继续", Modifier.fillMaxWidth(), onClick = onResume)
             Spacer(Modifier.height(10.dp)); SecondaryButton("重新开始（同一批词）", Modifier.fillMaxWidth(), onClick = onRestart)
             Spacer(Modifier.height(10.dp)); SecondaryButton("结束本局，看结算", Modifier.fillMaxWidth(), onClick = onEnd)
-            Spacer(Modifier.height(10.dp)); SecondaryButton("保存并退出", Modifier.fillMaxWidth(), onClick = onSaveExit)
+            Spacer(Modifier.height(10.dp)); SecondaryButton(if (temporary) "退出加练" else "保存并退出", Modifier.fillMaxWidth(), onClick = onSaveExit)
         } }
     }
 }

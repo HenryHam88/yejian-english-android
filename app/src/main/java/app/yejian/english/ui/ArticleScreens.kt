@@ -464,19 +464,28 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
 }
 
 @Composable
-fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, edge: androidx.compose.ui.unit.Dp, supplied: List<String>? = null, scopeIds: Set<String>? = null, onExit: () -> Unit) {
+fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, edge: androidx.compose.ui.unit.Dp, supplied: List<String>? = null, scopeIds: Set<String>? = null, freeOnly: Boolean = false, onExit: () -> Unit) {
     val c = LocalYejian.current
     // v1.0.22：离开闪卡学习时停止朗读
     DisposableEffect(Unit) { onDispose { state.stopSpeak() } }
     var kindIdx by rememberSaveable { mutableIntStateOf(if (supplied != null) 0 else 1) }
-    val kind = QueueKind.entries[kindIdx]
+    val kind = if (freeOnly) QueueKind.FREE_PRACTICE else QueueKind.entries[kindIdx]
     val now = System.currentTimeMillis()
     val queue = rememberSaveable(kindIdx) { supplied ?: if (kind == QueueKind.DUE_TODAY) state.dueQueue(state.scopeArticleIds(), now) else state.scheduler.queue(kind, articleCardIds, articleCardIds, now, state.endOfToday(now)) }
     var idx by rememberSaveable(kindIdx) { mutableIntStateOf(0) }
     var flipped by rememberSaveable(kindIdx, idx) { mutableStateOf(false) }
     var done by rememberSaveable(kindIdx) { mutableIntStateOf(0) }
     val history = remember(kindIdx) { mutableStateListOf<ReviewRecord>() }
-    val missed = remember(kindIdx) { mutableStateListOf<String>() }
+    var missed by rememberSaveable(kindIdx) { mutableStateOf(listOf<String>()) }
+    var cloze by rememberSaveable { mutableStateOf(false) }
+    var picture by rememberSaveable { mutableStateOf(false) }
+    var drill by rememberSaveable(kindIdx) { mutableStateOf(false) }
+    var spelling by remember(kindIdx) { mutableStateOf(false) }
+    if (drill) {
+        StudyView(state, article, emptySet(), edge, missed, scopeIds, true) { drill = false }
+        return
+    }
+    if (spelling) ReviewGame(state, missed) { spelling = false }
     BackHandler(onBack = onExit)
     @Composable fun undoButton() {
         val free = kind == QueueKind.FREE_PRACTICE
@@ -484,13 +493,14 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
             if (idx > 0 && (free || history.lastOrNull()?.let { state.undoRate(it) } == true)) {
                 if (!free) history.removeAt(history.lastIndex)
                 idx--; done = (done - 1).coerceAtLeast(0); flipped = false
-                missed.remove(queue[idx])
+                missed = missed - queue[idx]
+                if (!free) state.suggestions.dismiss("again:" + queue[idx])
             }
         }) { Text(if (free) "返回上一张" else "撤销上一张（恢复排期）") }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = edge).verticalScroll(rememberScrollState())) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 8.dp).horizontalScroll(rememberScrollState())) {
-            if (supplied != null) QuietButton("返回今天") { onExit() } else listOf("今天到期", "本文新卡", "本文到期", "自由练习").forEachIndexed { i, l -> YChip(l, kindIdx == i) { kindIdx = i } }
+            if (supplied != null) QuietButton(if (freeOnly) "返回" else "返回今天") { onExit() } else listOf("今天到期", "本文新卡", "本文到期", "自由练习").forEachIndexed { i, l -> YChip(l, kindIdx == i) { kindIdx = i } }
         }
         if (kind == QueueKind.FREE_PRACTICE) Caption("自由练习不改变排期")
         val id = queue.getOrNull(idx)
@@ -500,7 +510,11 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
                 Text("这一组完成了", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = c.text)
                 Caption("本次完成 $done 张", Modifier.padding(top = 4.dp))
             }
-            if (done > 0) SuggestionSummary(state)
+            if (missed.isNotEmpty() && !freeOnly) {
+                Caption("本轮忘记 ${missed.size} 张 · 加练不改变复习排期")
+                QuietButton("只练忘记的卡片") { drill = true }
+                QuietButton("选择单词去拼写") { spelling = true }
+            }
             undoButton()
             QuietButton(if (supplied == null) "返回候选" else "完成") { onExit() }
             return@Column
@@ -517,7 +531,39 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
         val seg = occ?.let(state::resolveOccurrence)
         val faces = remember(card.id, seg, state.dictReady.collectAsState().value) { CardFaceBuilder.build(
             card.copy(occurrences = listOfNotNull(occ) + sources.filter { it != occ }), seg, state.dict, state.dict.full, state.banks.examTags(card.point.headword)) }
-        FlashcardView(state, faces, flipped) { flipped = !flipped }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            YChip("原句挖空", cloze) { cloze = !cloze }
+            YChip("背面配图", picture) { picture = !picture }
+        }
+        if (cloze && !flipped && seg != null && faces.front.cloze != seg) {
+            YCard(onClick = { flipped = true }) {
+                Text(faces.front.cloze, style = MaterialTheme.typography.titleLarge)
+                Caption("想一想，空格里应该填什么？")
+            }
+        } else {
+            if (cloze && seg == null) Caption("这张卡没有可核对的原句，已切换到单词。")
+            FlashcardView(state, faces, flipped) { flipped = !flipped }
+        }
+        if (flipped) {
+            if (picture) {
+                val w = app.yejian.english.domain.game.GameWord(card.point.headword, card.senseZh, card.point.pos)
+                val bytes by produceState<ByteArray?>(null, w.key) {
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        state.gameImageCache.find(w)?.let { state.gameImageCache.bytes(it) }
+                    }
+                }
+                if (bytes != null) app.yejian.english.ui.game.BytesThumb(w.key, 112.dp) { bytes }
+                else Caption("仅显示本机已有配图")
+            }
+            val stats = state.scheduler.state(card.id)
+            Caption("已复习 ${stats.reps} 次 · 遗忘 ${stats.lapses} 次")
+            var expanded by remember(card.id) { mutableStateOf(false) }
+            TextButton({ expanded = !expanded }) { Text(if (expanded) "收起出处" else "查看出处 · ${sources.size}") }
+            if (expanded) sources.forEach { o ->
+                Caption(state.article(o.articleId)?.title.orEmpty())
+                Text(state.resolveOccurrence(o) ?: "原句不可用")
+            }
+        }
         if (!flipped) PrimaryButton("翻面（或点卡片）", Modifier.fillMaxWidth()) { flipped = true }
         else {
             val preview = state.scheduler.fsrs.preview(state.scheduler.state(card.id), now)
@@ -530,8 +576,8 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
                         .clickable(role = androidx.compose.ui.semantics.Role.Button) {
                             if (queue.getOrNull(idx) != card.id) return@clickable
                             state.rate(card.id, r, kind, occ?.articleId, card.isDemo, helped = false)?.let { history.add(it) }
-                            if (r == Rating.AGAIN) missed.add(card.id)
-                            if (r == Rating.AGAIN) state.suggestions.offer(PracticeSuggestion("again:${card.id}", "「${card.point.headword}」本次忘了", 3, 2, 0))
+                            if (r == Rating.AGAIN) missed = missed + card.id
+                            if (!card.isDemo && kind != QueueKind.FREE_PRACTICE && r == Rating.AGAIN) state.suggestions.offer(PracticeSuggestion("again:${card.id}", "「${card.point.headword}」本次忘了", 1, 1, 0))
                             done++; idx++
                         }.semantics { contentDescription = r.zh + " " + dayLabel }.padding(vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -546,31 +592,18 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
 }
 
 @Composable
-fun SuggestionSummary(state: AppState) {
-    var tick by remember { mutableIntStateOf(0) }
-    val list = remember(tick) { state.suggestions.summary() }
-    if (list.isEmpty()) return
-    SectionTitle("加练建议（确认后才执行）")
-    list.forEach { s ->
-        YCard(Modifier.padding(bottom = 10.dp), padding = 16.dp) {
-            Text(s.reason, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = LocalYejian.current.text)
-            Caption("${s.questionCount} 题 · 约 ${s.estMinutes} 分钟 · 新增长期卡 ${s.newLongTermCards} 张", Modifier.padding(top = 2.dp, bottom = 8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuietButton("确认加练") { state.suggestions.confirm(s.id); tick++ }
-                TextButton({ state.suggestions.dismiss(s.id); tick++ }) { Text("不用了", color = LocalYejian.current.text2) }
-            }
-        }
-    }
-}
-
-@Composable
 fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.Dp) {
     val c = LocalYejian.current
     val scope = rememberCoroutineScope()
-    var para by rememberSaveable(article.id) { mutableStateOf(false) }
-    var unit by rememberSaveable(article.id, para) { mutableIntStateOf(0) }
+    val target = remember(article.id) { state.targetDraft?.takeIf { it.articleId == article.id && it.versionNo == article.current.versionNo }.also { state.targetDraft = null } }
+    var para by rememberSaveable(article.id) { mutableStateOf(target?.granularity == Granularity.PARAGRAPH) }
+    var unit by rememberSaveable(article.id) { mutableIntStateOf(
+        (if (para) article.current.paragraphs.map { it.id } else article.current.segments.map { it.id }).indexOf(target?.unitId.orEmpty()).coerceAtLeast(0)
+    ) }
+    var notebook by remember { mutableStateOf(false) }
     val v = article.current
     val units = if (para) v.paragraphs.map { p -> p.id to p.segments.joinToString(" ") { it.text } } else v.segments.map { it.id to it.text }
+    if (units.isEmpty()) { Caption("暂无可翻译的正文"); return }
     val (uid, source) = units[unit.coerceIn(0, units.size - 1)]
     val key = DraftKey(article.id, v.versionNo, if (para) Granularity.PARAGRAPH else Granularity.SENTENCE, uid)
     var text by rememberSaveable(key.toString()) { mutableStateOf(state.drafts.get(key)) }
@@ -606,6 +639,7 @@ fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.un
                     val ref = state.translationChecker.reference(key, source, context)
                     cmp = session.submitRevision(draft, vc, ref); state.markDone(key)
                 }
+                if (!g.simulated && !article.isDemo) state.editCorrections(key) { it.graded(key, source, draft, vc) }
                 gradedBy = labelOf(g)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: app.yejian.english.ai.NoTranslateModelException) { noModel = true }
@@ -615,8 +649,32 @@ fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.un
     }
     Column(Modifier.fillMaxSize().padding(horizontal = edge).verticalScroll(rememberScrollState()).imePadding()) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
-            Segmented(listOf(false to "逐句", true to "逐段"), para, { para = it }, Modifier.weight(1f))
-            val (d, t) = state.drafts.progress(article.id, key.granularity, units.size); Pill("完成 $d / $t", Tone.ACCENT)
+            Segmented(listOf(false to "逐句", true to "逐段"), para, { para = it; unit = 0 }, Modifier.weight(1f))
+            val (d, t) = state.drafts.completed.count { it.articleId == article.id && it.versionNo == v.versionNo && it.granularity == key.granularity } to units.size; Pill("完成 $d / $t", Tone.ACCENT)
+        }
+        if (!article.isDemo) TextButton({ notebook = !notebook }) {
+            Text(if (notebook) "收起错题本" else "错题本 · ${article.corrections.count { !it.fixed && it.key.versionNo == v.versionNo }} 个待改问题")
+        }
+        if (notebook) {
+            if (article.corrections.isEmpty()) Caption("真实批改中的实质错误会收在这里，润色建议和模拟批改不计入。")
+            article.corrections.forEach { item ->
+                val k = item.key
+                val isPara = k.granularity == Granularity.PARAGRAPH
+                val at = if (isPara) v.paragraphs.indexOfFirst { it.id == k.unitId } else v.segments.indexOfFirst { it.id == k.unitId }
+                YCard {
+                    Caption(if (item.fixed) "已改正" else "待改译")
+                    Text(item.source)
+                    Caption("当时的译文 · ${item.draft}")
+                    Caption(item.issue.hint)
+                    if (k.versionNo != v.versionNo || at < 0) Caption("旧版原句，仅供回看")
+                    else {
+                        TextButton({ para = isPara; unit = at; notebook = false }) { Text("回到这" + if (isPara) "段" else "句") }
+                        TextButton({ state.editCorrections(k) { list -> list.map { if (it == item) it.copy(retry = !it.retry) else it } } }) {
+                            Text(if (item.retry) "取消再练" else "加入再练")
+                        }
+                    }
+                }
+            }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton({ unit = (unit - 1).coerceAtLeast(0) }, enabled = unit > 0) { Text("上一" + if (para) "段" else "句", color = if (unit > 0) c.hero else c.text2, fontWeight = FontWeight.SemiBold) }
@@ -647,9 +705,17 @@ fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.un
                     gradedBy?.let { Caption(it) }
                     if (f.rejected > 0) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(20.dp)).background(c.goldSoft).border(1.dp, c.gold.copy(alpha = 0.45f), RoundedCornerShape(20.dp)).padding(14.dp)) { Pill("防泄题", Tone.STRONG); Spacer(Modifier.width(8.dp)); Text("已拦截 ${f.rejected} 条可能含答案的模型反馈", style = MaterialTheme.typography.bodySmall, color = c.text) }
                     if (round == 1) ModeHint("防剧透：先改再看参考", "第一轮只标出错误的位置与类型，不给参考译文；你改译后才显示参考译文对照，避免直接抄答案。")
-                    f.issues.forEach { iss -> IssueRow(iss, session, tick) { tick++ } }
-                if (f.issues.any { it.verdict == Verdict.SUBSTANTIVE_ERROR }) QuietButton("按错因再练（到「练习」页开始）", Modifier.fillMaxWidth()) {
-                    state.retryIssues.value = state.retryIssues.value + f.issues.filter { it.verdict == Verdict.SUBSTANTIVE_ERROR && !it.disputed }.map { Triple(it, source, text) } }
+                    f.issues.forEach { iss -> IssueRow(iss, session, tick) {
+                        if (!simulated) state.editCorrections(key) { list -> list.filterNot { it.key == key && it.issue == iss } }
+                        tick++
+                    } }
+                    val pending = article.corrections.filter { it.key == key && !it.fixed }
+                    if (pending.isNotEmpty() && !simulated) {
+                        Caption("已存入错题本，可以从「今天」继续修改。")
+                        QuietButton(if (pending.all { it.retry }) "已加入再练 · 点击取消" else "加入再练", Modifier.fillMaxWidth()) {
+                            state.editCorrections(key) { list -> list.map { if (it in pending) it.copy(retry = !pending.all { p -> p.retry }) else it } }
+                        }
+                    }
                     YButton(if (busy) "批改中…" else if (f.overall == Verdict.CORRECT) "完成并查看参考" else "提交改译", Modifier.fillMaxWidth().padding(top = 8.dp),
                         enabled = text.isNotBlank() && !busy && canGrade, loading = busy) { grade(2) }
                 }
@@ -660,7 +726,10 @@ fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.un
                         YCard(Modifier.weight(1f), padding = 12.dp, emphasized = true) { Pill("改译", Tone.STRONG); Text(r.revised, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 6.dp)) }
                     }
                     Caption("改对 ${r.fixed.size} 处 · 剩余 ${r.remaining.size} 处 · 计错 ${session.countedErrors(session.second!!)}")
-                    r.remaining.forEach { iss -> IssueRow(iss, session, tick) { tick++ } }
+                    r.remaining.forEach { iss -> IssueRow(iss, session, tick) {
+                        if (!simulated) state.editCorrections(key) { list -> list.filterNot { it.key == key && it.issue == iss } }
+                        tick++
+                    } }
                     Spacer(Modifier.height(12.dp)); Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(c.sageSoft).border(1.dp, c.sage.copy(alpha = 0.35f), RoundedCornerShape(26.dp)).padding(18.dp)) { Pill("参考译文", Tone.STRONG); Text(r.reference, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp), color = c.text, modifier = Modifier.padding(top = 10.dp)) }
                 }
             }
@@ -672,7 +741,7 @@ fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.un
 @Composable
 fun IssueRow(iss: Issue, session: TranslationSession, tick: Int, onChange: () -> Unit) {
     val c = LocalYejian.current
-    var disputed by remember(iss.id, tick) { mutableStateOf(false) }
+    var disputed by remember(session, iss) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(22.dp))
         .background(if (iss.verdict == Verdict.SUBSTANTIVE_ERROR) c.roseSoft else c.claySoft)
         .border(1.dp, (if (iss.verdict == Verdict.SUBSTANTIVE_ERROR) c.warn else c.clay).copy(alpha = 0.35f), RoundedCornerShape(22.dp))
@@ -696,7 +765,7 @@ fun PracticeTab(state: AppState, article: Article, edge: androidx.compose.ui.uni
             Spacer(Modifier.height(10.dp))
             SecondaryButton("开始拼写游戏", Modifier.fillMaxWidth()) { state.game.request.value = app.yejian.english.game.GameRequest(article.id) }
         }
-        SuggestionSummary(state)
+        Caption("加练建议可在「今天」查看。")
     }
 }
 

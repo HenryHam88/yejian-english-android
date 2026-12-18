@@ -169,7 +169,7 @@ class GameCenter(
             val p = progressOf(meta.listId).record(meta.levelIndex, r); progress.value = progress.value + (meta.listId to p); write(GameKv.PROG + meta.listId, GameKv.encProg(p))
         }
         if (meta.mode == SessionMeta.MODE_FREE) updatePrefs { it.copy(freeCursor = meta.batchCursor) }
-        clearSession()
+        if (meta.mode != "review") clearSession()
         return h
     }
 

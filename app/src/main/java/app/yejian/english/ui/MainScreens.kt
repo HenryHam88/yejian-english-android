@@ -64,17 +64,18 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
     val v by state.cardsVersion.collectAsState()
     val progress by state.readProgress.collectAsState()
     val last by state.lastOpened.collectAsState()
-    val retry by state.retryIssues.collectAsState()
+
     var sugTick by remember { mutableIntStateOf(0) }
     val selSp by state.selectedSpace.collectAsState()
     val real = SpaceScope.articlesIn(articles, selSp).filter { !it.isDemo && !it.archived }
     val scopeIds = remember(selSp, articles) { SpaceScope.articleIds(articles, selSp) }
+    var free by remember(selSp) { mutableStateOf(false) }
     var reviewing by remember(selSp) { mutableStateOf<List<String>?>(null) }
     var today by remember { mutableStateOf(LocalDate.now()) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30000); today = LocalDate.now() } }
     val dueIds = remember(v, scopeIds, today) { state.dueQueue(scopeIds, System.currentTimeMillis()) }
     reviewing?.let { queue ->
-        StudyView(state, null, emptySet(), 0.dp, queue, scopeIds) { reviewing = null }
+        StudyView(state, null, emptySet(), 0.dp, queue, scopeIds, free) { reviewing = null; free = false }
         return
     }
     Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -140,11 +141,43 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         Spacer(Modifier.height(14.dp))
         val now = System.currentTimeMillis()
         val due = dueIds.size
-        val sugs = remember(sugTick, v) { state.suggestions.summary() }
+        val tasks = real.flatMap { a -> a.corrections.filter { it.key.versionNo == a.current.versionNo } }
+        val retry = tasks.filterNot { it.fixed }.distinctBy { it.key }
+        val practice = tasks.filter { it.retry }.distinctBy { it.key }
+        val sugs = remember(sugTick, v, real) { state.suggestions.summary().filter { s ->
+            val id = s.id.substringAfter(":")
+            if (s.id.startsWith("again:")) state.book.cards[id]?.occurrences?.any { o -> real.any { it.id == o.articleId } } == true
+            else state.practiceAttempts.value.any { attempt -> attempt.questionId == id && real.any { it.id == attempt.articleId } }
+        } }
+        fun openCorrection(again: Boolean) {
+            val next = (if (again) practice else retry).firstOrNull() ?: return
+            state.openRetry = again
+            state.targetDraft = if (again) null else next.key
+            state.openTab = if (again) 3 else 2
+            onOpen(next.key.articleId)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StatTile(due.toString(), "到期复习", Modifier.weight(1f), dot = c.sage) { reviewing = dueIds }
-            StatTile(retry.size.toString(), "待改译文", Modifier.weight(1f), dot = c.clay) { state.openTab = 2; onOpen(cont.id) }
-            StatTile(sugs.size.toString(), "待再练", Modifier.weight(1f), dot = c.gold) { state.openTab = 3; onOpen(cont.id) }
+            StatTile(retry.size.toString(), "待改译文", Modifier.weight(1f), dot = c.clay) { openCorrection(false) }
+            StatTile(practice.size.toString(), "待再练", Modifier.weight(1f), dot = c.gold) { openCorrection(true) }
+        }
+        var minutes by remember(selSp) { mutableIntStateOf(15) }
+        var plan by remember(selSp) { mutableStateOf(false) }
+        TextButton({ plan = !plan }) { Text(if (plan) "收起计划" else "安排今天的学习时间") }
+        if (plan) YCard {
+            Segmented(listOf(5 to "5 分钟", 15 to "15 分钟", 30 to "30 分钟"), minutes, { minutes = it })
+            val cards = dueIds.take(minutes * 2)
+            val changes = retry.take((minutes - (cards.size + 3) / 4) / 2)
+            val reading = minutes - (cards.size + 3) / 4 - changes.size * 2
+            Caption("按剩余任务估算 · 复习 ${cards.size} 张，改译 ${changes.size} 处，阅读 $reading 分钟")
+            QuietButton("开始下一项") {
+                when {
+                    cards.isNotEmpty() -> reviewing = cards
+                    changes.isNotEmpty() -> openCorrection(false)
+                    practice.isNotEmpty() -> openCorrection(true)
+                    else -> onOpen(cont.id)
+                }
+            }
         }
         if (sugs.isNotEmpty()) SettingsGroup("加练建议 · 确认后才执行", "答错或忘记时只会生成建议，不会自动建卡或发起请求") {
             sugs.forEachIndexed { i, s -> if (i > 0) GroupDivider()
@@ -154,7 +187,21 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
                     Text(s.questionCount.toString() + " 题 · 约 " + s.estMinutes + " 分钟 · 新增长期卡 " + s.newLongTermCards, style = MaterialTheme.typography.bodySmall, color = c.text2)
                     if (open) Text("依据：" + s.id.substringBefore(":") + " 记录 · " + s.id.substringAfter(":"), style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                        QuietButton("接受") { state.suggestions.confirm(s.id); sugTick++ }
+                        QuietButton("开始加练") {
+                            val id = s.id.substringAfter(":")
+                            if (s.id.startsWith("again:")) {
+                                free = true
+                                reviewing = listOf(id)
+                            } else {
+                                val attempt = state.practiceAttempts.value.lastOrNull { it.questionId == id }
+                                attempt?.articleId?.let { aid ->
+                                    state.openTab = 3
+                                    state.practiceKind = if (attempt.kind.name == "NEW_SENTENCE") "PARAPHRASE" else "READING"
+                                    onOpen(aid)
+                                }
+                            }
+                            state.suggestions.dismiss(s.id); sugTick++
+                        }
                         TextButton({ state.suggestions.dismiss(s.id); sugTick++ }, Modifier.heightIn(min = 48.dp)) { Text("跳过", color = c.text2) }
                     }
                 }
