@@ -117,7 +117,8 @@ class Review26Screens {
         s.book.cards[card.id] = card
         assertEquals("The river bank is green.", s.resolveOccurrence(o))
         assertNull(s.resolveOccurrence(o.copy(surface="green")))
-        val rec = s.rate(card.id, Rating.AGAIN, QueueKind.ARTICLE_NEW, a.id, false, false)!!
+        settle()
+        val rec = kotlinx.coroutines.runBlocking { s.rate(card.id, Rating.AGAIN, QueueKind.ARTICLE_NEW, a.id, false, false) }!!
         val engine = GameEngine(words, GamePresets.campaign(1,words.size))
         val saved = engine.snapshot(SessionMeta())
         s.game.saveSession(saved)
@@ -125,9 +126,9 @@ class Review26Screens {
         s.game.recordResult(SessionMeta("review","闪卡加练"), engine.result())
         assertEquals(saved, s.game.session.value)
         assertEquals(rec.after, s.scheduler.state(card.id))
-        assertTrue(s.undoRate(rec))
+        assertTrue(kotlinx.coroutines.runBlocking { s.undoRate(rec) })
         assertEquals(0, s.events.formalReviewCount())
-        assertFalse(s.undoRate(rec))
+        assertFalse(kotlinx.coroutines.runBlocking { s.undoRate(rec) })
         render(true) { StudyView(s, a, setOf(card.id), 0.dp, listOf(card.id), null, true) {} }
         rule.onNodeWithText("原句挖空").performClick()
         rule.onNodeWithText("The river ____ is green.").assertExists()

@@ -188,7 +188,7 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
     var tagIds by remember { mutableStateOf<Set<String>?>(null) }
     var label by remember { mutableStateOf("") }
     var more by remember { mutableStateOf(false) }
-    val export = rememberTextExport()
+    val export = rememberTextExport(state)
     val space = spaces.firstOrNull { it.id == spaceId }
     if (!isAll && space == null) { LaunchedEffect(spaceId) { onBack() }; return }
     var q by rememberSaveable(spaceId) { mutableStateOf("") }

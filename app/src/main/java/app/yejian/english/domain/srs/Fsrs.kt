@@ -69,6 +69,7 @@ enum class QueueKind { DUE_TODAY, ARTICLE_NEW, ARTICLE_DUE, FREE_PRACTICE }
 
 class ReviewScheduler(var fsrs: Fsrs = Fsrs()) {
     val states = HashMap<String, SrsState>()
+    companion object { const val UNDO_LIMIT = 100 }
     private val history = ArrayDeque<ReviewRecord>()
 
     fun state(id: String) = states[id] ?: SrsState()
@@ -78,12 +79,18 @@ class ReviewScheduler(var fsrs: Fsrs = Fsrs()) {
         if (kind == QueueKind.FREE_PRACTICE) return null
         val before = state(cardId)
         val after = fsrs.review(before, r, now)
-        states[cardId] = after
-        return ReviewRecord(cardId, before, after, r, now).also { history.addLast(it) }
+        return ReviewRecord(cardId, before, after, r, now).also { commit(it) }
+    }
+    internal fun commit(rec: ReviewRecord): ReviewRecord? {
+        states[rec.cardId] = rec.after
+        history.addLast(rec)
+        return if (history.size > UNDO_LIMIT) history.removeFirst() else null
     }
     fun reset() { history.clear(); states.clear() }
+    internal fun canUndo(expected: ReviewRecord) =
+        history.lastOrNull() === expected && states[expected.cardId] == expected.after
     fun undoIfCurrent(expected: ReviewRecord): Boolean {
-        if (history.lastOrNull() !== expected || states[expected.cardId] != expected.after) return false
+        if (!canUndo(expected)) return false
         return undoLast() != null
     }
     fun undoLast(): ReviewRecord? { val rec = history.removeLastOrNull() ?: return null; states[rec.cardId] = rec.before; return rec }

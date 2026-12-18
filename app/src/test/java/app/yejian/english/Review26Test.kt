@@ -21,6 +21,14 @@ class Review26Test {
         assertTrue(s.undoIfCurrent(first))
         assertTrue(s.state("a").isNew)
     }
+    @Test fun boundedUndo() {
+        val s = ReviewScheduler()
+        val first = s.rate("first", Rating.GOOD, 10L, QueueKind.ARTICLE_NEW)!!
+        repeat(ReviewScheduler.UNDO_LIMIT) { s.rate("a",Rating.GOOD,20L+it,QueueKind.ARTICLE_NEW) }
+        repeat(ReviewScheduler.UNDO_LIMIT) { assertNotNull(s.undoLast()) }
+        assertNull(s.undoLast())
+        assertEquals(first.after,s.state("first"))
+    }
     @Test fun oldArticleMetadata() {
         val a = kotlinx.serialization.json.Json.decodeFromString(Article.serializer(), """{"id":"a","title":"old","isDemo":false,"createdAt":0,"versions":[{"versionNo":1,"paragraphs":[]}]}""")
         assertFalse(a.archived || a.favorite)

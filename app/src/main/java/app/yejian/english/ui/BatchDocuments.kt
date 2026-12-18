@@ -1,6 +1,7 @@
 package app.yejian.english.ui
 
 import android.net.Uri
+import androidx.lifecycle.viewModelScope
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -20,14 +21,19 @@ import app.yejian.english.ui.theme.LocalYejian
 import kotlinx.coroutines.*
 
 @Composable
-internal fun rememberTextExport(): (List<Article>) -> Unit {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var pending by remember { mutableStateOf<List<Article>>(emptyList()) }
+internal fun rememberTextExport(state: AppState): (List<Article>) -> Unit {
+    val context = LocalContext.current.applicationContext
+    var pending by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        val copy = pending
+        val ids = pending
         pending = emptyList()
-        if (uri != null && copy.isNotEmpty()) scope.launch {
+        if (uri != null && ids.isNotEmpty()) state.viewModelScope.launch {
+            val articles = state.articles.value.associateBy { it.id }
+            val copy = ids.mapNotNull { articles[it] }
+            if (copy.size != ids.size) {
+                android.widget.Toast.makeText(context,"文章尚未加载或已移除，请重新导出",android.widget.Toast.LENGTH_LONG).show()
+                return@launch
+            }
             val ok = withContext(Dispatchers.IO) { runCatching {
                 requireNotNull(context.contentResolver.openOutputStream(uri,"wt")).bufferedWriter().use { out ->
                     copy.forEach { a -> out.write(a.title + "\n\n" + a.current.fullText + "\n\n") }
@@ -36,7 +42,7 @@ internal fun rememberTextExport(): (List<Article>) -> Unit {
             android.widget.Toast.makeText(context, if (ok) "已导出正文" else "导出失败，请检查保存位置", android.widget.Toast.LENGTH_LONG).show()
         }
     }
-    return { articles -> if (articles.isNotEmpty()) { pending = articles; save.launch("页间文章.txt") } }
+    return { articles -> if (articles.isNotEmpty()) { pending = articles.map { it.id }; save.launch("页间文章.txt") } }
 }
 
 internal fun Article.fingerprint() = DuplicateDetector.fingerprint(current.paragraphs.map { p -> p.segments.joinToString(" ") { it.text } })
@@ -45,11 +51,19 @@ internal fun Article.fingerprint() = DuplicateDetector.fingerprint(current.parag
 internal fun BatchImportDialog(state: AppState, target: String, close: () -> Unit, done: () -> Unit) {
     val scope = rememberCoroutineScope()
     var queue by rememberSaveable { mutableStateOf<List<Uri>>(emptyList()) }
-    val duplicates = remember { mutableStateMapOf<String, Article>() }
+    var duplicateIds by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    val articles by state.articles.collectAsState()
+    val trash by state.trash.collectAsState()
+    val duplicates = remember(duplicateIds,articles,trash) {
+        if (duplicateIds.isEmpty()) emptyList() else {
+            val available = (trash + articles).associateBy { it.id }
+            duplicateIds.mapNotNull { available[it] }
+        }
+    }
     var copying by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
-    val results = remember { mutableStateListOf<String>() }
-    val failed = remember { mutableStateListOf<Uri>() }
+    var results by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    var failed by rememberSaveable { mutableStateOf<List<Uri>>(emptyList()) }
     var count by rememberSaveable { mutableIntStateOf(0) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files ->
         if (files.isNotEmpty()) queue = files.distinct()
@@ -86,18 +100,18 @@ internal fun BatchImportDialog(state: AppState, target: String, close: () -> Uni
                         }
                         val prior = existing[pair.second]
                         if (prior != null) {
-                            duplicates[prior.id] = prior
-                            results.add(name + " · 重复，已跳过 · " + state.spaceName(prior.spaceId))
+                            if (prior.id !in duplicateIds) duplicateIds = duplicateIds + prior.id
+                            results = results + (name + " · 重复，已跳过 · " + state.spaceName(prior.spaceId))
                         } else {
                             val a = state.importDocument(pair.first, target)
                             existing[pair.second] = a
                             count++
-                            results.add(name + " · 已导入")
+                            results = results + (name + " · 已导入")
                         }
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
-                        failed.add(uri)
-                        results.add(name + " · " + (if (e is IllegalStateException) e.message else "读取失败"))
+                        failed = failed + uri
+                        results = results + (name + " · " + (if (e is IllegalStateException) e.message else "读取失败"))
                     }
                     queue = queue.drop(1)
                 }
@@ -111,12 +125,12 @@ internal fun BatchImportDialog(state: AppState, target: String, close: () -> Uni
                 TextButton({ pick.launch(arrayOf("text/plain","application/pdf","application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }, enabled = job == null && queue.isEmpty()) { Text("选择多个文件") }
                 Caption("已导入 $count 篇 · 剩余 " + queue.size + " 份")
                 if (job != null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
-                if (failed.isNotEmpty() && job == null && queue.isEmpty()) TextButton({ queue = failed.toList(); failed.clear(); start() }) { Text("只重试失败项") }
-                if (job == null) duplicates.values.toList().forEach { prior ->
+                if (failed.isNotEmpty() && job == null && queue.isEmpty()) TextButton({ queue = failed.toList(); failed = emptyList(); start() }) { Text("只重试失败项") }
+                if (job == null) duplicates.forEach { prior ->
                     Text(prior.title)
                     if (prior.trashedAt != null) TextButton({
-                        state.recover(setOf(prior.id)); duplicates.remove(prior.id)
-                        results.add(prior.title + " · 已恢复")
+                        state.recover(setOf(prior.id)); duplicateIds = duplicateIds - prior.id
+                        results = results + (prior.title + " · 已恢复")
                     }, enabled = !copying) { Text("从回收站恢复") }
                     TextButton({
                         copying = true
@@ -124,10 +138,10 @@ internal fun BatchImportDialog(state: AppState, target: String, close: () -> Uni
                             try {
                                 val draft = PasteImporter.prepare(prior.current.fullText, prior.title) ?: error("空正文")
                                 state.importDocument(draft, target)
-                                count++; duplicates.remove(prior.id)
-                                results.add(prior.title + " · 已另存")
+                                count++; duplicateIds = duplicateIds - prior.id
+                                results = results + (prior.title + " · 已另存")
                             } catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { results.add(prior.title + " · 另存失败") }
+                            catch (_: Exception) { results = results + (prior.title + " · 另存失败") }
                             finally { copying = false }
                         }
                     }, enabled = !copying) { Text("将已有正文另存一份") }

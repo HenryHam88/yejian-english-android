@@ -491,6 +491,9 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
     var idx by rememberSaveable(kindIdx) { mutableIntStateOf(0) }
     var flipped by rememberSaveable(kindIdx, idx) { mutableStateOf(false) }
     var done by rememberSaveable(kindIdx) { mutableIntStateOf(0) }
+    val reviewScope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var writeError by remember(kindIdx) { mutableStateOf("") }
     val history = remember(kindIdx) { mutableStateListOf<ReviewRecord>() }
     var missed by rememberSaveable(kindIdx) { mutableStateOf(listOf<String>()) }
     var cloze by rememberSaveable { mutableStateOf(false) }
@@ -506,18 +509,28 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
     @Composable fun undoButton() {
         val free = kind == QueueKind.FREE_PRACTICE
         if (idx > 0 && (free || history.isNotEmpty())) TextButton({
-            if (idx > 0 && (free || history.lastOrNull()?.let { state.undoRate(it) } == true)) {
-                if (!free) history.removeAt(history.lastIndex)
-                idx--; done = (done - 1).coerceAtLeast(0); flipped = false
-                missed = missed - queue[idx]
-                if (!free) state.suggestions.dismiss("again:" + queue[idx])
+            if (saving || idx == 0) return@TextButton
+            saving = true
+            reviewScope.launch {
+                try {
+                    writeError = ""
+                    if (!free && history.lastOrNull()?.let { state.undoRate(it) } != true) {
+                        writeError = "撤销失败，排期未改变。请检查存储空间后重试。"
+                        return@launch
+                    }
+                    if (!free) history.removeAt(history.lastIndex)
+                    idx--; done = (done - 1).coerceAtLeast(0); flipped = false
+                    missed = missed - queue[idx]
+                    if (!free) state.suggestions.dismiss("again:" + queue[idx])
+                } finally { saving = false }
             }
         }) { Text(if (free) "返回上一张" else "撤销上一张（恢复排期）") }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = edge).verticalScroll(rememberScrollState())) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 8.dp).horizontalScroll(rememberScrollState())) {
-            if (supplied != null) QuietButton(if (freeOnly) "返回" else "返回今天") { onExit() } else listOf("今天到期", "本文新卡", "本文到期", "自由练习").forEachIndexed { i, l -> YChip(l, kindIdx == i) { kindIdx = i } }
+            if (supplied != null) QuietButton(if (freeOnly) "返回" else "返回今天") { onExit() } else listOf("今天到期", "本文新卡", "本文到期", "自由练习").forEachIndexed { i, l -> YChip(l, kindIdx == i) { if (!saving) kindIdx = i } }
         }
+        if (writeError.isNotBlank()) Warn(writeError)
         if (kind == QueueKind.FREE_PRACTICE) Caption("自由练习不改变排期")
         val id = queue.getOrNull(idx)
         val card = id?.let { state.book.cards[it] }
@@ -590,11 +603,25 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
                     val (soft, ink) = when (ri) { 0 -> c.roseSoft to c.warn; 1 -> c.claySoft to c.clay; 2 -> c.goldSoft to c.brown; else -> c.sageSoft to c.sage }
                     Column(Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(20.dp)).background(soft).border(1.dp, ink.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
                         .clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                            if (queue.getOrNull(idx) != card.id) return@clickable
-                            state.rate(card.id, r, kind, occ?.articleId, card.isDemo, helped = false)?.let { history.add(it) }
-                            if (r == Rating.AGAIN) missed = missed + card.id
-                            if (!card.isDemo && kind != QueueKind.FREE_PRACTICE && r == Rating.AGAIN) state.suggestions.offer(PracticeSuggestion("again:${card.id}", "「${card.point.headword}」本次忘了", 1, 1, 0))
-                            done++; idx++
+                            if (saving || queue.getOrNull(idx) != card.id) return@clickable
+                            saving = true
+                            reviewScope.launch {
+                                try {
+                                    writeError = ""
+                                    if (kind != QueueKind.FREE_PRACTICE) {
+                                        val rec = state.rate(card.id, r, kind, occ?.articleId, card.isDemo, helped = false)
+                                        if (rec == null) {
+                                            writeError = "评分未保存，请检查设备空间后重试。"
+                                            return@launch
+                                        }
+                                        if (history.size >= app.yejian.english.domain.srs.ReviewScheduler.UNDO_LIMIT) history.removeAt(0)
+                                        history.add(rec)
+                                    }
+                                    if (r == Rating.AGAIN) missed = missed + card.id
+                                    if (!card.isDemo && kind != QueueKind.FREE_PRACTICE && r == Rating.AGAIN) state.suggestions.offer(PracticeSuggestion("again:${card.id}", "「${card.point.headword}」本次忘了", 1, 1, 0))
+                                    done++; idx++
+                                } finally { saving = false }
+                            }
                         }.semantics { contentDescription = r.zh + " " + dayLabel }.padding(vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         Text(r.zh, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = c.text)

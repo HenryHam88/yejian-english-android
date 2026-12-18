@@ -506,8 +506,10 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         viewModelScope.launch { repo.putKv("pos:attempt:" + a.id, kotlinx.serialization.json.Json.encodeToString(app.yejian.english.domain.practice.PracticeAttempt.serializer(), a)) } }
     fun statEvents(): List<app.yejian.english.domain.stats.StatEvent> {
         val zone = java.time.ZoneId.systemDefault()
-        val fromLog = events.all().map { e -> val day = java.time.Instant.ofEpochMilli(e.epochMillis).atZone(zone).toLocalDate()
-            val undone = events.all().any { it.undoesEventId == e.eventId }
+        val log = events.all()
+        val undoneIds = log.mapNotNullTo(HashSet()) { it.undoesEventId }
+        val fromLog = log.map { e -> val day = java.time.Instant.ofEpochMilli(e.epochMillis).atZone(zone).toLocalDate()
+            val undone = e.eventId in undoneIds
             when (e.type) {
                 EventType.CARD_REVIEW -> app.yejian.english.domain.stats.StatEvent(e.eventId, app.yejian.english.domain.stats.StatKind.CARD_REVIEW, e.itemKey, day, firstAttempt = e.firstIndependent, helped = e.helped,
                     selfRating = if (e.correct == true) 3 else 1, isDemo = e.isDemo, undone = undone || e.undoesEventId != null, due = true, articleId = e.articleId)
@@ -945,39 +947,58 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         articleLock.withLock { ids.distinct().forEach { id -> book.cards[id]?.let { repo.saveCard(it, scheduler.state(id)) } } }
     }
 
-    fun rate(cardId: String, r: Rating, kind: QueueKind, articleId: String?, isDemo: Boolean, helped: Boolean): ReviewRecord? {
-        val rec = scheduler.rate(cardId, r, System.currentTimeMillis(), kind)
-        if (rec != null) {
-            val id = UUID.randomUUID().toString()
-            reviewEvents[rec] = Triple(id, articleId, isDemo)
-            record(EventType.CARD_REVIEW, cardId, articleId, isDemo, r != Rating.AGAIN, helped = helped, first = rec.before.isNew, idKey = id)
-        }
-        cardsVersion.value++
-        return rec
+    private val reviewEvents = java.util.IdentityHashMap<ReviewRecord, LearningEvent>()
+
+    private suspend fun persistReview(event: LearningEvent, snapshot: SrsState): Boolean {
+        val card = book.cards[event.itemKey] ?: return false
+        return try {
+            db.withTransaction {
+                repo.saveCard(card, snapshot)
+                check(repo.recordEvent(event))
+            }
+            events.record(event)
+            true
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { false }
     }
-    private val reviewEvents = java.util.IdentityHashMap<ReviewRecord, Triple<String,String?,Boolean>>()
-    fun undoRate(rec: ReviewRecord): Boolean {
-        val event = reviewEvents[rec] ?: return false
-        if (!scheduler.undoIfCurrent(rec)) return false
-        reviewEvents.remove(rec)
-        record(EventType.CARD_REVIEW, rec.cardId, event.second, event.third, null, undoes = event.first)
-        cardsVersion.value++
-        return true
-    }
-    fun record(type: EventType, item: String, articleId: String?, isDemo: Boolean, correct: Boolean?, helped: Boolean = false, first: Boolean = false, undoes: String? = null, idKey: String? = null) {
-        val e = LearningEvent(idKey ?: UUID.randomUUID().toString(), type, item, articleId, first, helped, isDemo, System.currentTimeMillis(), ZoneId.systemDefault().id, correct, undoes)
-        if (!events.record(e)) return
-        if (type != EventType.CARD_REVIEW) { viewModelScope.launch { repo.recordEvent(e) }; return }
-        val snapshot = scheduler.state(item)
-        viewModelScope.launch {
-            articleLock.withLock {
-                val card = book.cards[item] ?: return@withLock
-                try {
-                    db.withTransaction { repo.saveCard(card, snapshot); repo.recordEvent(e) }
-                } catch (ex: kotlinx.coroutines.CancellationException) { throw ex }
-                catch (_: Exception) { storageWarning.value = "复习记录未保存，请检查设备空间后重试。" }
+
+    suspend fun rate(cardId: String, r: Rating, kind: QueueKind, articleId: String?, isDemo: Boolean, helped: Boolean): ReviewRecord? {
+        if (kind == QueueKind.FREE_PRACTICE) return null
+        return articleLock.withLock {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                val now = System.currentTimeMillis()
+                val before = scheduler.state(cardId)
+                val rec = ReviewRecord(cardId,before,scheduler.fsrs.review(before,r,now),r,now)
+                val event = LearningEvent(UUID.randomUUID().toString(),EventType.CARD_REVIEW,cardId,articleId,
+                    before.isNew,helped,isDemo,now,ZoneId.systemDefault().id,r != Rating.AGAIN)
+                if (!persistReview(event,rec.after)) return@withContext null
+                scheduler.commit(rec)?.let { reviewEvents.remove(it) }
+                reviewEvents[rec] = event
+                cardsVersion.value++
+                rec
             }
         }
+    }
+
+    suspend fun undoRate(rec: ReviewRecord): Boolean = articleLock.withLock {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            val prior = reviewEvents[rec] ?: return@withContext false
+            if (!scheduler.canUndo(rec)) return@withContext false
+            val undo = prior.copy(eventId=UUID.randomUUID().toString(),undoesEventId=prior.eventId,
+                epochMillis=System.currentTimeMillis(),zoneId=ZoneId.systemDefault().id,
+                correct=null,firstIndependent=false,helped=false)
+            if (!persistReview(undo,rec.before)) return@withContext false
+            scheduler.undoIfCurrent(rec)
+            reviewEvents.remove(rec)
+            cardsVersion.value++
+            true
+        }
+    }
+
+    fun record(type: EventType, item: String, articleId: String?, isDemo: Boolean, correct: Boolean?, helped: Boolean = false, first: Boolean = false, undoes: String? = null, idKey: String? = null) {
+        val e = LearningEvent(idKey ?: UUID.randomUUID().toString(), type, item, articleId, first, helped, isDemo, System.currentTimeMillis(), ZoneId.systemDefault().id, correct, undoes)
+        require(type != EventType.CARD_REVIEW)
+        if (events.record(e)) viewModelScope.launch { repo.recordEvent(e) }
     }
 
     fun saveDraft(k: DraftKey, text: String) { drafts.save(k, text); viewModelScope.launch { repo.saveDraft(kotlinx.serialization.json.Json.encodeToString(DraftKey.serializer(), k), text, k in drafts.completed) } }
