@@ -172,6 +172,31 @@ data: [DONE]
         assertEquals(setOf(a.id,b.id),s.book.cards.getValue("one").occurrences.map { it.articleId }.toSet())
     }
 
+    @Test fun reviewFromTodayAndReadLogAfterRestart() {
+        val s = state()
+        val card = StoredCard("journal",TestPoint("river","n","river"),CardMode.RECOGNIZE,"河流",emptyList(),"test")
+        s.book.cards[card.id] = card
+        render(false) { TodayScreen(s,{},{}) }
+        rule.onNodeWithText("闪卡复习").performClick()
+        rule.onNodeWithText("学习新卡 · 1 张").performClick()
+        rule.onNodeWithText("查看答案").performClick()
+        rule.onNodeWithText("良好").performClick()
+        settle()
+        rule.onNodeWithText("本组下次复习",substring=true).assertExists()
+        rule.onNodeWithText("完成").performClick()
+        settle()
+        rule.onNodeWithText("初学 · 良好",substring=true).assertExists()
+        rule.onNode(isDialog()).captureToImage().asAndroidBitmap().let { bmp ->
+            File("../screenshots/review26-log.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG,100,it) }
+        }
+        rule.onNodeWithText("复习安排").performClick()
+        rule.onNodeWithText("river · 河流").assertExists()
+        val restored = state()
+        val event = restored.events.cardHistory(setOf(card.id)).single()
+        assertEquals("GOOD",event.rating)
+        assertEquals(restored.scheduler.state(card.id).due,event.nextDue)
+    }
+
     @Test fun createRateUndoAndRelearn() {
         val s = state()
         s.online = false
@@ -195,6 +220,7 @@ data: [DONE]
         rule.onNodeWithText("撤销上一张").performClick()
         settle()
         assertTrue(s.scheduler.state(id).isNew)
+        assertTrue(s.events.cardHistory(setOf(id)).none { it.rating != null })
         rule.onNodeWithText("查看答案").performClick()
         rule.onNodeWithText("重来").performClick()
         settle()

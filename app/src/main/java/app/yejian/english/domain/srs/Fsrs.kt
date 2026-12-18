@@ -108,7 +108,7 @@ class ReviewScheduler(var fsrs: Fsrs = Fsrs()) {
     fun queue(kind: QueueKind, cardIds: Collection<String>, articleCardIds: Set<String>, now: Long, endOfDay: Long): List<String> = when (kind) {
         QueueKind.DUE_TODAY -> cardIds.filter { dueForReview(it,now,endOfDay) }.sortedBy { state(it).due }
         QueueKind.ARTICLE_NEW -> cardIds.filter { it in articleCardIds && state(it).isNew }
-        QueueKind.ARTICLE_DUE -> cardIds.filter { it in articleCardIds && !state(it).isNew && (state(it).due ?: 0) <= endOfDay }
+        QueueKind.ARTICLE_DUE -> cardIds.filter { it in articleCardIds && dueForReview(it,now,endOfDay) }
         QueueKind.FREE_PRACTICE -> cardIds.filter { it in articleCardIds }
     }
 }

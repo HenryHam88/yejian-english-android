@@ -107,10 +107,8 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         Text(greeting(), style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.semantics { heading() })
         Text("把今天读完，就是实实在在的进步。", style = MaterialTheme.typography.bodyLarge, color = c.text2, modifier = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(20.dp))
-        if (newIds.isNotEmpty()) QuietButton("学习新卡 · ${newIds.size} 张") {
-            free = false
-            reviewing = newIds
-        }
+        ReviewEntry(state,"到期 ${dueIds.size} 张 · 新卡 ${newIds.size} 张 · 学习日志")
+        Spacer(Modifier.height(12.dp))
         if (real.isEmpty() && dueIds.isNotEmpty()) PrimaryButton("到期复习 · " + dueIds.size + " 张", Modifier.fillMaxWidth()) { reviewing = dueIds }
         if (real.isEmpty() && retry.isNotEmpty()) QuietButton("待改译文 · ${retry.size}") { openCorrection(false) }
         if (real.isEmpty() && practice.isNotEmpty()) QuietButton("待再练 · ${practice.size}") { openCorrection(true) }

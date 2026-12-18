@@ -19,6 +19,8 @@ data class LearningEvent(
     val zoneId: String,
     val correct: Boolean? = null,
     val undoesEventId: String? = null,
+    val rating: String? = null,
+    val nextDue: Long? = null,
 )
 
 class LearningEventLog {
@@ -31,6 +33,9 @@ class LearningEventLog {
         return events.values.filter { it.undoesEventId == null && it.eventId !in undone && !it.isDemo }
     }
     /** 正式统计：排除示例、已撤销事件；同一项首次独立只计一次。 */
+    fun cardHistory(ids: Set<String>): List<LearningEvent> = effective()
+        .filter { it.itemKey in ids && it.type in setOf(EventType.CARD_CREATED,EventType.CARD_REVIEW) }
+        .sortedByDescending { it.epochMillis }
     fun formalReviewCount() = effective().count { it.type == EventType.CARD_REVIEW }
     fun firstIndependentCorrect() = effective().filter { it.firstIndependent && !it.helped && it.correct == true }.distinctBy { it.itemKey }.size
 }

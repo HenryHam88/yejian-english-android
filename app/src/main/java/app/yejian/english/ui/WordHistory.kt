@@ -93,7 +93,12 @@ private fun SenseRow(state: AppState, card: StoredCard, scope: Set<String>?, ope
     val due = s.due?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString() }
     Caption("阅读复习 ${s.reps} 次 · " + (due?.let { "下次 $it" } ?: "新卡"))
     Caption("拼写 · 正确 ${spell?.correct ?: 0} 次，错误 ${spell?.wrong ?: 0} 次")
-    TextButton(practice) { Text("自由练习") }
+    var log by rememberSaveable(card.id) { mutableStateOf(false) }
+    Row {
+        TextButton(practice) { Text("自由练习") }
+        TextButton({ log=true }) { Text("单卡日志") }
+    }
+    if (log) ReviewHome(state,card.id) { log=false }
     val origins = card.occurrences.filter { (scope == null || it.articleId in scope) && state.resolveOccurrence(it) != null }
     if (origins.isEmpty()) Caption("暂无可查看的原句")
     origins.forEach { o ->

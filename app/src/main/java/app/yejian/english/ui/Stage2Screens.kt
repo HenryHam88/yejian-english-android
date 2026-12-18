@@ -242,6 +242,7 @@ fun BanksScreen(state: AppState) {
             withStyle(SpanStyle(color = c.clay)) { append("≠") }; append("  掌握")
         }, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif, letterSpacing = 2.sp), color = c.text2,
             textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp))
+        ReviewEntry(state)
         TextButton({ history = true }) { Text("查我的卡片、义项和原句") }
         OutlinedTextField(bq, { bq = it }, Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 56.dp),
             placeholder = { Text("检索词库名称") }, singleLine = true, shape = RoundedCornerShape(28.dp), colors = bankFieldColors(),

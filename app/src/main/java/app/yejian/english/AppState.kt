@@ -512,7 +512,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             val undone = e.eventId in undoneIds
             when (e.type) {
                 EventType.CARD_REVIEW -> app.yejian.english.domain.stats.StatEvent(e.eventId, app.yejian.english.domain.stats.StatKind.CARD_REVIEW, e.itemKey, day, firstAttempt = e.firstIndependent, helped = e.helped,
-                    selfRating = if (e.correct == true) 3 else 1, isDemo = e.isDemo, undone = undone || e.undoesEventId != null, due = true, articleId = e.articleId)
+                    selfRating = Rating.entries.find { it.name == e.rating }?.v ?: (if (e.correct == true) 3 else 1), isDemo = e.isDemo, undone = undone || e.undoesEventId != null, due = true, articleId = e.articleId)
                 EventType.TRANSLATION_SUBMIT -> app.yejian.english.domain.stats.StatEvent(e.eventId, app.yejian.english.domain.stats.StatKind.FIRST_DRAFT, e.itemKey, day, correct = e.correct, granularity = "SENTENCE", isDemo = e.isDemo, articleId = e.articleId)
                 else -> null
             } }.filterNotNull()
@@ -970,7 +970,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                 val before = scheduler.state(cardId)
                 val rec = ReviewRecord(cardId,before,scheduler.fsrs.review(before,r,now),r,now)
                 val event = LearningEvent(UUID.randomUUID().toString(),EventType.CARD_REVIEW,cardId,articleId,
-                    before.isNew,helped,isDemo,now,ZoneId.systemDefault().id,r != Rating.AGAIN)
+                    before.isNew,helped,isDemo,now,ZoneId.systemDefault().id,r != Rating.AGAIN,
+                    rating=r.name,nextDue=rec.after.due)
                 if (!persistReview(event,rec.after)) return@withContext null
                 scheduler.commit(rec)?.let { reviewEvents.remove(it) }
                 reviewEvents[rec] = event
@@ -986,7 +987,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             if (!scheduler.canUndo(rec)) return@withContext false
             val undo = prior.copy(eventId=UUID.randomUUID().toString(),undoesEventId=prior.eventId,
                 epochMillis=System.currentTimeMillis(),zoneId=ZoneId.systemDefault().id,
-                correct=null,firstIndependent=false,helped=false)
+                correct=null,firstIndependent=false,helped=false,rating=null,nextDue=null)
             if (!persistReview(undo,rec.before)) return@withContext false
             scheduler.undoIfCurrent(rec)
             reviewEvents.remove(rec)

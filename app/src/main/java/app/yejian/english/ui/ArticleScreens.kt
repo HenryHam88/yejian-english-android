@@ -432,6 +432,7 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f),contentPadding = PaddingValues(horizontal = edge, vertical = 12.dp)) {
             item {
+                if (!article.isDemo) ReviewEntry(state)
                 LabelWithHelp("本文卡片 ${articleCardIds.size} 张", "同一考点（词 + 词性 + 义项）在所有文章中只建一张卡，新文章里再遇到会自动「复用」并追加出处；复习进度全局共享。")
                 if (articleCardIds.isNotEmpty()) PrimaryButton("开始学习（${articleCardIds.size} 张）", Modifier.fillMaxWidth().padding(vertical = 8.dp)) { studying = true }
                 SectionTitle("候选词 · ${vis.size} / ${cands.size}")
@@ -556,6 +557,8 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
     var saving by remember { mutableStateOf(false) }
     var writeError by remember(kindIdx) { mutableStateOf("") }
     val history = remember(kindIdx) { mutableStateListOf<ReviewRecord>() }
+    var showLog by rememberSaveable { mutableStateOf(false) }
+    if (showLog) ReviewHome(state) { showLog=false }
     var missed by rememberSaveable(kindIdx) { mutableStateOf(listOf<String>()) }
     var cloze by rememberSaveable { mutableStateOf(false) }
     var picture by rememberSaveable { mutableStateOf(false) }
@@ -589,7 +592,7 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
     }
     Column(Modifier.fillMaxSize().padding(horizontal = edge)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 8.dp).horizontalScroll(rememberScrollState())) {
-            if (supplied != null) QuietButton(if (freeOnly) "返回" else if (article != null) "返回候选" else "返回今天") { onExit() } else listOf("今天到期", "本文新卡", "本文到期", "自由练习").forEachIndexed { i, l -> YChip(l, kindIdx == i) { if (!saving) kindIdx = i } }
+            if (supplied != null) QuietButton(if (freeOnly) "返回" else if (article != null) "返回候选" else "返回") { onExit() } else listOf("今天到期", "本文新卡", "本文到期", "自由练习").forEachIndexed { i, l -> YChip(l, kindIdx == i) { if (!saving) kindIdx = i } }
         }
         if (writeError.isNotBlank()) Warn(writeError)
         if (kind == QueueKind.FREE_PRACTICE) Caption("自由练习不改变排期")
@@ -599,7 +602,13 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 YCard(emphasized = true) {
                     Text(if (queue.isEmpty()) "当前没有待学卡片" else "这一组完成了", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = c.text)
-                    Caption("本次完成 $done 张", Modifier.padding(top = 4.dp))
+                    Caption("本次完成 $done 张 · 重来 ${missed.size} 张", Modifier.padding(top = 4.dp))
+                    if (kind != QueueKind.FREE_PRACTICE && done > 0) {
+                        val next = queue.take(idx).mapNotNull { state.scheduler.state(it).due }.minOrNull()
+                        if (next != null) Caption("本组下次复习 " + reviewTime(next))
+                        if (article?.isDemo != true) TextButton({ showLog=true }) { Text("查看学习日志") }
+                        else Caption("示例不计入正式学习日志")
+                    }
                 }
                 if (missed.isNotEmpty() && !freeOnly) {
                     Caption("本轮忘记 ${missed.size} 张 · 加练不改变复习排期")
@@ -625,7 +634,8 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
         val seg = occ?.let(state::resolveOccurrence)
         val faces = remember(card.id, seg, state.dictReady.collectAsState().value) { CardFaceBuilder.build(
             card.copy(occurrences = listOfNotNull(occ) + sources.filter { it != occ }), seg, state.dict, state.dict.full, state.banks.examTags(card.point.headword)) }
-        val scroll = key(kindIdx,idx,flipped) { rememberScrollState() }
+        val scroll = rememberScrollState()
+        LaunchedEffect(kindIdx,idx,flipped) { scroll.scrollTo(0) }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (card.mode != CardMode.SPELL) YChip("原句挖空", cloze) { cloze = !cloze }
