@@ -56,10 +56,14 @@ internal class StudyLog(
     val drafts = mutableStateMapOf<StudySource,String>()
     val errors = mutableStateMapOf<StudySource,String>()
     val partial = mutableStateMapOf<StudySource,String>()
-    fun latest(base: StudySource): StudySource =
+    private val opened = mutableMapOf<StudySource,StudySource>()
+    fun markOpened(source: StudySource) { opened[source.base()] = source }
+    fun latest(base: StudySource): StudySource = opened[base.base()] ?:
         (threads.keys + pending.keys + drafts.keys).filter { it.base() == base.base() }
             .maxByOrNull { if (it in pending || !drafts[it].isNullOrBlank()) Long.MAX_VALUE else threads[it]?.lastOrNull()?.time ?: 0 } ?: base
-    fun stop(source: StudySource) { jobs[source]?.cancel() }
+    fun stop(source: StudySource) {
+        jobs[source]?.cancel()
+    }
     fun rename(source: StudySource, name: String) {
         if (name.isBlank() || source in pending) return
         val turns = threads[source] ?: return
@@ -81,7 +85,7 @@ internal class StudyLog(
     private val jobs = mutableMapOf<StudySource,Job>()
     private var epoch = 0
     fun reset() {
-        epoch++; partial.clear()
+        epoch++; partial.clear(); opened.clear()
         jobs.values.toList().forEach { it.cancel() }
         jobs.clear(); threads.clear(); pending.clear(); drafts.clear(); errors.clear()
     }
@@ -92,6 +96,7 @@ internal class StudyLog(
         threads.putAll(decoded.mapValues { (_,items) -> items.sortedBy { it.time } })
     }
     fun forgetArticle(id: String) {
+        opened.keys.removeAll { it.articleId == id }
         (threads.keys + pending.keys + drafts.keys + errors.keys).filter { it.articleId == id }.forEach {
             jobs.remove(it)?.cancel(); partial.remove(it); threads.remove(it); drafts.remove(it); errors.remove(it); pending.remove(it)
         }
@@ -106,6 +111,7 @@ internal class StudyLog(
                 lock.withLock {
                     if (generation != epoch) return@withLock
                     remove(turns)
+                    if (opened[source.base()] == source) opened.remove(source.base())
                     threads.remove(source); drafts.remove(source); errors.remove(source)
                 }
             } catch (e: CancellationException) { throw e }
@@ -129,11 +135,11 @@ internal class StudyLog(
             try {
                 val reply = when {
                     request != null -> request(payload)
-                    !stream || translation -> app.yejian.english.ui.askText(state,payload)
+                    translation -> app.yejian.english.ui.askText(state,payload)
                     else -> {
                         val m = withContext(app.yejian.english.ai.AiDispatch.io) { state.gameTextModel() } ?: error("未配置")
                         val job = coroutineContext.job
-                        studyStream(m,payload) { text ->
+                        studyStream(m,payload,stream) { text ->
                             scope.launch { if (jobs[source] === job && job.isActive) partial[source] = text }
                         }
                     }
@@ -142,6 +148,7 @@ internal class StudyLog(
                 val turn = StudyTurn(source, question.trim(), reply, model, translation)
                 lock.withLock {
                     if (generation != epoch || !source.validIn(state.article(source.articleId))) return@withLock
+                    jobs.remove(source)
                     threads[source] = old + turn
                     answered = true
                     if (!translation && drafts[source]?.trim() == question.trim()) drafts.remove(source)

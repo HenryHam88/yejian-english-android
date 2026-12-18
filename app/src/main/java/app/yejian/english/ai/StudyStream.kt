@@ -31,10 +31,10 @@ internal fun readChat(lines: Sequence<String>, update: (String) -> Unit): String
     return result.toString()
 }
 
-internal suspend fun studyStream(m: CheckModel, messages: JsonArray, update: (String) -> Unit): String =
+internal suspend fun studyStream(m: CheckModel, messages: JsonArray, stream: Boolean, update: (String) -> Unit): String =
     ModelGates.run(m.gateKey,m.concurrency,RetryPolicy(maxRetries = 0)) {
         val t = m.target
-        val body = ChatRequest.body(t.model,messages,t.kind,t.level,stream = true)
+        val body = ChatRequest.body(t.model,messages,t.kind,t.level,stream = stream)
         val req = Request.Builder().url(ChatRequest.url(t.baseUrl))
             .post(body.toString().toRequestBody("application/json".toMediaType()))
         if (t.key.isNotBlank()) req.header("Authorization","Bearer " + t.key.trim())
@@ -48,7 +48,7 @@ internal suspend fun studyStream(m: CheckModel, messages: JsonArray, update: (St
                         response.use { r ->
                             check(r.isSuccessful)
                             val src = r.body.source()
-                            if (r.header("Content-Type").orEmpty().contains("application/json",true) || src.peek().rangeEquals(0, okio.ByteString.of(123.toByte()))) {
+                            if (!stream || r.header("Content-Type").orEmpty().contains("application/json",true) || src.peek().rangeEquals(0, okio.ByteString.of(123.toByte()))) {
                                 Json.parseToJsonElement(r.body.string()).jsonObject.getValue("choices").jsonArray.first()
                                     .jsonObject.getValue("message").jsonObject.getValue("content").jsonPrimitive.contentOrNull!!
                             } else readChat(generateSequence { src.readUtf8Line() },update)

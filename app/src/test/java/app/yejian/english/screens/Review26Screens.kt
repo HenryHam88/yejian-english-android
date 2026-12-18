@@ -109,6 +109,38 @@ class Review26Screens {
         render(false) { ArticleScreen(s, a) {} }
         save("review26-reader.png")
     }
+    @Test fun failedReviewAndUndoDoNotAdvance() {
+        val s = state()
+        val card = StoredCard("rollback", TestPoint("bank","n","river"), CardMode.RECOGNIZE,"河岸",emptyList(),"test")
+        s.book.cards[card.id] = card
+        val f = AppState::class.java.getDeclaredField("db").apply { isAccessible = true }
+        val db = f.get(s) as app.yejian.english.data.db.YejianDb
+        val sql = db.openHelper.writableDatabase
+        fun failWrites() = sql.execSQL("CREATE TRIGGER reject_review BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'write failed'); END")
+        fun allowWrites() = sql.execSQL("DROP TRIGGER reject_review")
+        fun rate() = kotlinx.coroutines.runBlocking { s.rate(card.id,Rating.GOOD,QueueKind.ARTICLE_NEW,null,false,false) }
+        val before = s.scheduler.state(card.id)
+        val count = s.events.formalReviewCount()
+        failWrites()
+        try {
+            assertNull(rate())
+            assertEquals(before,s.scheduler.state(card.id))
+            assertEquals(count,s.events.formalReviewCount())
+            assertFalse(kotlinx.coroutines.runBlocking { db.dao().cards() }.any { it.id == card.id })
+        } finally { allowWrites() }
+        val rec = requireNotNull(rate())
+        val saved = kotlinx.coroutines.runBlocking { db.dao().cards() }
+        failWrites()
+        try {
+            assertFalse(kotlinx.coroutines.runBlocking { s.undoRate(rec) })
+            assertEquals(rec.after,s.scheduler.state(card.id))
+            assertEquals(count + 1,s.events.formalReviewCount())
+            assertEquals(saved,kotlinx.coroutines.runBlocking { db.dao().cards() })
+        } finally { allowWrites() }
+        assertTrue(kotlinx.coroutines.runBlocking { s.undoRate(rec) })
+        assertEquals(before,s.scheduler.state(card.id))
+    }
+
     @Test fun reviewAndSpellingStaySeparate() {
         val s = state()
         val a = article(s, "River")

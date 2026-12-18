@@ -3,6 +3,7 @@ package app.yejian.english.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -57,6 +58,7 @@ internal fun StudyWindow(state: AppState, initial: StudySource? = null, articleI
         else close()
     }
     val source = current?.takeUnless { showIndex }
+    LaunchedEffect(source) { source?.let { log.markOpened(it) } }
     val article = articles.firstOrNull { it.id == source?.articleId }
     Dialog(::back,properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         BackHandler { back() }
@@ -149,6 +151,19 @@ private fun ColumnScope.Conversation(state: AppState, source: StudySource, compa
     val pending = log.pending[source]
     val draft = log.drafts[source].orEmpty()
     val list = rememberLazyListState()
+    val streaming = log.partial[source]
+    var following by remember { mutableStateOf(true) }
+    LaunchedEffect(list) {
+        snapshotFlow { list.isScrollInProgress to list.canScrollForward }.collect { (moving,more) ->
+            if (moving) following = !more
+        }
+    }
+    LaunchedEffect(streaming) {
+        if (!streaming.isNullOrEmpty() && following && !list.isScrollInProgress) {
+            withFrameNanos { }
+            list.scrollBy(100000f)
+        }
+    }
     var context by rememberSaveable { mutableStateOf(true) }
     val model = state.aiBook.resolved(app.yejian.english.ai.config.AiUse.TEXT).model
     val hasContext = turns.any { !it.translation }
@@ -162,7 +177,7 @@ private fun ColumnScope.Conversation(state: AppState, source: StudySource, compa
         log.send(source,q,context,regenerate=regenerate,stream=stream)
     }
     LaunchedEffect(turns.size, pending) {
-        if (pending != null) list.scrollToItem(turns.size+1)
+        if (pending != null) { following = true; list.scrollToItem(turns.size+1) }
         else if (turns.size > 1) list.scrollToItem(turns.size)
         else list.scrollToItem(0)
     }
@@ -196,12 +211,13 @@ private fun ColumnScope.Conversation(state: AppState, source: StudySource, compa
         if (pending != null) item {
             UserQuestion(pending)
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical=12.dp))
-            log.partial[source]?.let { StudyAnswer(it) }
+            streaming?.let { StudyAnswer(it) }
 
         }
     }
     HorizontalDivider(color=c.line)
     Column(Modifier.padding(horizontal=14.dp,vertical=6.dp)) {
+        if (turns.isEmpty() && !state.gameTextConfigured() && log.errors[source] == null) Caption("请先在设置中配置通用文本模型。")
         log.errors[source]?.let { Text(it,color=c.danger,style=MaterialTheme.typography.bodySmall) }
         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment = Alignment.CenterVertically) {
             Checkbox(stream,{stream=it},enabled=pending == null)
@@ -211,9 +227,10 @@ private fun ColumnScope.Conversation(state: AppState, source: StudySource, compa
         }
         Row(verticalAlignment=Alignment.Bottom) {
             OutlinedTextField(draft,{ log.drafts[source]=it },Modifier.weight(1f),enabled=pending==null,shape=RoundedCornerShape(22.dp),
-                placeholder={Text(if (source.help && turns.isEmpty()) "你想了解什么？" else if (turns.isEmpty()) "问问这句话…" else "继续追问…")},maxLines=if (compact) 1 else 4,colors=yFieldColors())
+                label=if (source.help) { { Text("你想了解什么？") } } else null,
+                placeholder={ if (!source.help) Text(if (turns.isEmpty()) "问问这句话…" else "继续追问…") },maxLines=if (compact) 1 else 4,colors=yFieldColors())
             Spacer(Modifier.width(8.dp))
-            if (pending != null) TextButton({log.stop(source)}) { Text("停止生成") }
+            if (pending != null) TextButton({log.stop(source)},enabled = pending != "正在保存" && pending != "正在删除") { Text("停止生成") }
             else if (source.help) TextButton({send(draft)}, enabled=draft.isNotBlank() && state.gameTextConfigured()) { Text("发送问题") }
             else FilledIconButton({send(draft)},Modifier.padding(bottom=4.dp).size(48.dp),enabled=draft.isNotBlank() && pending==null,
                 colors=IconButtonDefaults.filledIconButtonColors(containerColor=c.hero,contentColor=c.onHero)) {
