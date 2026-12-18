@@ -109,6 +109,69 @@ class Review26Screens {
         render(false) { ArticleScreen(s, a) {} }
         save("review26-reader.png")
     }
+    @Test fun thinkingMenuChangesTheOutgoingRequest() {
+        val s = state()
+        val server = mockwebserver3.MockWebServer()
+        server.start()
+        try {
+            val p = s.aiBook.addPreset(ProviderPreset.of("deepseek"),baseUrl=server.url("/v1").toString())
+            s.aiBook.setAssignment(AiUse.TEXT,ModelChoice(p.id,"deepseek-flash"))
+            val a = article(s,"Reading")
+            val seg = a.current.segments.first()
+            val src = StudySource(a.id,a.current.versionNo,seg.id,seg.text)
+            server.enqueue(mockwebserver3.MockResponse.Builder().addHeader("Content-Type","text/event-stream")
+                .body("""data: {"choices":[{"delta":{"content":"河岸"}}]}
+
+data: [DONE]
+
+""").build())
+            render(false) { StudyWindow(s,src,a.id) {} }
+            rule.onNodeWithText("流式输出").assertDoesNotExist()
+            rule.onNodeWithContentDescription("调整思考程度").performClick()
+            rule.onNodeWithText("较低").performClick()
+            rule.onNodeWithText("思考 · 较低").assertExists()
+            rule.onNodeWithText("讲解整句").performClick()
+            settle(1200)
+            assertEquals(1,server.requestCount)
+            val req = server.takeRequest()
+            val raw = req.body!!.utf8()
+            assertTrue(raw.contains("\"reasoning_effort\":\"low\""))
+            assertTrue(raw.contains("\"stream\":true"))
+            assertNull(s.aiBook.reasoningOf(AiUse.TEXT))
+            rule.onNodeWithText("河岸").assertExists()
+            rule.onNode(isDialog()).captureToImage().asAndroidBitmap().let { bmp ->
+                File("../screenshots/review26-thinking.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG,100,it) }
+            }
+        } finally { server.close() }
+    }
+
+    @Test fun sameWordAcrossArticlesAndDifferentSenses() {
+        val s = state()
+        s.online = false
+        val a = article(s,"A")
+        val b = article(s,"B")
+        val first = a.current.segments.first()
+        val second = b.current.segments.first()
+        val point = TestPoint("bank","n","river")
+        val one = StoredCard("one",point,CardMode.RECOGNIZE,"河岸",listOf(Occurrence(a.id,SpanAnchor(first.id,10,14,1),"bank")),"b")
+        s.book.cards[one.id] = one
+        val source = Occurrence(b.id,SpanAnchor(second.id,10,14,1),"bank")
+        val next = Candidate(point,"河岸",listOf(source),false)
+        val plan = s.book.plan(listOf(next,next.copy(point=point.copy(senseId="money"),senseZh="银行")),CardMode.RECOGNIZE)
+        var open by androidx.compose.runtime.mutableStateOf(true)
+        render(false) {
+            if (open) CardConfirmation(s,plan,false,{ open = false }) {
+                s.commitCards("two",it,CardMode.RECOGNIZE,false)
+                open = false
+            }
+        }
+        rule.onNodeWithText("新建 1 张 · 复用 1 张").assertExists()
+        rule.onNodeWithText("制卡").performClick()
+        settle()
+        assertEquals(2,s.book.cards.values.count { it.point.headword == "bank" })
+        assertEquals(setOf(a.id,b.id),s.book.cards.getValue("one").occurrences.map { it.articleId }.toSet())
+    }
+
     @Test fun createRateUndoAndRelearn() {
         val s = state()
         s.online = false
@@ -116,10 +179,11 @@ class Review26Screens {
         render(false) { CardsTab(s,a,0.dp) }
         settle()
         rule.onNodeWithText("全选当前").performScrollTo().performClick()
-        rule.onNodeWithText("制卡（已选 1）").performScrollTo().performClick()
+        save("review26-card-selection.png")
+        rule.onNodeWithText("制卡（已选 1）").assertIsDisplayed().performClick()
         rule.onNodeWithText("制卡").performClick()
         settle()
-        rule.onNodeWithText("学习本批新卡 · 1 张").performScrollTo().performClick()
+        rule.onNodeWithText("学习本批新卡 · 1 张").assertIsDisplayed().performClick()
         rule.onNodeWithText("查看答案").assertIsDisplayed().performClick()
         rule.onNodeWithText("工会").assertIsDisplayed()
         save("review26-review-front-to-answer.png")
