@@ -123,7 +123,7 @@ private fun AppRootContent(state: AppState) {
                         var spaces by rememberSaveable { mutableStateOf(false) }
                         if (spaces) {
                             BackHandler { spaces = false }
-                            ShelfHome(state, onImport = importInbox, onOpenSpace = { openSpace = it }, onOpen = { openArticle = it })
+                            ShelfHome(state, returnToLibrary = { spaces = false }, onImport = importInbox, onOpenSpace = { openSpace = it }, onOpen = { openArticle = it })
                         } else SpaceDetailScreen(state, app.yejian.english.domain.space.ALL_SPACES,
                             onBack = { top = Top.TODAY }, onImport = { importInbox() },
                             onOpen = { openArticle = it }, manageSpaces = { spaces = true })

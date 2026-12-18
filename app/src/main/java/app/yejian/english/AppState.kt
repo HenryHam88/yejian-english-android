@@ -383,10 +383,10 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val trash = MutableStateFlow<List<Article>>(emptyList())
     val storageWarning = MutableStateFlow<String?>(null)
     private val articleLock = kotlinx.coroutines.sync.Mutex()
-    private fun commitArticles(block: suspend () -> Unit) {
+    private fun commitArticles(after: () -> Unit = {}, block: suspend () -> Unit) {
         viewModelScope.launch {
             articleLock.withLock {
-                try { db.withTransaction { block() } }
+                try { db.withTransaction { block() }; after() }
                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (_: Exception) {
                     val saved = repo.loadArticles()
@@ -413,13 +413,16 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val keys = drafts.drafts.keys.filter { it.articleId == id }
         val cards = book.cards.values.filter { c -> c.occurrences.any { it.articleId == id } }
             .map { c -> c.copy(occurrences = c.occurrences.filterNot { it.articleId == id }) }
-        cards.forEach { book.cards[it.id] = it }
-        cardsVersion.value++
-        keys.forEach { drafts.drafts.remove(it); drafts.completed.remove(it) }
-        readProgress.value -= id
-        readerPositions.keys.removeAll { it.startsWith(id + ":") }
-        translations.value = translations.value.filterKeys { !it.startsWith(id + ":") }
-        commitArticles {
+        commitArticles(after = {
+            cards.forEach { saved ->
+                book.cards[saved.id]?.let { current -> book.cards[saved.id] = current.copy(occurrences = current.occurrences.filterNot { it.articleId == id }) }
+            }
+            cardsVersion.value++
+            keys.forEach { drafts.drafts.remove(it); drafts.completed.remove(it) }
+            readProgress.value -= id
+            readerPositions.keys.removeAll { it.startsWith(id + ":") }
+            translations.value = translations.value.filterKeys { !it.startsWith(id + ":") }
+        }) {
             repo.deleteArticle(id)
             keys.forEach { db.dao().deleteDraftKey(kotlinx.serialization.json.Json.encodeToString(DraftKey.serializer(), it)) }
             cards.forEach { repo.saveCard(it, scheduler.state(it.id)) }
@@ -436,6 +439,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun deleteArticles(ids: Set<String>): Int {
         val now = System.currentTimeMillis()
         val gone = articles.value.filter { it.id in ids }.map { it.copy(trashedAt = now) }
+        gone.forEach { stopSenseBatch(it); translationJobs[translationKey(it)]?.cancel() }
         articles.value = articles.value.filterNot { it.id in ids }
         trash.value = gone + trash.value
         if (lastOpened.value in ids) lastOpened.value = null
@@ -602,6 +606,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val translateError = MutableStateFlow<Map<String, String>>(emptyMap())
     val showTranslation = MutableStateFlow<Set<String>>(emptySet())
     fun translationKey(a: Article) = a.id + ":" + a.current.versionNo
+    private val translationJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
     var paragraphTranslator: (suspend (String) -> String)? = null
     /** 开始 / 继续翻译整篇；没配置 AI 模型时返回 false（界面提示去设置）。已缓存的段落不再请求。 */
     fun translateArticle(a: Article): Boolean {
@@ -610,13 +615,18 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val paras = a.current.paragraphs.map { p -> p.segments.joinToString(" ") { it.text } }
         showTranslation.value = showTranslation.value + k; translateError.value = translateError.value - k
         translating.value = translating.value + (k to (0 to paras.size))
-        viewModelScope.launch {
+        translationJobs[k] = viewModelScope.launch {
+            try {
             val out = app.yejian.english.ai.ArticleTranslation.run(paras, translations.value[k], tr, onParagraph = { list, done ->
                 translations.value = translations.value + (k to list); translating.value = translating.value + (k to (done to paras.size)) },
                 concurrency = aiBook.concurrencyFor(app.yejian.english.ai.config.AiUse.TEXT))
-            translating.value = translating.value - k
+            if (article(a.id)?.current?.versionNo != a.current.versionNo) return@launch
             if (out.failures > 0) translateError.value = translateError.value + (k to ("有 " + out.failures + " 段没翻译成功：" + out.lastError + "。再点一次只补翻失败的段落。"))
             repo.putKv("trans:$k", kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), out.list.map { it ?: "" }))
+            } finally {
+                translating.value = translating.value - k
+                translationJobs.remove(k)
+            }
         }
         return true
     }
@@ -784,10 +794,16 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     suspend fun loadAll() {
         spaceBook.load(repo.loadSpaces()); spaceBook.ensureDefault(System.currentTimeMillis())?.let { repo.saveSpace(it) }
         spaceBook.migrateDefaultName(System.currentTimeMillis())?.let { repo.saveSpace(it) } // 收件箱 → 默认书架（id 不变）
+        translationJobs.values.toList().forEach { it.cancel() }
+        senseJobs.values.toList().forEach { it.cancel() }
+        showTranslation.value = emptySet()
+        translateError.value = emptyMap()
+        targetDraft = null; openRetry = false; practiceKind = null
         val rawArticles = repo.loadArticles()
+        val priorSpaces = rawArticles.associate { it.id to it.spaceId }
         trash.value = rawArticles.filter { it.trashedAt != null }
         articles.value = spaceBook.sanitize(rawArticles.filter { it.trashedAt == null })
-        articles.value.filter { a -> rawArticles.first { it.id == a.id }.spaceId != a.spaceId }.forEach { repo.saveArticle(it) }
+        articles.value.filter { a -> priorSpaces[a.id] != a.spaceId }.forEach { repo.saveArticle(it) }
         wordBook.load(repo.loadWords())
         val cs = repo.loadCards()
         scheduler.reset(); reviewEvents.clear(); drafts.drafts.clear(); drafts.completed.clear()
@@ -888,7 +904,16 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val a = ArticleFactory.create("demo", DemoArticle.TITLE, DemoArticle.PARAGRAPHS, true, System.currentTimeMillis())
         articles.value = articles.value + a; commitArticles { repo.saveArticle(a) }; a
     }
-    fun updateArticle(a: Article) { if (article(a.id) == null) return; articles.value = articles.value.map { if (it.id == a.id) a else it }; commitArticles { repo.saveArticle(a) } }
+    fun updateArticle(a: Article) {
+        val prior = article(a.id) ?: return
+        val changed = prior.current.versionNo != a.current.versionNo
+        if (changed) readProgress.value -= a.id
+        articles.value = articles.value.map { if (it.id == a.id) a else it }
+        commitArticles {
+            repo.saveArticle(a)
+            if (changed) db.dao().removeEntry("pos:read:" + a.id)
+        }
+    }
 
     fun commitCards(batchId: String, plan: DedupPlan, mode: CardMode, isDemo: Boolean): BatchResult {
         val r = book.commit(batchId, plan, mode)
@@ -902,14 +927,15 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         viewModelScope.launch { r.created.forEach { repo.deleteCard(it) } }
         persistCards(r.reusedLinks.map { it.first }); cardsVersion.value++
     }
-    private fun persistCards(ids: Collection<String>) = viewModelScope.launch { ids.distinct().forEach { id -> book.cards[id]?.let { repo.saveCard(it, scheduler.state(id)) } } }
+    private fun persistCards(ids: Collection<String>) = viewModelScope.launch {
+        articleLock.withLock { ids.distinct().forEach { id -> book.cards[id]?.let { repo.saveCard(it, scheduler.state(id)) } } }
+    }
 
     fun rate(cardId: String, r: Rating, kind: QueueKind, articleId: String?, isDemo: Boolean, helped: Boolean): ReviewRecord? {
         val rec = scheduler.rate(cardId, r, System.currentTimeMillis(), kind)
         if (rec != null) {
             val id = UUID.randomUUID().toString()
             reviewEvents[rec] = Triple(id, articleId, isDemo)
-            persistCards(listOf(cardId))
             record(EventType.CARD_REVIEW, cardId, articleId, isDemo, r != Rating.AGAIN, helped = helped, first = rec.before.isNew, idKey = id)
         }
         cardsVersion.value++
@@ -920,14 +946,24 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val event = reviewEvents[rec] ?: return false
         if (!scheduler.undoIfCurrent(rec)) return false
         reviewEvents.remove(rec)
-        persistCards(listOf(rec.cardId))
         record(EventType.CARD_REVIEW, rec.cardId, event.second, event.third, null, undoes = event.first)
         cardsVersion.value++
         return true
     }
     fun record(type: EventType, item: String, articleId: String?, isDemo: Boolean, correct: Boolean?, helped: Boolean = false, first: Boolean = false, undoes: String? = null, idKey: String? = null) {
         val e = LearningEvent(idKey ?: UUID.randomUUID().toString(), type, item, articleId, first, helped, isDemo, System.currentTimeMillis(), ZoneId.systemDefault().id, correct, undoes)
-        if (events.record(e)) { viewModelScope.launch { repo.recordEvent(e) } }
+        if (!events.record(e)) return
+        if (type != EventType.CARD_REVIEW) { viewModelScope.launch { repo.recordEvent(e) }; return }
+        val snapshot = scheduler.state(item)
+        viewModelScope.launch {
+            articleLock.withLock {
+                val card = book.cards[item] ?: return@withLock
+                try {
+                    db.withTransaction { repo.saveCard(card, snapshot); repo.recordEvent(e) }
+                } catch (ex: kotlinx.coroutines.CancellationException) { throw ex }
+                catch (_: Exception) { storageWarning.value = "复习记录未保存，请检查设备空间后重试。" }
+            }
+        }
     }
 
     fun saveDraft(k: DraftKey, text: String) { drafts.save(k, text); viewModelScope.launch { repo.saveDraft(kotlinx.serialization.json.Json.encodeToString(DraftKey.serializer(), k), text, k in drafts.completed) } }

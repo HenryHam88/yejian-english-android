@@ -55,13 +55,12 @@ private fun statusLabel(s: ReadingStatus) = if (s == ReadingStatus.COMPLETED) "�
 
 // ———————————— 第一层：空间书架 ————————————
 @Composable
-fun ShelfHome(state: AppState, onImport: () -> Unit, onOpenSpace: (String) -> Unit, onOpen: (String) -> Unit) {
+fun ShelfHome(state: AppState, onImport: () -> Unit, onOpenSpace: (String) -> Unit, onOpen: (String) -> Unit, returnToLibrary: (() -> Unit)? = null) {
     val c = LocalYejian.current
     val articles by state.articles.collectAsState()
     val spaces by state.spaces.collectAsState()
     val v by state.cardsVersion.collectAsState()
     val sums = remember(articles, spaces, v) { state.shelf() }
-    var q by rememberSaveable { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Space?>(null) }
     var describing by remember { mutableStateOf<Space?>(null) }
@@ -73,53 +72,15 @@ fun ShelfHome(state: AppState, onImport: () -> Unit, onOpenSpace: (String) -> Un
         LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 18.dp, bottom = 16.dp)) {
-                    Text("文章", style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.weight(1f).semantics { heading() })
+                    TextButton({ returnToLibrary?.invoke() ?: onOpenSpace(ALL_SPACES) }) { Text("全部文章") }
+                    Spacer(Modifier.weight(1f))
                     YButton("新建空间", kind = ButtonKind.SECONDARY, icon = Icons.Default.Add, compact = true) { creating = true }
                     Spacer(Modifier.width(8.dp))
                     YButton("导入", kind = ButtonKind.PRIMARY, icon = Icons.Default.Add, compact = true, onClick = onImport)
                 }
-                ShelfSearchField(q, { q = it }, "搜索所有空间的标题或正文")
                 toast?.let { Caption(it, Modifier.padding(top = 8.dp)) }
             }
-            if (q.isNotBlank()) {
-                val hits = Shelf.search(articles, q)
-                item { Text(if (hits.isEmpty()) "没有找到匹配的文章" else "在所有空间中找到 " + hits.size + " 篇", style = MaterialTheme.typography.labelLarge, color = c.text2, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)) }
-                items(hits, key = { "hit:" + it.article.id }) { h ->
-                    Spacer(Modifier.height(8.dp))
-                    YCard(onClick = { onOpen(h.article.id) }, padding = 18.dp) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(h.article.title, style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Spacer(Modifier.width(8.dp)); Pill(state.spaceName(h.article.spaceId), Tone.OUTLINE)
-                        }
-                        Text(h.snippet, style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                    }
-                }
-                item { Spacer(Modifier.height(36.dp)) }
-            } else {
-                val cont = Shelf.continueLearning(articles)
-                if (cont.isNotEmpty()) item {
-                    SectionHeader("继续学习")
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        cont.forEachIndexed { idx, a -> val p = state.readProgress.collectAsState().value[a.id] ?: 0f
-                            val cover = if (idx % 2 == 0) c.hero else c.clay
-                            Column(Modifier.weight(1f).height(212.dp).shadow(8.dp, CardShape).clip(CardShape).background(cover).clickable { onOpen(a.id) }
-                                .padding(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 16.dp)) {
-                                Text(state.spaceName(a.spaceId), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp), color = c.onHero.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(a.title, style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 27.sp), color = c.onHero, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
-                                Spacer(Modifier.weight(1f)); Spacer(Modifier.height(16.dp))
-                                ThinProgress(p, height = 4.dp, color = c.goldSoft, trackColor = c.onHero.copy(alpha = 0.30f))
-                                Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("已读 " + (p * 100).toInt() + "%", style = MaterialTheme.typography.bodyMedium, color = c.onHero, modifier = Modifier.weight(1f))
-                                    Box(Modifier.size(42.dp).clip(RoundedCornerShape(999.dp)).background(c.surface), contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Default.PlayArrow, "继续", tint = c.hero, modifier = Modifier.size(20.dp))
-                                    }
-                                }
-                            }
-                        }
-                        if (cont.size == 1 && cols == 2) Spacer(Modifier.weight(1f))
-                    }
-                }
-                if (articles.isEmpty()) item {
+            if (articles.isEmpty()) item {
                     Spacer(Modifier.height(16.dp))
                     YCard { EmptyState(Icons.Default.Edit, "从一篇文章开始", "粘贴英文或导入 PDF / Word，文章会先进入「默认书架」，之后可以随时整理到不同空间。") {
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -128,7 +89,7 @@ fun ShelfHome(state: AppState, onImport: () -> Unit, onOpenSpace: (String) -> Un
                         } } }
                 }
                 item {
-                    SectionHeader("学习空间", description = "把文章按目的分开放：考研、工作、兴趣……新文章默认进「默认书架」。卡片去重与 FSRS 复习进度是全局的，跨空间同一个考点只会有一张卡。删除空间不会删除文章，文章会回到收件箱。")
+                    SectionHeader("学习空间", description = "把文章按目的分开放：考研、工作、兴趣……新文章默认进「默认书架」。卡片去重与 FSRS 复习进度是全局的，跨空间同一个考点只会有一张卡。删除空间不会删除文章，文章会回到默认书架。")
                 }
                 items(sums.chunked(cols), key = { row -> row.joinToString { it.space.id } }) { row ->
                     Row(Modifier.padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -137,24 +98,7 @@ fun ShelfHome(state: AppState, onImport: () -> Unit, onOpenSpace: (String) -> Un
                         if (row.size < cols) Spacer(Modifier.weight(1f))
                     }
                 }
-                item {
-                    YCard(onClick = { onOpenSpace(ALL_SPACES) }, padding = 18.dp) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconBadge(Icons.AutoMirrored.Filled.List, "全部文章", size = 52.dp); Spacer(Modifier.width(16.dp))
-                            Column(Modifier.weight(1f)) { Text("全部文章", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 18.sp), color = c.text); Text(articles.size.toString() + " 篇 · 跨空间搜索、筛选、批量整理", style = MaterialTheme.typography.bodyMedium, color = c.text2, modifier = Modifier.padding(top = 3.dp)) }
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2)
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.sageSoft.copy(alpha = 0.55f))
-                        .border(1.dp, c.sage.copy(alpha = 0.35f), RoundedCornerShape(20.dp)).padding(horizontal = 18.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Edit, null, tint = c.hero, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(12.dp))
-                        Text("点任意单词，即可看它在本句中的语境义。", style = MaterialTheme.typography.bodyMedium, color = c.text)
-                    }
-                    Spacer(Modifier.height(36.dp))
-                }
-            }
+                item { Spacer(Modifier.height(36.dp)) }
         }
     }
     if (creating) SpaceEditDialog("新建空间", "", "", showDesc = true, onDismiss = { creating = false }) { n, d ->
@@ -250,7 +194,7 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
     var sortName by rememberSaveable(spaceId) { mutableStateOf(ArticleSort.RECENT_STUDY.name) }
     val status = statusName?.let { ReadingStatus.valueOf(it) }; val sort = ArticleSort.valueOf(sortName)
     var selecting by rememberSaveable(spaceId) { mutableStateOf(false) }
-    var selected by remember(spaceId) { mutableStateOf(setOf<String>()) }
+    var selected by rememberSaveable(spaceId) { mutableStateOf(setOf<String>()) }
     var moving by remember { mutableStateOf<Set<String>?>(null) }
     var statusFor by remember { mutableStateOf<Set<String>?>(null) }
     var deletingIds by remember { mutableStateOf<Set<String>?>(null) }

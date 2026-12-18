@@ -13,6 +13,9 @@ import androidx.test.core.app.ApplicationProvider
 import app.yejian.english.AppState
 import app.yejian.english.ai.config.*
 import app.yejian.english.domain.game.*
+import app.yejian.english.domain.cards.*
+import app.yejian.english.domain.article.SpanAnchor
+import app.yejian.english.domain.srs.*
 import app.yejian.english.domain.prompts.*
 import app.yejian.english.game.GameScreen
 import app.yejian.english.ui.*
@@ -101,5 +104,43 @@ class Review26Screens {
         val a = article(s, "A day at the bank")
         render(false) { ArticleScreen(s, a) {} }
         save("review26-reader.png")
+    }
+    @Test fun reviewAndSpellingStaySeparate() {
+        val s = state()
+        val a = article(s, "River")
+        val o = Occurrence(a.id, SpanAnchor(a.current.segments.first().id, 10, 14, a.current.versionNo), "bank")
+        val card = StoredCard("river", TestPoint("bank","n","river"), CardMode.RECOGNIZE,"河岸",listOf(o),"b")
+        s.book.cards[card.id] = card
+        assertEquals("The river bank is green.", s.resolveOccurrence(o))
+        assertNull(s.resolveOccurrence(o.copy(surface="green")))
+        val rec = s.rate(card.id, Rating.AGAIN, QueueKind.ARTICLE_NEW, a.id, false, false)!!
+        val engine = GameEngine(words, GamePresets.campaign(1,words.size))
+        val saved = engine.snapshot(SessionMeta())
+        s.game.saveSession(saved)
+        engine.quit()
+        s.game.recordResult(SessionMeta("review","闪卡加练"), engine.result())
+        assertEquals(saved, s.game.session.value)
+        assertEquals(rec.after, s.scheduler.state(card.id))
+        assertTrue(s.undoRate(rec))
+        assertEquals(0, s.events.formalReviewCount())
+        assertFalse(s.undoRate(rec))
+        render(true) { StudyView(s, a, setOf(card.id), 0.dp, listOf(card.id), null, true) {} }
+        rule.onNodeWithText("原句挖空").performClick()
+        rule.onNodeWithText("The river ____ is green.").assertExists()
+        save("review26-cloze.png")
+        rule.onNodeWithText("The river ____ is green.").performClick()
+        rule.onNodeWithText("查看出处 · 1").assertExists()
+    }
+    @Test fun overviewIsOptional() {
+        val s = state()
+        val a = article(s, "River")
+        s.preferOverview(true)
+        render(true) { ArticleScreen(s,a) {} }
+        rule.onNodeWithText("读前概览").assertExists()
+        save("review26-overview.png")
+        rule.onNodeWithText("进入正文").performClick()
+        rule.onNodeWithText("沉浸阅读").performClick()
+        rule.onNodeWithText("退出沉浸").performClick()
+        rule.onNodeWithText("文章概览").assertExists()
     }
 }

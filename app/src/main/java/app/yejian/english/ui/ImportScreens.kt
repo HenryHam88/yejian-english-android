@@ -115,14 +115,14 @@ fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, i
         Spacer(Modifier.height(16.dp))
         var dup by remember { mutableStateOf<String?>(null) }
         PrimaryButton("导入并开始阅读", Modifier.fillMaxWidth(), enabled = draft != null) { draft?.let { d ->
-            val existing = state.articles.value.associate { it.id to DuplicateDetector.fingerprint(it.current.paragraphs.map { p -> p.segments.joinToString(" ") { s -> s.text } }) }
+            val existing = (state.articles.value + state.trash.value).filterNot { it.isDemo }.associate { it.id to DuplicateDetector.fingerprint(it.current.paragraphs.map { p -> p.segments.joinToString(" ") { s -> s.text } }) }
             val hit = DuplicateDetector.find(existing, PasteImporter.splitParagraphs(d.paragraphs.joinToString("\n\n")).flatMap { listOf(it) })
             if (hit != null) dup = hit else onDone(state.importArticle(d, spaceId = target).id) } }
         Spacer(Modifier.height(40.dp))
-        dup?.let { id -> AlertDialog({ dup = null }, containerColor = c.surface, shape = RoundedCornerShape(28.dp), titleContentColor = c.text, textContentColor = c.text2, title = { Text("这篇文章已导入过") }, text = { Text("继续阅读已有文章、更新为其新版本，或另存为新文章？") },
+        dup?.let { id -> val trashed = state.trash.value.any { it.id == id }; AlertDialog({ dup = null }, containerColor = c.surface, shape = RoundedCornerShape(28.dp), titleContentColor = c.text, textContentColor = c.text2, title = { Text("这篇文章已导入过") }, text = { Text(if (trashed) "这篇文章在回收站。恢复会保留原有的学习记录。" else "继续阅读已有文章、更新为其新版本，或另存为新文章？") },
             confirmButton = { Column {
-                TextButton({ dup = null; onDone(id) }, Modifier.heightIn(min = 48.dp)) { Text("继续已有", color = c.sage, fontWeight = FontWeight.SemiBold) }
-                TextButton({ dup = null; val a = state.article(id)!!; val nv = ArticleFactory.create(a.id, a.title, draft!!.paragraphs, a.isDemo, a.createdAt).current.copy(versionNo = a.current.versionNo + 1)
+                TextButton({ dup = null; if (trashed) state.recover(setOf(id)); onDone(id) }, Modifier.heightIn(min = 48.dp)) { Text(if (trashed) "恢复并阅读" else "继续已有", color = c.sage, fontWeight = FontWeight.SemiBold) }
+                if (!trashed) TextButton({ dup = null; val a = state.article(id) ?: return@TextButton; val nv = ArticleFactory.create(a.id, a.title, draft!!.paragraphs, a.isDemo, a.createdAt).current.copy(versionNo = a.current.versionNo + 1)
                     state.updateArticle(a.copy(versions = a.versions + nv)); onDone(id) }, Modifier.heightIn(min = 48.dp)) { Text("更新为新版本", color = c.sage, fontWeight = FontWeight.SemiBold) }
                 TextButton({ dup = null; onDone(state.importArticle(draft!!, spaceId = target).id) }, Modifier.heightIn(min = 48.dp)) { Text("另存为新文章", color = c.sage, fontWeight = FontWeight.SemiBold) } } },
             dismissButton = { TextButton({ dup = null }, Modifier.heightIn(min = 48.dp)) { Text("取消", color = c.text2) } }) }
