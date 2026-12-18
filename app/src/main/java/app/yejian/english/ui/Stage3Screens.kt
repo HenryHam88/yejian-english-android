@@ -61,7 +61,7 @@ fun PracticeHub(state: AppState, article: Article) {
                 IconBadge(when (k) { PracticeKind.PARAPHRASE -> Icons.Default.Create; PracticeKind.ERROR_RETRY -> Icons.Default.Refresh; PracticeKind.READING -> Icons.Default.Edit }, k.zh)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) { Text(k.zh, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = LocalYejian.current.text)
-                    Text(when (k) { PracticeKind.PARAPHRASE -> "用 AI 新例句考本文卡片的同一义项"; PracticeKind.ERROR_RETRY -> "重译原句，自查上次的错误"; PracticeKind.READING -> "主旨 / 细节 / 推断，答后回到原文证据" }, style = MaterialTheme.typography.bodySmall, color = LocalYejian.current.text2) }
+                    Text(when (k) { PracticeKind.PARAPHRASE -> "用本地示例练习本文卡片的义项"; PracticeKind.ERROR_RETRY -> "重译原句，自查上次的错误"; PracticeKind.READING -> "主旨 / 细节 / 推断，答后回到原文证据" }, style = MaterialTheme.typography.bodySmall, color = LocalYejian.current.text2) }
                 if (kind == k) Pill("已选", Tone.STRONG)
             }
         }

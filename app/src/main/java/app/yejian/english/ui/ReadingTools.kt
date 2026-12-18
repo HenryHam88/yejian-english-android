@@ -28,7 +28,8 @@ internal fun Overview(state: AppState, article: Article, close: () -> Unit) {
         SectionTitle("读前概览")
         Text("约 $n 词 · ${v.paragraphs.size} 段 · ${counts.size} 句")
         Caption("按每分钟 120 词估算，约 ${(n+119)/120} 分钟。含 ${counts.count { it >= 25 }} 个长句（25 词以上）。")
-        Caption(state.articleLoad(article).label + " · 熟悉度按词形估算，不代表已掌握所有词义。")
+        val load = remember(v) { state.articleLoad(article) }
+        Caption("不同词形 ${load.total} 个，熟悉约 ${load.familiar} 个。熟悉度按词形估算，不代表已掌握所有词义。")
         v.segments.firstOrNull()?.let { Text(it.text, Modifier.padding(vertical = 16.dp)) }
         val on by state.overview.collectAsState()
         YChip("新文章先看概览", on) { state.preferOverview(!on) }

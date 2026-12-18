@@ -342,6 +342,11 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     private fun speakSystemOnly(text: String) { val t = ensureTts()
         if (ttsReady) t.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") else ttsPending = text }
     override fun onCleared() { tts?.shutdown(); super.onCleared() }
+    val studyMinutes = MutableStateFlow(15)
+    fun chooseMinutes(n: Int) {
+        studyMinutes.value = n
+        viewModelScope.launch { repo.putKv("pos:minutes", n.toString()) }
+    }
     val overview = MutableStateFlow(false)
     fun preferOverview(on: Boolean) {
         overview.value = on
@@ -825,6 +830,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         refreshSpaces()
         kv["dark"]?.let { dark.value = it.toBooleanStrictOrNull() }
         lastExport.value = kv["lastExport"]
+        studyMinutes.value = kv["pos:minutes"]?.toIntOrNull()?.takeIf { it in listOf(5,15,30) } ?: 15
         overview.value = kv["pos:overview"].toBoolean()
         readProgress.value = emptyMap()
         readerPositions.clear()

@@ -77,7 +77,7 @@ private fun creamFieldColors() = OutlinedTextFieldDefaults.colors(
 fun ArticleScreen(state: AppState, article: Article, onBack: () -> Unit) {
     val c = LocalYejian.current
     var tab by rememberSaveable(article.id) { mutableIntStateOf(state.openTab.also { state.openTab = 0 }) }
-    LaunchedEffect(article.id, tab) { if (tab == 0) state.markOpened(article.id) }
+
     // v1.0.22：离开文章时停止朗读
     DisposableEffect(Unit) { onDispose { state.stopSpeak() } }
     var showPrefs by rememberSaveable { mutableStateOf(false) }
@@ -134,12 +134,13 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
     val scope = rememberCoroutineScope()
     val v = article.current
     val version = state.translationKey(article)
-    var overview by rememberSaveable(version) { mutableStateOf(state.overview.value && version !in state.readerPositions) }
+    var overview by rememberSaveable(version) { mutableStateOf(state.overview.value && version !in state.readerPositions && (state.readProgress.value[article.id] ?: 0f) == 0f) }
     var deep by rememberSaveable(version) { mutableIntStateOf(-1) }
     if (overview) {
         Overview(state, article) { overview = false }
         return
     }
+    LaunchedEffect(version) { state.markOpened(article.id) }
     v.paragraphs.getOrNull(deep)?.let { paragraph ->
         SentenceReader(state, paragraph.segments.map { it.text }) { deep = -1 }
     }
@@ -177,7 +178,7 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
                 }
             }
     }
-    LaunchedEffect(article.id) { state.prefetchSenses(article) }
+    LaunchedEffect(version) { state.prefetchSenses(article) }
     val trAll by state.translations.collectAsState(); val shownTr by state.showTranslation.collectAsState()
     val tk = state.translationKey(article); val tr = trAll[tk]; val showTr = tk in shownTr && tr != null
     Row(Modifier.fillMaxSize()) {
@@ -541,7 +542,7 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
                 Caption("想一想，空格里应该填什么？")
             }
         } else {
-            if (cloze && seg == null) Caption("这张卡没有可核对的原句，已切换到单词。")
+            if (cloze && !flipped && seg == null) Caption("这张卡没有可核对的原句，已切换到单词。")
             FlashcardView(state, faces, flipped) { flipped = !flipped }
         }
         if (flipped) {
@@ -778,8 +779,8 @@ fun WordLoadBar(state: AppState, article: Article) {
     val load = remember(wv, cv, article.current.versionNo, article.id) { state.articleLoad(article) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Pill(load.label, Tone.ACCENT)
-            HelpTooltipIcon("熟词跨文章共享：你标记「认识」的词、复习已掌握（FSRS 稳定度超过 21 天）的卡片词，以及基础功能词，都算已掌握，在之后的每篇文章里自动减负。标记「不懂」的词会被高亮，方便集中攻克。", "轻负担阅读")
+            Pill("去重 ${load.total} 词 · 熟悉约 ${load.familiar} · 需关注 ${load.remaining}", Tone.ACCENT)
+            HelpTooltipIcon("按词形估算。你标记认识的词、已收录义项均稳定超过 21 天的词和基础功能词计为熟悉。新语境仍可能有其他含义。标记「不懂」的词会被高亮，方便集中攻克。", "轻负担阅读")
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ReadFilter.entries.forEach { f -> YChip(f.zh + if (f == ReadFilter.MARKED_ONLY) " " + load.markedUnknown else "", filter == f) { state.setReadFilter(f) } }

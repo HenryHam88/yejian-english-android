@@ -178,7 +178,9 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
     val isAll = spaceId == ALL_SPACES
     var mode by rememberSaveable(spaceId) { mutableStateOf("全部") }
     var compact by rememberSaveable { mutableStateOf(false) }
-    var bulk by remember { mutableStateOf(false) }
+    var bulk by rememberSaveable { mutableStateOf(false) }
+    var undo by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var statusMenu by remember { mutableStateOf(false) }
     val bin by state.trash.collectAsState()
     val warning by state.storageWarning.collectAsState()
     val inBin = mode == "回收站"
@@ -213,14 +215,19 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
             }
         }
     }
+    val snippets = remember(q, inSpace, spaces) { mutableStateMapOf<String,String>() }
     val searched = key(q, inSpace, spaces) {
         if (q.isBlank()) inSpace else {
             val matches = spaces.filter { it.name.contains(q.trim(), true) }.map { it.id }.toSet()
             val hits by produceState<List<Article>>(emptyList(), q, inSpace, matches) {
                 kotlinx.coroutines.delay(160)
-                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    (Shelf.search(inSpace, q).map { it.article } + inSpace.filter { it.spaceId in matches }).distinctBy { it.id }
+                val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    val found = Shelf.search(inSpace, q)
+                    (found.map { it.article } + inSpace.filter { it.spaceId in matches }).distinctBy { it.id } to
+                        found.associate { it.article.id to it.snippet }
                 }
+                snippets.putAll(result.second)
+                value = result.first
             }
             hits
         }
@@ -229,7 +236,7 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
     val visibleIds = shown.mapTo(hashSetOf()) { it.id }
     val actionIds = selected.intersect(visibleIds)
     fun clearHidden() { if (selected.isNotEmpty()) { selected = emptySet(); toast = "筛选已变化，已清空选择" } }
-    val due = remember(articles, v, spaceId) { state.dueCount(if (isAll) null else inSpace.map { it.id }.toSet()) }
+    val due = remember(articles, v, spaceId) { state.dueCount(if (isAll) null else articles.filter { it.spaceId == spaceId }.map { it.id }.toSet()) }
     val title = if (manageSpaces != null) "文章" else if (isAll) "全部文章" else space!!.name
     val target = if (isAll) DEFAULT_SPACE_ID else spaceId
     Scaffold(containerColor = c.bg, contentWindowInsets = WindowInsets(0,0,0,0), topBar = {
@@ -266,6 +273,13 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
             }
         }
     }, bottomBar = {
+        if (!selecting && undo != null) Surface(color = c.surface) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(toast.orEmpty(), Modifier.weight(1f))
+                TextButton({ undo?.invoke(); undo = null; toast = "已撤销" }) { Text("撤销") }
+                TextButton({ undo = null; toast = null }) { Text("关闭") }
+            }
+        }
         if (selecting) BatchActionBar(actionIds.isNotEmpty(), onMove = { moving = actionIds }, onStatus = { statusFor = actionIds }, onDelete = { deletingIds = actionIds })
     }) { pad ->
         BoxWithConstraints(Modifier.padding(pad).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -289,9 +303,14 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
                     if (warning != null) TextButton({ state.storageWarning.value = null }) { Text(warning!!, color = c.danger) }
                     ShelfSearchField(q, { clearHidden(); q = it }, if (isAll) "搜标题、正文、标签或空间" else "在「" + title + "」中搜索")
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            YChip("全部 " + searched.size, status == null) { clearHidden(); statusName = null }
-                            ReadingStatus.entries.forEach { s -> YChip(s.zh + " " + searched.count { it.status == s }, status == s) { clearHidden(); statusName = if (status == s) null else s.name } }
+                        Box(Modifier.weight(1f)) {
+                            GhostButton((status?.zh ?: "全部状态") + " · " + shown.size, icon = Icons.Default.ArrowDropDown) { statusMenu = true }
+                            DropdownMenu(statusMenu, { statusMenu = false }, containerColor = c.raised) {
+                                DropdownMenuItem({ Text("全部状态 · " + searched.size) }, { clearHidden(); statusName = null; statusMenu = false })
+                                ReadingStatus.entries.forEach { st ->
+                                    DropdownMenuItem({ Text(st.zh + " · " + searched.count { it.status == st }) }, { clearHidden(); statusName = st.name; statusMenu = false })
+                                }
+                            }
                         }
                         Box {
                             GhostButton(sort.zh, icon = Icons.Default.ArrowDropDown) { sortMenu = true }
@@ -300,7 +319,7 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
                             }
                         }
                     }
-                    toast?.let { Caption(it, Modifier.padding(bottom = 4.dp)) }
+                    if (undo == null) toast?.let { Caption(it, Modifier.padding(bottom = 4.dp)) }
                 }
                 if (shown.isEmpty()) item {
                     Spacer(Modifier.height(12.dp))
@@ -319,7 +338,7 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
                             TextButton({ state.recover(setOf(a.id)); toast = if (a.archived) "已恢复到归档" else "已恢复到原书架" }) { Text("恢复") }
                             TextButton({ clearing = a }) { Text("永久删除", color = c.danger) }
                         }
-                    } else ArticleShelfCard(state, a, compact = compact, showSpace = isAll, selecting = selecting, checked = checked,
+                    } else ArticleShelfCard(state, a, snippet = snippets[a.id], compact = compact, showSpace = isAll, selecting = selecting, checked = checked,
                         onClick = { if (selecting) selected = if (checked) selected - a.id else selected + a.id else onOpen(a.id) },
                         onLongClick = { if (!selecting) { selecting = true; selected = setOf(a.id) } else selected = if (checked) selected - a.id else selected + a.id },
                         onMove = { moving = setOf(a.id) }, onDelete = { deletingIds = setOf(a.id) })
@@ -343,11 +362,13 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
     }
     clearing?.let { a ->
         AlertDialog({ clearing = null }, title = { Text("永久删除这篇文章？") },
-            text = { Text("「" + a.title + "」的正文、进度和译文草稿将删除，无法撤销。独立闪卡和复习记录保留。") },
+            text = { Text("「" + a.title + "」的正文、进度和译文草稿将删除，无法撤销。关联的错题和原句也会删除。保留闪卡、排期和已导出的外部备份。") },
             confirmButton = { DestructiveButton("永久删除") { state.purge(a.id); clearing = null } },
             dismissButton = { GhostButton("取消") { clearing = null } })
     }
-    moving?.let { ids -> MoveToSpaceSheet(state, ids, if (isAll) null else spaceId, onDismiss = { moving = null }) { n, name -> moving = null; toast = "已将 " + n + " 篇移到「" + name + "」"; exitSelect() } }
+    moving?.let { ids ->
+        val before = remember(ids) { articles.filter { it.id in ids }.associate { it.id to it.spaceId } }
+        MoveToSpaceSheet(state, ids, if (isAll) null else spaceId, onDismiss = { moving = null }) { n, name -> undo = { state.revise(ids) { it.copy(spaceId = state.spaceBook.resolve(before[it.id] ?: it.spaceId)) } }; moving = null; toast = "已将 " + n + " 篇移到「" + name + "」"; exitSelect() } }
     statusFor?.let { ids -> AlertDialog({ statusFor = null }, containerColor = c.surface, shape = RoundedCornerShape(28.dp), title = { Text("标记 " + ids.size + " 篇为", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = c.text) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { ReadingStatus.entries.forEach { s -> Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(c.bgAlt).clickable { state.setStatus(ids, s); statusFor = null; toast = "已标记为「" + s.zh + "」"; exitSelect() }
             .heightIn(min = 52.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) { Pill(statusLabel(s), statusTone(s)); Spacer(Modifier.width(10.dp))
@@ -355,13 +376,13 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
         confirmButton = {}, dismissButton = { GhostButton("取消") { statusFor = null } }) }
     deletingIds?.let { ids -> AlertDialog({ deletingIds = null }, containerColor = c.surface, shape = RoundedCornerShape(28.dp), title = { Text("确定删除选中的 " + ids.size + " 篇文章？", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = c.text) },
         text = { Text(shown.filter { it.id in ids }.joinToString("\n", limit = 5) { it.title } + "\n移入回收站，可恢复。闪卡和复习记录保留。") },
-        confirmButton = { DestructiveButton("删除 " + ids.size + " 篇") { val n = state.deleteArticles(ids); deletingIds = null; toast = "已移入回收站 " + n + " 篇"; exitSelect() } },
+        confirmButton = { DestructiveButton("删除 " + ids.size + " 篇") { val n = state.deleteArticles(ids); undo = { state.recover(ids) }; deletingIds = null; toast = "已移入回收站 " + n + " 篇"; exitSelect() } },
         dismissButton = { GhostButton("取消") { deletingIds = null } }) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting: Boolean, checked: Boolean, compact: Boolean = false, onClick: () -> Unit, onLongClick: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit) {
+fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting: Boolean, checked: Boolean, compact: Boolean = false, snippet: String? = null, onClick: () -> Unit, onLongClick: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit) {
     val c = LocalYejian.current
     val v by state.cardsVersion.collectAsState()
     var editing by remember { mutableStateOf(false) }
@@ -396,6 +417,7 @@ fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting:
                 if (a.isDemo) Pill("示例", Tone.OUTLINE)
                 if (showSpace) Pill(state.spaceName(a.spaceId), Tone.OUTLINE)
             }
+            if (!snippet.isNullOrBlank()) Text(snippet, style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (!compact && a.tags.isNotEmpty()) Caption(a.tags.joinToString("  ") { "#" + it })
             if (compact) Caption(statusLabel(a.status) + " · 已读 " + percent + "%") else
             Text("已读 " + percent + "% · " + a.current.segments.size.toString() + " 句 · " + cards + " 张卡 · " + (if (a.lastOpenedAt > 0) "学习于 " + Shelf.relative(a.lastOpenedAt, now) else "导入于 " + Shelf.relative(a.createdAt, now)),

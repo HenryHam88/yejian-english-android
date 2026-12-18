@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -43,11 +44,13 @@ internal fun Article.fingerprint() = DuplicateDetector.fingerprint(current.parag
 @Composable
 internal fun BatchImportDialog(state: AppState, target: String, close: () -> Unit, done: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var queue by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var queue by rememberSaveable { mutableStateOf<List<Uri>>(emptyList()) }
+    val duplicates = remember { mutableStateMapOf<String, Article>() }
+    var copying by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
     val results = remember { mutableStateListOf<String>() }
     val failed = remember { mutableStateListOf<Uri>() }
-    var count by remember { mutableIntStateOf(0) }
+    var count by rememberSaveable { mutableIntStateOf(0) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files ->
         if (files.isNotEmpty()) queue = files.distinct()
     }
@@ -55,7 +58,7 @@ internal fun BatchImportDialog(state: AppState, target: String, close: () -> Uni
         if (job != null || queue.isEmpty()) return
         job = scope.launch {
             try {
-                val original = state.articles.value + state.trash.value
+                val original = (state.trash.value + state.articles.value).filterNot { it.isDemo }
                 val existing = withContext(Dispatchers.Default) { original.associateBy { it.fingerprint() }.toMutableMap() }
                 while (queue.isNotEmpty()) {
                     ensureActive()
@@ -83,7 +86,8 @@ internal fun BatchImportDialog(state: AppState, target: String, close: () -> Uni
                         }
                         val prior = existing[pair.second]
                         if (prior != null) {
-                            results.add(name + if (prior.trashedAt != null) " · 已在回收站，请恢复" else " · 重复，已跳过")
+                            duplicates[prior.id] = prior
+                            results.add(name + " · 重复，已跳过 · " + state.spaceName(prior.spaceId))
                         } else {
                             val a = state.importDocument(pair.first, target)
                             existing[pair.second] = a
@@ -100,7 +104,7 @@ internal fun BatchImportDialog(state: AppState, target: String, close: () -> Uni
             } finally { job = null }
         }
     }
-    AlertDialog(onDismissRequest = { if (job == null) close() }, containerColor = LocalYejian.current.surface,
+    AlertDialog(onDismissRequest = { if (job == null && !copying) close() }, containerColor = LocalYejian.current.surface,
         title = { Text("批量导入") }, text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Caption("存入「" + state.spaceName(target) + "」。支持 TXT、文字版 PDF、DOCX。只在本机处理，不调用 OCR。")
@@ -108,11 +112,31 @@ internal fun BatchImportDialog(state: AppState, target: String, close: () -> Uni
                 Caption("已导入 $count 篇 · 剩余 " + queue.size + " 份")
                 if (job != null) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
                 if (failed.isNotEmpty() && job == null && queue.isEmpty()) TextButton({ queue = failed.toList(); failed.clear(); start() }) { Text("只重试失败项") }
+                if (job == null) duplicates.values.toList().forEach { prior ->
+                    Text(prior.title)
+                    if (prior.trashedAt != null) TextButton({
+                        state.recover(setOf(prior.id)); duplicates.remove(prior.id)
+                        results.add(prior.title + " · 已恢复")
+                    }, enabled = !copying) { Text("从回收站恢复") }
+                    TextButton({
+                        copying = true
+                        scope.launch {
+                            try {
+                                val draft = PasteImporter.prepare(prior.current.fullText, prior.title) ?: error("空正文")
+                                state.importDocument(draft, target)
+                                count++; duplicates.remove(prior.id)
+                                results.add(prior.title + " · 已另存")
+                            } catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { results.add(prior.title + " · 另存失败") }
+                            finally { copying = false }
+                        }
+                    }, enabled = !copying) { Text("将已有正文另存一份") }
+                }
                 results.asReversed().forEach { Caption(it) }
             }
         }, confirmButton = {
             if (job != null) TextButton({ job?.cancel() }) { Text("暂停") }
             else if (queue.isNotEmpty()) TextButton({ start() }) { Text("导入剩余文件") }
-            else TextButton(done) { Text("完成") }
-        }, dismissButton = { TextButton(close, enabled = job == null) { Text("关闭") } })
+            else TextButton(done, enabled = !copying) { Text("完成") }
+        }, dismissButton = { TextButton(close, enabled = job == null && !copying) { Text("关闭") } })
 }

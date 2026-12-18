@@ -212,6 +212,8 @@ fun DocumentImportSection(state: AppState, mode: ImportMode, onText: (title: Str
 /** 词库：内置开源考试词表 + 个人词库；浏览、检索、按状态筛选、勾选制卡；自导词表。 */
 @Composable
 fun BanksScreen(state: AppState) {
+    var history by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if (history) WordHistory(state) { history = false }
     val c = LocalYejian.current
     val ver by state.banksVersion.collectAsState()
     val cardsVer by state.cardsVersion.collectAsState()
@@ -231,7 +233,7 @@ fun BanksScreen(state: AppState) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val selSp by state.selectedSpace.collectAsState(); val arts by state.articles.collectAsState()
             val scoped = remember(selSp, arts, cardsVer) { app.yejian.english.domain.space.SpaceScope.cardsIn(state.book.cards.values.filter { !it.isDemo }, app.yejian.english.domain.space.SpaceScope.articleIds(arts, selSp)) }
-            StatTile(fmtCount(scoped.size), if (selSp == app.yejian.english.domain.space.ALL_SPACES) "我的卡片" else "本空间卡片", Modifier.weight(1f))
+            StatTile(fmtCount(scoped.size), if (selSp == app.yejian.english.domain.space.ALL_SPACES) "我的卡片" else "本空间卡片", Modifier.weight(1f)) { history = true }
             StatTile(fmtCount(state.banks.banks.values.sumOf { it.entries.size }), "词库词条", Modifier.weight(1f))
             StatTile(fmtCount(state.banks.banks.size), "词库", Modifier.weight(1f))
         }
@@ -240,6 +242,7 @@ fun BanksScreen(state: AppState) {
             withStyle(SpanStyle(color = c.clay)) { append("≠") }; append("  掌握")
         }, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif, letterSpacing = 2.sp), color = c.text2,
             textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp))
+        TextButton({ history = true }) { Text("查我的卡片、义项和原句") }
         OutlinedTextField(bq, { bq = it }, Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 56.dp),
             placeholder = { Text("检索词库名称") }, singleLine = true, shape = RoundedCornerShape(28.dp), colors = bankFieldColors(),
             leadingIcon = { Icon(Icons.Default.Search, null, tint = c.text2, modifier = Modifier.size(22.dp)) })

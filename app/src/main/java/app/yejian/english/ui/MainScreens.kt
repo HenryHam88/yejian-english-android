@@ -67,7 +67,18 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
 
     var sugTick by remember { mutableIntStateOf(0) }
     val selSp by state.selectedSpace.collectAsState()
-    val real = SpaceScope.articlesIn(articles, selSp).filter { !it.isDemo && !it.archived }
+    val allReal = SpaceScope.articlesIn(articles, selSp).filterNot { it.isDemo }
+    val real = allReal.filterNot { it.archived }
+    val tasks = allReal.flatMap { a -> a.corrections.filter { it.key.versionNo == a.current.versionNo } }
+    val retry = tasks.filterNot { it.fixed }.distinctBy { it.key }
+    val practice = tasks.filter { it.retry }.distinctBy { it.key }
+    fun openCorrection(again: Boolean) {
+        val next = (if (again) practice else retry).firstOrNull() ?: return
+        state.openRetry = again
+        state.targetDraft = if (again) null else next.key
+        state.openTab = if (again) 3 else 2
+        onOpen(next.key.articleId)
+    }
     val scopeIds = remember(selSp, articles) { SpaceScope.articleIds(articles, selSp) }
     var free by remember(selSp) { mutableStateOf(false) }
     var reviewing by remember(selSp) { mutableStateOf<List<String>?>(null) }
@@ -86,8 +97,10 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         Text("把今天读完，就是实实在在的进步。", style = MaterialTheme.typography.bodyLarge, color = c.text2, modifier = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(20.dp))
         if (real.isEmpty() && dueIds.isNotEmpty()) PrimaryButton("到期复习 · " + dueIds.size + " 张", Modifier.fillMaxWidth()) { reviewing = dueIds }
+        if (real.isEmpty() && retry.isNotEmpty()) QuietButton("待改译文 · ${retry.size}") { openCorrection(false) }
+        if (real.isEmpty() && practice.isNotEmpty()) QuietButton("待再练 · ${practice.size}") { openCorrection(true) }
         if (real.isEmpty() && articles.any { !it.isDemo }) {
-            YCard { EmptyState(Icons.Default.Search, "这个空间还没有文章", "切换到「全部空间」，或点「导入新文章」存入当前空间。") }
+            YCard { EmptyState(Icons.Default.Search, if (allReal.isEmpty()) "这个空间还没有文章" else "这里的文章都已归档", "切换到「全部空间」，或点「导入新文章」存入当前空间。") }
             Spacer(Modifier.height(14.dp)); YButton("导入新文章", Modifier.fillMaxWidth(), kind = ButtonKind.PRIMARY, icon = Icons.Default.Add, onClick = onImport)
             Spacer(Modifier.height(32.dp))
             return@Column
@@ -141,40 +154,32 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         Spacer(Modifier.height(14.dp))
         val now = System.currentTimeMillis()
         val due = dueIds.size
-        val tasks = real.flatMap { a -> a.corrections.filter { it.key.versionNo == a.current.versionNo } }
-        val retry = tasks.filterNot { it.fixed }.distinctBy { it.key }
-        val practice = tasks.filter { it.retry }.distinctBy { it.key }
         val sugs = remember(sugTick, v, real) { state.suggestions.summary().filter { s ->
             val id = s.id.substringAfter(":")
             if (s.id.startsWith("again:")) state.book.cards[id]?.occurrences?.any { o -> real.any { it.id == o.articleId } } == true
             else state.practiceAttempts.value.any { attempt -> attempt.questionId == id && real.any { it.id == attempt.articleId } }
         } }
-        fun openCorrection(again: Boolean) {
-            val next = (if (again) practice else retry).firstOrNull() ?: return
-            state.openRetry = again
-            state.targetDraft = if (again) null else next.key
-            state.openTab = if (again) 3 else 2
-            onOpen(next.key.articleId)
-        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StatTile(due.toString(), "到期复习", Modifier.weight(1f), dot = c.sage) { reviewing = dueIds }
             StatTile(retry.size.toString(), "待改译文", Modifier.weight(1f), dot = c.clay) { openCorrection(false) }
             StatTile(practice.size.toString(), "待再练", Modifier.weight(1f), dot = c.gold) { openCorrection(true) }
         }
-        var minutes by remember(selSp) { mutableIntStateOf(15) }
+        val minutes by state.studyMinutes.collectAsState()
         var plan by remember(selSp) { mutableStateOf(false) }
         TextButton({ plan = !plan }) { Text(if (plan) "收起计划" else "安排今天的学习时间") }
         if (plan) YCard {
-            Segmented(listOf(5 to "5 分钟", 15 to "15 分钟", 30 to "30 分钟"), minutes, { minutes = it })
+            Segmented(listOf(5 to "5 分钟", 15 to "15 分钟", 30 to "30 分钟"), minutes, state::chooseMinutes)
             val cards = dueIds.take(minutes * 2)
             val changes = retry.take((minutes - (cards.size + 3) / 4) / 2)
-            val reading = minutes - (cards.size + 3) / 4 - changes.size * 2
-            Caption("按剩余任务估算 · 复习 ${cards.size} 张，改译 ${changes.size} 处，阅读 $reading 分钟")
+            val available = minutes - (cards.size + 3) / 4 - changes.size * 2
+            val repeats = minOf(available / 2, practice.size)
+            val reading = available - 2 * repeats
+            Caption("按剩余任务估算 · 复习 ${cards.size} 张，改译 ${changes.size} 处，再练 $repeats 题，阅读 $reading 分钟")
             QuietButton("开始下一项") {
                 when {
                     cards.isNotEmpty() -> reviewing = cards
                     changes.isNotEmpty() -> openCorrection(false)
-                    practice.isNotEmpty() -> openCorrection(true)
+                    repeats > 0 -> openCorrection(true)
                     else -> onOpen(cont.id)
                 }
             }
