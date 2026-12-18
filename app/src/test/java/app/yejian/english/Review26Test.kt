@@ -2,6 +2,8 @@ package app.yejian.english
 
 import app.yejian.english.domain.srs.*
 import app.yejian.english.ui.askMessages
+import app.yejian.english.ui.parseRetryExample
+import app.yejian.english.ui.retryPrompt
 import app.yejian.english.domain.article.*
 import app.yejian.english.domain.translation.*
 import org.junit.Assert.*
@@ -45,5 +47,16 @@ class Review26Test {
         assertTrue(fixed.fixed && fixed.retry)
         val json = kotlinx.serialization.json.Json
         assertEquals(fixed, json.decodeFromString(Correction.serializer(), json.encodeToString(Correction.serializer(), fixed)))
+    }
+    @Test fun retryExampleHidesDraftAndRejectsRepetition() {
+        val key = DraftKey("private-id",1,Granularity.SENTENCE,"private-unit")
+        val issue = Issue("id",Verdict.SUBSTANTIVE_ERROR,"bank","私密译文",ErrorType.MEANING,"注意词义")
+        val item = Correction(key,issue,"Sit by the bank.","私密译文")
+        val prompt = retryPrompt(item).toString()
+        assertFalse(prompt.contains("私密译文") || prompt.contains("private-id"))
+        val json = """{"english":"Walk along the bank.","translation":"沿河岸走。","explanation":"这里指河岸。"}"""
+        assertEquals("沿河岸走。",parseRetryExample(json,item.source).translation)
+        assertTrue(runCatching { parseRetryExample(json,"Walk along the bank!") }.isFailure)
+        assertTrue(runCatching { parseRetryExample(json.replace("Walk","答案"),item.source) }.isFailure)
     }
 }

@@ -83,6 +83,7 @@ fun PracticeHub(state: AppState, article: Article) {
                 entries.filter { it.key == item.key }.forEach { Caption(it.issue.sourceSpan + " · " + it.issue.hint) }
                 TextButton({ state.editCorrections(item.key) { list -> list.map { if (it.key == item.key) it.copy(retry = false) else it } } }) { Text("已自查，移出再练") }
                 TextButton({ show = false; draft = "" }) { Text("再试一次") }
+                RetryExamplePanel(state, item)
             }
         }
         return

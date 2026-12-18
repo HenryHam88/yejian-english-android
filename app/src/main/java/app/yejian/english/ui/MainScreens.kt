@@ -82,8 +82,8 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
     val scopeIds = remember(selSp, articles) { SpaceScope.articleIds(articles, selSp) }
     var free by remember(selSp) { mutableStateOf(false) }
     var reviewing by remember(selSp) { mutableStateOf<List<String>?>(null) }
-    var today by remember { mutableStateOf(LocalDate.now()) }
-    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30000); today = LocalDate.now() } }
+    var today by remember { mutableStateOf(LocalDate.now() to java.time.ZoneId.systemDefault()) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30000); today = LocalDate.now() to java.time.ZoneId.systemDefault() } }
     val dueIds = remember(v, scopeIds, today) { state.dueQueue(scopeIds, System.currentTimeMillis()) }
     reviewing?.let { queue ->
         StudyView(state, null, emptySet(), 0.dp, queue, scopeIds, free) { reviewing = null; free = false }
@@ -160,9 +160,9 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
             else state.practiceAttempts.value.any { attempt -> attempt.questionId == id && real.any { it.id == attempt.articleId } }
         } }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatTile(due.toString(), "到期复习", Modifier.weight(1f), dot = c.sage) { reviewing = dueIds }
-            StatTile(retry.size.toString(), "待改译文", Modifier.weight(1f), dot = c.clay) { openCorrection(false) }
-            StatTile(practice.size.toString(), "待再练", Modifier.weight(1f), dot = c.gold) { openCorrection(true) }
+            StatTile(due.toString(), "到期复习", Modifier.weight(1f), dot = c.sage, onClick = if (dueIds.isEmpty()) null else ({ reviewing = dueIds }))
+            StatTile(retry.size.toString(), "待改译文", Modifier.weight(1f), dot = c.clay, onClick = if (retry.isEmpty()) null else ({ openCorrection(false) }))
+            StatTile(practice.size.toString(), "待再练", Modifier.weight(1f), dot = c.gold, onClick = if (practice.isEmpty()) null else ({ openCorrection(true) }))
         }
         val minutes by state.studyMinutes.collectAsState()
         var plan by remember(selSp) { mutableStateOf(false) }

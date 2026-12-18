@@ -179,12 +179,12 @@ fun StatTile(value: String, label: String, modifier: Modifier = Modifier, dot: C
         .shadow(if (c.isDark) 2.dp else 5.dp, shape, ambientColor = Color(0xFF8A7A5C).copy(alpha = 0.16f), spotColor = Color(0xFF8A7A5C).copy(alpha = 0.2f))
         .clip(shape).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), shape)
         .let { if (onClick != null) it.clickable(onClick = onClick) else it }
-        .heightIn(min = 84.dp).padding(horizontal = 16.dp, vertical = 14.dp).semantics(mergeDescendants = true) {}) {
+        .heightIn(min = 84.dp).padding(horizontal = 10.dp, vertical = 14.dp).semantics(mergeDescendants = true) {}) {
         Text(value, style = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Serif, fontSize = 27.sp, fontWeight = FontWeight.Bold), color = c.text, maxLines = 1)
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (dot != null) { Box(Modifier.size(7.dp).clip(CircleShape).background(dot)); Spacer(Modifier.width(6.dp)) }
-            Text(label, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = c.text2, maxLines = 1)
+            Text(label, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = c.text2, maxLines = 2)
         }
     }
 }

@@ -143,4 +143,45 @@ class Review26Screens {
         rule.onNodeWithText("退出沉浸").performClick()
         rule.onNodeWithText("文章概览").assertExists()
     }
+    @Test fun distinctSensesAndSources() {
+        val s = state()
+        val a = article(s, "River")
+        val o = Occurrence(a.id, SpanAnchor(a.current.segments.first().id,10,14,a.current.versionNo), "bank")
+        val one = StoredCard("one",TestPoint("bank","n","shore"),CardMode.RECOGNIZE,"河岸",listOf(o),"demo-batch")
+        val two = one.copy(id = "two", point = TestPoint("bank","n","money"),senseZh = "银行",occurrences = emptyList())
+        s.book.cards[one.id] = one
+        s.book.cards[two.id] = two
+        s.scheduler.states[two.id] = SrsState(stability = 30.0, reps = 3)
+        assertEquals(false, s.cardLemmas()["bank"])
+        render(false) { WordHistory(s) {} }
+        rule.onNodeWithText("n  河岸").assertExists()
+        rule.onNodeWithText("n  银行").assertExists()
+        rule.onNode(isDialog()).captureToImage().asAndroidBitmap().let { bmp ->
+            File("../screenshots/review26-senses.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG,100,it) }
+        }
+        rule.onNodeWithText("查看原句 · River").performClick()
+        rule.onNodeWithText("The river bank is green.").assertExists()
+        rule.onNodeWithText("返回词义").performClick()
+        assertTrue(s.readerPositions.isEmpty())
+    }
+    @Test fun taskTargetsCorrectArticle() {
+        val s = state()
+        val a = article(s, "River")
+        val b = article(s, "Another article")
+        val key = app.yejian.english.domain.translation.DraftKey(a.id, a.current.versionNo,
+            app.yejian.english.domain.translation.Granularity.SENTENCE, a.current.segments.last().id)
+        val issue = app.yejian.english.domain.translation.Issue("1",
+            app.yejian.english.domain.translation.Verdict.SUBSTANTIVE_ERROR, "happy","",app.yejian.english.domain.translation.ErrorType.OMISSION,"检查漏译")
+        s.editCorrections(key) { listOf(app.yejian.english.domain.article.Correction(key,issue,"We are happy.","我们",true)) }
+        s.markOpened(b.id)
+        var opened = ""
+        render(false) { TodayScreen(s,{},{ opened = it }) }
+        save("review26-today.png")
+        rule.onNodeWithText("待改译文").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertEquals(a.id,opened)
+            assertEquals(key,s.targetDraft)
+            assertEquals(2,s.openTab)
+        }
+    }
 }
