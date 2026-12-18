@@ -23,6 +23,7 @@ internal val LocalAsk = staticCompositionLocalOf<((String) -> Unit)?> { null }
 internal val guide = linkedMapOf(
     "怎样导入文章？" to "在「文章」点「导入」，选择存入空间，粘贴英文、网页链接或导入文档。先校对正文，再开始阅读。扫描件可能需要配置 OCR。",
     "怎样整理文章？" to "在文章列表长按多选，或点右上角批量。可移动、标记和移入回收站。删除空间会把文章移回默认书架。",
+    "怎样找回 AI 精读？" to "在文章上方点「AI 学习记录」查看本文对话，或在「今天」点时钟图标搜索全部文章。逐句精读中能接着问。查看历史不调用 AI。记录保存在本机并随学习备份导出，可在对话右上角删除。",
     "怎样查词和精读？" to "阅读时轻点英文单词看词典。选段落的「精读」可逐句跟读和提问。设置里的「点词自动查本句语境义」可关闭自动请求。",
     "复习会改变哪些记录？" to "正式评分会更新闪卡下次复习时间。自由练习和拼写游戏不会改变闪卡排期。同词同义可跨文章复用，另一种含义分开学。",
     "如何修改译文？" to "打开文章的翻译页，按句或段输入译文，再提交批改。可以改译或对有争议的问题提出异议。",
@@ -90,7 +91,7 @@ internal fun HelpDialog(state: AppState, seed: String = "", reading: Boolean = f
                     } else {
                         val target = state.aiBook.resolved(AiUse.TEXT)
                         val ready = state.gameTextConfigured()
-                        if (answer.isNotBlank()) SelectionContainer { Text(answer) }
+                        if (answer.isNotBlank()) StudyAnswer(answer)
                         OutlinedTextField(question, { question = it; answer = "" }, Modifier.fillMaxWidth(), enabled = !busy, minLines = 3, maxLines = 8,
                             label = { Text(if (reading) "原句与问题（可改）" else "你想了解什么？") }, colors = yFieldColors())
                         Caption(if (!ready) "请在设置 → AI 模型配置通用文本。使用说明无需联网。"

@@ -4,6 +4,8 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.os.Looper
 import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
@@ -11,6 +13,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import app.yejian.english.AppState
+import app.yejian.english.StudySource
+import app.yejian.english.ANALYZE
 import app.yejian.english.ai.config.*
 import app.yejian.english.domain.game.*
 import app.yejian.english.domain.cards.*
@@ -183,5 +187,72 @@ class Review26Screens {
             assertEquals(key,s.targetDraft)
             assertEquals(2,s.openTab)
         }
+    }
+    private fun chatScreenshot(name: String) {
+        val s = state()
+        val sentence = "Nowadays, many college students spend long hours sitting in the classroom or in front of screens."
+        val a = s.importArticle(app.yejian.english.domain.text.PasteImporter.prepare(sentence,"The Importance of Regular Exercise")!!)
+        val seg = a.current.segments.first()
+        val src = StudySource(a.id, a.current.versionNo, seg.id, seg.text)
+        val reply = """**句意**
+如今，许多大学生长时间坐在教室里或屏幕前。
+
+## 主干
+- **主语**  many college students
+- **谓语**  spend
+- **宾语**  long hours
+
+**修饰成分**
+- Nowadays 表示时间，修饰整个句子。
+- **spend + 时间 + doing** 表示花时间做某事。这里的 sitting 说明这些时间是怎么度过的。
+  - in the classroom 和 in front of screens 说明坐在哪里。
+
+**易混词义**
+这里的 spend 表示花费时间。"""
+        s.study.send(src,ANALYZE,false) { reply }
+        var opened by androidx.compose.runtime.mutableStateOf(true)
+        render(false) { if (opened) StudyWindow(s,src,a.id) { opened = false } }
+        rule.onNodeWithText("句意").assertExists()
+        rule.onNodeWithText("**句意**").assertDoesNotExist()
+        rule.onNode(isDialog()).captureToImage().asAndroidBitmap().let { bmp ->
+            File("../screenshots/review26-chat-$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG,100,it) }
+        }
+        rule.onNodeWithContentDescription("返回").performClick()
+        rule.runOnIdle { opened = true }
+        settle()
+        rule.onNodeWithText("句意").assertExists()
+        rule.onNodeWithContentDescription("AI 学习记录").performClick()
+        rule.onNodeWithText(sentence).performClick()
+        rule.onNodeWithText("句意").assertExists()
+        rule.runOnIdle {
+            s.study.send(src,"为什么用 sitting？",true) { payload ->
+                check(payload.toString().contains("主干"))
+                "这里用 **doing** 表示花时间做某事。"
+            }
+        }
+        settle()
+        rule.onNodeWithText("为什么用 sitting？").assertExists()
+        rule.runOnIdle { assertEquals(2,s.study.threads[src]?.size) }
+        rule.onNodeWithContentDescription("删除本句对话").performClick()
+        rule.onNodeWithText("删除").performClick()
+        settle()
+        rule.runOnIdle { assertTrue(s.study.threads.isEmpty()) }
+    }
+    @Test fun chatPhone() = chatScreenshot("phone")
+    @Config(sdk = [35],qualifiers = "w800dp-h1200dp-xhdpi")
+    @Test fun chatTablet() = chatScreenshot("tablet")
+    @Test fun studyPersistsAndIsPurged() {
+        val s = state()
+        val a = article(s,"River")
+        val seg = a.current.segments.first()
+        val src = StudySource(a.id,a.current.versionNo,seg.id,seg.text)
+        s.study.send(src,"为什么？",false) { "因为语境。" }
+        settle(700)
+        val second = state()
+        assertEquals("因为语境。",second.study.threads[src]?.single()?.answer)
+        second.deleteArticles(setOf(a.id))
+        second.purge(a.id)
+        settle(700)
+        assertTrue(state().study.threads.isEmpty())
     }
 }

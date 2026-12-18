@@ -388,6 +388,9 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val trash = MutableStateFlow<List<Article>>(emptyList())
     val storageWarning = MutableStateFlow<String?>(null)
     private val articleLock = kotlinx.coroutines.sync.Mutex()
+    internal val study = StudyLog(this, viewModelScope, articleLock,
+        persist = { turn -> repo.putKv(turn.storageKey, kotlinx.serialization.json.Json.encodeToString(StudyTurn.serializer(),turn)) },
+        remove = { turns -> db.withTransaction { turns.forEach { db.dao().removeEntry(it.storageKey) } } })
     private fun commitArticles(after: () -> Unit = {}, block: suspend () -> Unit) {
         viewModelScope.launch {
             articleLock.withLock {
@@ -419,6 +422,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val cards = book.cards.values.filter { c -> c.occurrences.any { it.articleId == id } }
             .map { c -> c.copy(occurrences = c.occurrences.filterNot { it.articleId == id }) }
         commitArticles(after = {
+            study.forgetArticle(id)
             cards.forEach { saved ->
                 book.cards[saved.id]?.let { current -> book.cards[saved.id] = current.copy(occurrences = current.occurrences.filterNot { it.articleId == id }) }
             }
@@ -431,7 +435,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             repo.deleteArticle(id)
             keys.forEach { db.dao().deleteDraftKey(kotlinx.serialization.json.Json.encodeToString(DraftKey.serializer(), it)) }
             cards.forEach { repo.saveCard(it, scheduler.state(it.id)) }
-            repo.kv().filter { (k,v) -> k == "pos:read:$id" || k.startsWith("pos:anchor:$id:") ||
+            repo.kv().filter { (k,v) -> k.startsWith("pos:study:$id:") || k == "pos:read:$id" || k.startsWith("pos:anchor:$id:") ||
                 k.startsWith("trans:$id:") || (k == "pos:last" && v == id) }.keys.forEach { db.dao().removeEntry(it) }
         }
     }
@@ -797,6 +801,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { (vault as? app.yejian.english.data.KeystoreVault)?.warm() } } }
 
     suspend fun loadAll() {
+        study.reset()
         spaceBook.load(repo.loadSpaces()); spaceBook.ensureDefault(System.currentTimeMillis())?.let { repo.saveSpace(it) }
         spaceBook.migrateDefaultName(System.currentTimeMillis())?.let { repo.saveSpace(it) } // 收件箱 → 默认书架（id 不变）
         translationJobs.values.toList().forEach { it.cancel() }
@@ -817,6 +822,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         repo.loadDrafts().forEach { d -> runCatching { kotlinx.serialization.json.Json.decodeFromString<DraftKey>(d.key) }.getOrNull()?.let { k -> drafts.save(k, d.text); if (d.done) drafts.markDone(k) } }
         repo.loadEvents().forEach { events.record(it) }
         val kv = repo.kv()
+        study.restore(kv)
         kv["retention"]?.toDoubleOrNull()?.let { setRetention(it, persist = false) }
         prefs.value = ReadingPrefs(kv["serif"]?.toBoolean() ?: true, kv["size"]?.toIntOrNull() ?: 21, kv["lh"]?.toFloatOrNull() ?: 1.65f)
         kv["ui:space"]?.let { selectedSpace.value = it }

@@ -18,8 +18,9 @@ jobs:
         with:
           packages: 'platforms;android-37.1 build-tools;37.0.0'
       - name: Label the isolated test app
-        run: sed -i 's/>页间</>页间·学习体验</' app/src/main/res/values/strings.xml
-      - run: sed -i 's/\.levelpreview2"/.readerpreview"/' app/build.gradle.kts
+        run: sed -i 's/>页间</>页间·精读体验</' app/src/main/res/values/strings.xml
+      - run: sed -i 's/\.levelpreview2"/.studychatpreview"/' app/build.gradle.kts
+      - run: sed -i "s/-learning-preview/-chat-preview/" app/build.gradle.kts
       - run: bash gradlew --no-daemon -PlevelReviewPreview=true :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:

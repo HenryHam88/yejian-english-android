@@ -58,6 +58,8 @@ fun articleCardCount(state: AppState, a: Article) = state.book.cards.values.coun
 @Composable
 fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit) {
     val c = LocalYejian.current
+    var studyHistory by remember { mutableStateOf(false) }
+    if (studyHistory) StudyWindow(state) { studyHistory = false }
     var stats by remember { mutableStateOf(false) }
     if (stats) { StatsScreen(state) { stats = false }; return }
     val articles by state.articles.collectAsState()
@@ -91,7 +93,7 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
     }
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Spacer(Modifier.height(18.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) { Text(dateLine(), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = c.text2, modifier = Modifier.weight(1f)); HelpButton(state); SpaceFilterPill(state) }
+        Row(verticalAlignment = Alignment.CenterVertically) { Text(dateLine(), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = c.text2, modifier = Modifier.weight(1f)); IconButton({ studyHistory = true }) { StudyClock() }; HelpButton(state); SpaceFilterPill(state) }
         Spacer(Modifier.height(10.dp))
         Text(greeting(), style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.semantics { heading() })
         Text("把今天读完，就是实实在在的进步。", style = MaterialTheme.typography.bodyLarge, color = c.text2, modifier = Modifier.padding(top = 6.dp))

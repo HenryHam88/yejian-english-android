@@ -135,6 +135,8 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
     val v = article.current
     val version = state.translationKey(article)
     var overview by rememberSaveable(version) { mutableStateOf(state.overview.value && version !in state.readerPositions && (state.readProgress.value[article.id] ?: 0f) == 0f) }
+    var historyOpen by rememberSaveable(version) { mutableStateOf(false) }
+    if (historyOpen) StudyWindow(state, articleId = article.id) { historyOpen = false }
     var deep by rememberSaveable(version) { mutableIntStateOf(-1) }
     if (overview) {
         Overview(state, article) { overview = false }
@@ -142,7 +144,7 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
     }
     LaunchedEffect(version) { state.markOpened(article.id) }
     v.paragraphs.getOrNull(deep)?.let { paragraph ->
-        SentenceReader(state, paragraph.segments.map { it.text }) { deep = -1 }
+        SentenceReader(state, article, paragraph) { deep = -1 }
     }
     var savedScroll by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val wv by state.wordsVersion.collectAsState(); val cv by state.cardsVersion.collectAsState(); val filter by state.readFilter.collectAsState()
@@ -184,7 +186,8 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
     Row(Modifier.fillMaxSize()) {
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(horizontal = edge, vertical = 16.dp)) {
             item(key = "translate-bar", contentType = "translate-bar") { Column {
-                Row {
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    TextButton({ historyOpen = true }) { Text("AI 学习记录") }
                     TextButton({ overview = true }) { Text("文章概览") }
                     TextButton(immerse) { Text("沉浸阅读") }
                     HelpButton(state)
