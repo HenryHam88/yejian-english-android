@@ -93,7 +93,11 @@ internal fun SentenceReader(state: AppState, article: Article, paragraph: app.ye
     val translation = turns.firstOrNull { it.translation }
     var ask by rememberSaveable { mutableStateOf(false) }
     if (ask) {
-        StudyWindow(state, source, article.id) { ask = false }
+        StudyWindow(state, remember(source) { log.latest(source) }, article.id, jump = {
+            state.studyJump.value = it
+            ask = false
+            close()
+        }) { ask = false }
         return
     }
     Dialog(close) {

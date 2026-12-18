@@ -58,8 +58,13 @@ fun articleCardCount(state: AppState, a: Article) = state.book.cards.values.coun
 @Composable
 fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit) {
     val c = LocalYejian.current
-    var studyHistory by remember { mutableStateOf(false) }
-    if (studyHistory) StudyWindow(state) { studyHistory = false }
+    var studyHistory by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if (studyHistory) StudyWindow(state, jump = {
+        studyHistory = false
+        state.openTab = 0
+        state.studyJump.value = it
+        onOpen(it.articleId)
+    }) { studyHistory = false }
     var stats by remember { mutableStateOf(false) }
     if (stats) { StatsScreen(state) { stats = false }; return }
     val articles by state.articles.collectAsState()

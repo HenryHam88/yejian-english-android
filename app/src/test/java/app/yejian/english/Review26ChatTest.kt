@@ -23,4 +23,26 @@ class Review26ChatTest {
         assertTrue(payload.contains("answer3") && payload.contains("answer5"))
         assertFalse(studyMessages(src,"translate",prior,true).toString().contains("answer5"))
     }
+
+    @Test fun streamAndFormatting() {
+        val chunk = """data: {"choices":[{"delta":{"content":"中"}}]}"""
+        val seen = mutableListOf<String>()
+        assertEquals("中中", app.yejian.english.ai.readChat(sequenceOf(chunk,chunk,"data: [DONE]")) { seen.add(it) })
+        assertEquals("中",seen.first())
+        assertTrue(runCatching { app.yejian.english.ai.readChat(sequenceOf(chunk)) {} }.isFailure)
+        val blocks = answerLines("> 引用\n|词|含义|\n|---|:---:|\n|bank|河岸|")
+        assertTrue(blocks.first().quote)
+        assertEquals("河岸",blocks.last().table[1][1])
+    }
+
+    @Test fun separateHistories() {
+        val a = StudySource("a",1,"s","Hello")
+        val h = StudySource("",0,"","")
+        val turns = listOf(StudyTurn(a,"private","earlier","m"),StudyTurn(h,"help","guide-answer","m"))
+        assertFalse(studyMessages(a.copy(session="new"),"q",turns,false).toString().contains("earlier"))
+        val help = studyMessages(h,"q",turns,false).toString()
+        assertFalse(help.contains("private"))
+        assertTrue(help.contains("guide-answer"))
+        assertFalse(studyMessages(a,"q",turns,false).toString().contains("guide-answer"))
+    }
 }

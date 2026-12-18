@@ -136,7 +136,19 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
     val version = state.translationKey(article)
     var overview by rememberSaveable(version) { mutableStateOf(state.overview.value && version !in state.readerPositions && (state.readProgress.value[article.id] ?: 0f) == 0f) }
     var historyOpen by rememberSaveable(version) { mutableStateOf(false) }
-    if (historyOpen) StudyWindow(state, articleId = article.id) { historyOpen = false }
+    if (historyOpen) StudyWindow(state, articleId = article.id, jump = {
+        historyOpen = false
+        state.studyJump.value = it
+    }) { historyOpen = false }
+    val jump by state.studyJump.collectAsState()
+    LaunchedEffect(jump, overview) {
+        val target = jump ?: return@LaunchedEffect
+        if (target.articleId != article.id) return@LaunchedEffect
+        if (overview) { overview = false; return@LaunchedEffect }
+        val pos = v.paragraphs.indexOfFirst { p -> p.segments.any { it.id == target.segment } }
+        if (pos >= 0) list.scrollToItem(pos + 1)
+        state.studyJump.value = null
+    }
     var deep by rememberSaveable(version) { mutableIntStateOf(-1) }
     if (overview) {
         Overview(state, article) { overview = false }

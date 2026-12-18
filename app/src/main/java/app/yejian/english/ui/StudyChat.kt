@@ -33,7 +33,7 @@ import java.time.format.DateTimeFormatter
 private fun stamp(t: Long) = Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MM/dd HH:mm"))
 
 @Composable
-internal fun StudyWindow(state: AppState, initial: StudySource? = null, articleId: String? = null, close: () -> Unit) {
+internal fun StudyWindow(state: AppState, initial: StudySource? = null, articleId: String? = null, jump: ((StudySource) -> Unit)? = null, close: () -> Unit) {
     val log = state.study
     val articles by state.articles.collectAsState()
     val c = LocalYejian.current
@@ -42,6 +42,13 @@ internal fun StudyWindow(state: AppState, initial: StudySource? = null, articleI
     var showIndex by rememberSaveable { mutableStateOf(initial == null) }
     var query by rememberSaveable { mutableStateOf("") }
     var deleting by remember { mutableStateOf<StudySource?>(null) }
+    val help = initial?.help == true
+    var renaming by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    fun select(s: StudySource) {
+        selected = kotlinx.serialization.json.Json.encodeToString(StudySource.serializer(),s)
+        showIndex = false
+    }
     val fromList = initial == null
     val indexScroll = rememberLazyListState()
     fun back() {
@@ -62,11 +69,26 @@ internal fun StudyWindow(state: AppState, initial: StudySource? = null, articleI
                     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp,vertical = if (compact) 0.dp else 6.dp),verticalAlignment = Alignment.CenterVertically) {
                         IconButton({ back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"返回") }
                         Column(Modifier.weight(1f)) {
-                            Text(if (source == null) "AI 学习记录" else "AI 精读",fontWeight = FontWeight.Bold,fontSize = 18.sp)
-                            if (!compact) Text(if (source == null) "保存在本机 · 可离线查看" else article?.title.orEmpty(),
+                            Text(if (source == null) (if (help) "帮助记录" else "AI 学习记录")
+                                else log.threads[source]?.firstOrNull()?.title.orEmpty().ifBlank { if (help) "页间帮助" else "AI 精读" },
+                                maxLines=1, overflow=TextOverflow.Ellipsis,fontWeight = FontWeight.Bold,fontSize = 18.sp)
+                            if (!compact) Text(if (source == null) "保存在本机 · 可离线查看" else if (help) "仅使用内置说明和本对话" else article?.title.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,color = c.text2,maxLines = 1,overflow = TextOverflow.Ellipsis)
                         }
                         if (source != null) {
+                            Box {
+                                IconButton({ menu = true }) { Icon(Icons.Default.MoreVert,"会话选项") }
+                                DropdownMenu(menu,{ menu = false }) {
+                                    DropdownMenuItem({ Text("新建对话") }, {
+                                        menu = false
+                                        select(source.copy(session = java.util.UUID.randomUUID().toString()))
+                                    })
+                                    DropdownMenuItem({ Text("重命名") }, { menu = false; renaming = true },
+                                        enabled = source in log.threads && source !in log.pending)
+                                    if (jump != null && article?.current?.versionNo == source.version)
+                                        DropdownMenuItem({ Text("跳回原文") }, { menu = false; jump(source) })
+                                }
+                            }
                             IconButton({ showIndex = true }) { StudyClock() }
                             if (!log.threads[source].isNullOrEmpty()) IconButton({ deleting = source },enabled = source !in log.pending) { Icon(Icons.Default.Delete,"删除本句对话") }
                         } else TextButton(close) { Text("关闭") }
@@ -76,14 +98,14 @@ internal fun StudyWindow(state: AppState, initial: StudySource? = null, articleI
                         val titles = remember(articles) { articles.associateBy { it.id } }
                         val rows = log.threads.entries.filter { (s,turns) ->
                             val a = titles[s.articleId]
-                            s.validIn(a) && (articleId == null || articleId == s.articleId) &&
-                            (query.isBlank() || a!!.title.contains(query.trim(),true) || s.sentence.contains(query.trim(),true) ||
+                            s.help == help && s.validIn(a) && (articleId == null || articleId == s.articleId) &&
+                            (query.isBlank() || turns.first().title.contains(query.trim(),true) || a?.title.orEmpty().contains(query.trim(),true) || s.sentence.contains(query.trim(),true) ||
                                 turns.any { it.question.contains(query.trim(),true) || it.answer.contains(query.trim(),true) })
                         }.sortedByDescending { it.value.last().time }
                         Column(Modifier.padding(horizontal = 18.dp)) {
                             Spacer(Modifier.height(12.dp))
-                            ShelfSearchField(query,{ query = it }, "搜索文章、原句或问答")
-                            if (rows.isEmpty()) Caption(if (query.isBlank()) "还没有精读记录。打开文章，点「逐句精读」后翻译或提问，回答就会保存在这里。" else "没有找到匹配的记录。",Modifier.padding(vertical = 24.dp))
+                            ShelfSearchField(query,{ query = it }, if (help) "搜索帮助对话" else "搜索文章、原句或问答")
+                            if (rows.isEmpty()) Caption(if (help && query.isBlank()) "还没有帮助对话。" else if (query.isBlank()) "还没有精读记录。打开文章，点「逐句精读」后翻译或提问，回答就会保存在这里。" else "没有找到匹配的记录。",Modifier.padding(vertical = 24.dp))
                             LazyColumn(state = indexScroll) {
                                 items(rows) { (s,turns) ->
                                     Column(Modifier.fillMaxWidth().clickable {
@@ -91,8 +113,8 @@ internal fun StudyWindow(state: AppState, initial: StudySource? = null, articleI
                                         showIndex = false
                                     }.padding(vertical = 16.dp)) {
                                         Text(titles[s.articleId]?.title.orEmpty(),maxLines=1,overflow=TextOverflow.Ellipsis,color=c.text2,style=MaterialTheme.typography.labelMedium)
-                                        Text(s.sentence,Modifier.padding(vertical=6.dp),maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=17.sp,fontWeight=FontWeight.Medium)
-                                        Caption("${turns.size} 条回答  ·  " + stamp(turns.last().time) + if (s.version != titles[s.articleId]?.current?.versionNo) "  ·  旧版原句" else "")
+                                        Text(turns.first().title.ifBlank { if (help) turns.first().question else s.sentence },Modifier.padding(vertical=6.dp),maxLines=2,overflow=TextOverflow.Ellipsis,fontSize=17.sp,fontWeight=FontWeight.Medium)
+                                        Caption("${turns.size} 条回答  ·  " + stamp(turns.last().time) + if (!help && s.version != titles[s.articleId]?.current?.versionNo) "  ·  旧版原句" else "")
                                     }
                                     HorizontalDivider(color=c.line)
                                 }
@@ -103,9 +125,16 @@ internal fun StudyWindow(state: AppState, initial: StudySource? = null, articleI
                 }
             }
         }
+        if (renaming && source != null) {
+            var name by remember(source) { mutableStateOf(log.threads[source]?.firstOrNull()?.title.orEmpty()) }
+            AlertDialog({ renaming = false },title = { Text("重命名对话") },
+                text = { OutlinedTextField(name,{ name = it.take(64) },singleLine=true,label={Text("对话名称")}) },
+                confirmButton = { TextButton({ log.rename(source,name); renaming=false },enabled=name.isNotBlank()) { Text("保存") } },
+                dismissButton = { TextButton({ renaming=false }) { Text("取消") } })
+        }
         deleting?.let { s ->
-            AlertDialog({ deleting = null },title = { Text("删除本句对话？") },
-                text = { Text("本机保存的这句译文、提问和回答将一起删除。文章和闪卡会保留。") },
+            AlertDialog({ deleting = null },title = { Text("删除这段对话？") },
+                text = { Text("本机保存的本次提问和回答将一起删除。文章和闪卡会保留。") },
                 confirmButton = { TextButton({ log.clear(s); deleting = null }) { Text("删除",color = c.danger) } },
                 dismissButton = { TextButton({ deleting = null }) { Text("取消") } })
         }
@@ -125,11 +154,12 @@ private fun ColumnScope.Conversation(state: AppState, source: StudySource, compa
     val hasContext = turns.any { !it.translation }
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf("") }
-    fun send(q: String) {
+    var stream by rememberSaveable { mutableStateOf(true) }
+    fun send(q: String, regenerate: Boolean = false) {
         if (pending != null || q.isBlank()) return
         if (!state.gameTextConfigured()) { log.errors[source] = "请在设置中配置通用文本模型。"; return }
         if (!state.online) { log.errors[source] = "当前离线，已保留你的问题。"; return }
-        log.send(source,q,context)
+        log.send(source,q,context,regenerate=regenerate,stream=stream)
     }
     LaunchedEffect(turns.size, pending) {
         if (pending != null) list.scrollToItem(turns.size+1)
@@ -138,11 +168,11 @@ private fun ColumnScope.Conversation(state: AppState, source: StudySource, compa
     }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,contentPadding=PaddingValues(horizontal=20.dp,vertical=18.dp)) {
         item {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.bgAlt).padding(16.dp)) {
+            if (source.help) Caption("可询问页间的使用方法。请勿输入密钥或口令。") else Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.bgAlt).padding(16.dp)) {
                 Text("原句",style=MaterialTheme.typography.labelMedium,color=c.text2)
                 SelectionContainer { Text(source.sentence,Modifier.padding(top=6.dp),fontFamily=FontFamily.Serif,fontSize=19.sp,lineHeight=29.sp) }
             }
-            if (turns.isEmpty() && pending == null) {
+            if (!source.help && turns.isEmpty() && pending == null) {
                 SectionTitle("想先了解什么？")
                 listOf("讲解整句" to ANALYZE,"找出主谓宾" to "请找出句子主干，逐项解释。","举个相似的例子" to "请仿照这个句式举例并说明用法。").forEach { (label,q) ->
                     TextButton({ send(q) }) { Text(label) }
@@ -160,25 +190,32 @@ private fun ColumnScope.Conversation(state: AppState, source: StudySource, compa
                 TextButton({ clipboard.setText(AnnotatedString(turn.answer)); copied = turn.id }) { Text(if (copied == turn.id) "已复制" else "复制") }
             }
             StudyAnswer(turn.answer)
+            if (turn == turns.last() && !turn.translation && pending == null)
+                TextButton({ send(turn.question,true) }) { Text("重新生成") }
         }
         if (pending != null) item {
             UserQuestion(pending)
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical=12.dp))
-            Caption("正在处理，返回后可以从原句查看。")
+            log.partial[source]?.let { StudyAnswer(it) }
+
         }
     }
     HorizontalDivider(color=c.line)
     Column(Modifier.padding(horizontal=14.dp,vertical=6.dp)) {
         log.errors[source]?.let { Text(it,color=c.danger,style=MaterialTheme.typography.bodySmall) }
-        if (!compact) Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(stream,{stream=it},enabled=pending == null)
+            Text("流式输出",style=MaterialTheme.typography.bodySmall,color=c.text2)
             if (hasContext) Checkbox(context,{context=it},enabled=pending == null)
-            Text(if (hasContext) "附带本句最近 3 轮问答" else "原句与问题将发送给 AI",style=MaterialTheme.typography.bodySmall,color=c.text2)
+            Text(if (hasContext) "附带最近 3 轮问答" else if (source.help) "  ·  发送问题和说明" else "  ·  发送原句与问题",style=MaterialTheme.typography.bodySmall,color=c.text2)
         }
         Row(verticalAlignment=Alignment.Bottom) {
             OutlinedTextField(draft,{ log.drafts[source]=it },Modifier.weight(1f),enabled=pending==null,shape=RoundedCornerShape(22.dp),
-                placeholder={Text(if (turns.isEmpty()) "问问这句话…" else "继续追问…")},maxLines=if (compact) 1 else 4,colors=yFieldColors())
+                placeholder={Text(if (source.help && turns.isEmpty()) "你想了解什么？" else if (turns.isEmpty()) "问问这句话…" else "继续追问…")},maxLines=if (compact) 1 else 4,colors=yFieldColors())
             Spacer(Modifier.width(8.dp))
-            FilledIconButton({send(draft)},Modifier.padding(bottom=4.dp).size(48.dp),enabled=draft.isNotBlank() && pending==null,
+            if (pending != null) TextButton({log.stop(source)}) { Text("停止生成") }
+            else if (source.help) TextButton({send(draft)}, enabled=draft.isNotBlank() && state.gameTextConfigured()) { Text("发送问题") }
+            else FilledIconButton({send(draft)},Modifier.padding(bottom=4.dp).size(48.dp),enabled=draft.isNotBlank() && pending==null,
                 colors=IconButtonDefaults.filledIconButtonColors(containerColor=c.hero,contentColor=c.onHero)) {
                 Icon(Icons.Default.Send,"发送问题")
             }

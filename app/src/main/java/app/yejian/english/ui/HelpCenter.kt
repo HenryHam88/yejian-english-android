@@ -52,21 +52,30 @@ internal suspend fun askText(state: AppState, messages: JsonArray): String {
 
 @Composable
 internal fun HelpButton(state: AppState) {
-    var open by remember { mutableStateOf(false) }
+    var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     TextButton({ open = true }, Modifier.heightIn(min = 48.dp)) { Text("帮助") }
     if (open) HelpDialog(state) { open = false }
 }
 
 @Composable
 internal fun HelpDialog(state: AppState, seed: String = "", reading: Boolean = false, close: () -> Unit) {
-    var ask by remember { mutableStateOf(seed.isNotBlank() || reading) }
+    var ask by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(seed.isNotBlank() || reading) }
     var query by remember { mutableStateOf("") }
-    var question by remember { mutableStateOf(seed) }
-    var answer by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
+    if (ask) {
+        val initial = androidx.compose.runtime.saveable.rememberSaveable {
+            if (seed.isBlank()) "" else java.util.UUID.randomUUID().toString()
+        }
+        val base = app.yejian.english.StudySource("",0,"","",initial)
+        val source = remember { if (initial.isEmpty()) state.study.latest(base) else base }
+        LaunchedEffect(source) {
+            if (seed.isNotBlank() && source !in state.study.threads && source !in state.study.drafts) state.study.drafts[source] = seed
+        }
+        StudyWindow(state,source) { if (seed.isBlank()) ask = false else close() }
+        return
+    }
     val c = LocalYejian.current
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        val scope = rememberCoroutineScope()
+
         Surface(Modifier.padding(14.dp).widthIn(max = 540.dp).fillMaxWidth().imePadding(), shape = MaterialTheme.shapes.extraLarge, color = c.surface, contentColor = c.text) {
             Column(Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -88,27 +97,6 @@ internal fun HelpDialog(state: AppState, seed: String = "", reading: Boolean = f
                             Caption(v)
                             HorizontalDivider(color = c.line)
                         }
-                    } else {
-                        val target = state.aiBook.resolved(AiUse.TEXT)
-                        val ready = state.gameTextConfigured()
-                        if (answer.isNotBlank()) StudyAnswer(answer)
-                        OutlinedTextField(question, { question = it; answer = "" }, Modifier.fillMaxWidth(), enabled = !busy, minLines = 3, maxLines = 8,
-                            label = { Text(if (reading) "原句与问题（可改）" else "你想了解什么？") }, colors = yFieldColors())
-                        Caption(if (!ready) "请在设置 → AI 模型配置通用文本。使用说明无需联网。"
-                            else "发给 " + target.model + " · 可能收费。仅发送框内文字和" + (if (reading) "精读指令" else "内置帮助说明") + "。请勿填写密钥或口令。")
-                        PrimaryButton(if (busy) "正在询问…" else "发送问题", Modifier.fillMaxWidth(), ready && !busy && question.isNotBlank()) {
-                            if (!busy) {
-                                busy = true
-                                val payload = askMessages(question, reading)
-                                scope.launch {
-                                    try { answer = if (!state.online) "当前离线，问题已保留。" else askText(state, payload) }
-                                    catch (e: CancellationException) { throw e }
-                                    catch (_: Exception) { answer = "没有收到有效回答，请检查网络和通用文本模型后重试。" }
-                                    finally { busy = false }
-                                }
-                            }
-                        }
-                        Caption("AI 回答可能有误。关闭窗口后不保留对话。")
                     }
                 }
             }

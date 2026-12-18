@@ -388,6 +388,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val trash = MutableStateFlow<List<Article>>(emptyList())
     val storageWarning = MutableStateFlow<String?>(null)
     private val articleLock = kotlinx.coroutines.sync.Mutex()
+    internal val studyJump = MutableStateFlow<StudySource?>(null)
     internal val study = StudyLog(this, viewModelScope, articleLock,
         persist = { turn -> repo.putKv(turn.storageKey, kotlinx.serialization.json.Json.encodeToString(StudyTurn.serializer(),turn)) },
         remove = { turns -> db.withTransaction { turns.forEach { db.dao().removeEntry(it.storageKey) } } })
@@ -801,6 +802,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { (vault as? app.yejian.english.data.KeystoreVault)?.warm() } } }
 
     suspend fun loadAll() {
+        studyJump.value = null
         study.reset()
         spaceBook.load(repo.loadSpaces()); spaceBook.ensureDefault(System.currentTimeMillis())?.let { repo.saveSpace(it) }
         spaceBook.migrateDefaultName(System.currentTimeMillis())?.let { repo.saveSpace(it) } // 收件箱 → 默认书架（id 不变）
