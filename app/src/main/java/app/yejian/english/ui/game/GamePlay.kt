@@ -463,7 +463,7 @@ fun GameResultsScreen(state: AppState, req: PlayRequest, r: GameResult, onExit: 
     LaunchedEffect(r) { delay(300); roll.animateTo(r.score.toFloat(), tween(1200)) }
     val starAnims = remember { List(3) { Animatable(0f) } }
     LaunchedEffect(r) { starAnims.forEachIndexed { i, a -> if (i < r.stars) launch { delay(750L + i * 400L); a.animateTo(1f, tween(450)) } } }
-    var added by remember { mutableStateOf<Int?>(null) }
+    var added by remember(state.cardFailures.collectAsState().value) { mutableStateOf<Int?>(null) }
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c.bg, c.bgAlt))).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(56.dp))
         Text(title, color = c.text2, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

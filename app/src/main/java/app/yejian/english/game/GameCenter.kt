@@ -23,7 +23,15 @@ data class PlayRequest(val words: List<GameWord>, val settings: GameSettings, va
 sealed interface GameScreen {
     data object Hub : GameScreen
     /** 选词：purpose = free（自由模式）/ list（新建或编辑词单）。 */
-    data class Picker(val purpose: String, val articleId: String? = null, val listId: String? = null) : GameScreen
+    data class Picker(val purpose: String, val articleId: String? = null, val listId: String? = null) : GameScreen {
+        // Keep large word sets out of Android's saved-instance-state bundle.
+        var selection: WordPicker? = null
+        var selectedArticle: String? = null
+        var sources: Set<String>? = null
+        var lastDraw: Pair<DrawDeck, Set<String>>? = null
+        var scrollIndex = 0
+        var scrollOffset = 0
+    }
     data class Setup(val words: List<GameWord>) : GameScreen
     data class Map(val listId: String) : GameScreen
     data class Preview(val listId: String, val index: Int) : GameScreen
@@ -105,9 +113,23 @@ class GameCenter(
     /** 对比页做完回到哪一页。 */
     val compareBack = MutableStateFlow<GameScreen>(GameScreen.Gallery)
     private var mapFromLists = false
+    private var setupOrigin: GameScreen? = null
+    private var pickerOrigin: GameScreen = GameScreen.Hub
+    fun leaveSetup() = go(setupOrigin ?: GameScreen.Picker("free"))
+    fun leavePicker() = go(pickerOrigin)
     fun go(s: GameScreen) {
-        if (s is GameScreen.Map && screen.value !is GameScreen.Preview && screen.value !is GameScreen.Map)
-            mapFromLists = screen.value == GameScreen.Lists
+        val from = screen.value
+        if (s is GameScreen.Setup && from !is GameScreen.Setup) setupOrigin = from
+        if (s is GameScreen.Picker && from !is GameScreen.Setup)
+            pickerOrigin = when (from) {
+                GameScreen.Lists, is GameScreen.Map -> from
+                else -> GameScreen.Hub
+            }
+        if (s is GameScreen.Map && from !is GameScreen.Preview && from !is GameScreen.Map && from !is GameScreen.Setup)
+            mapFromLists = from == GameScreen.Lists || (from is GameScreen.Picker &&
+                (pickerOrigin == GameScreen.Lists || (pickerOrigin is GameScreen.Map && mapFromLists)))
+        if (s !is GameScreen.Setup) setupOrigin = null
+        if (s == GameScreen.Hub) pickerOrigin = GameScreen.Hub
         screen.value = s
         subPage.value = s != GameScreen.Hub
     }

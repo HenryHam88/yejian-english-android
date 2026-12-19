@@ -823,6 +823,53 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         // 后台预热 Keystore：提前解密已保存的密钥，点词 / 一键语境义时不再在主线程跨进程解密
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { (vault as? app.yejian.english.data.KeystoreVault)?.warm() } } }
 
+    val restoring = MutableStateFlow(false)
+    val restoreMessage = MutableStateFlow<String?>(null)
+    val canUndoRestore = MutableStateFlow(false)
+    private var rollback: app.yejian.english.domain.backup.RestoreManager? = null
+
+    // A restore belongs to the app, even if the settings page is recreated.
+    fun applyRestore(staged: app.yejian.english.domain.backup.RestoreManager? = null) {
+        if (restoring.value) return
+        val manager = staged ?: rollback ?: return
+        restoring.value = true
+        restoreMessage.value = null
+        viewModelScope.launch {
+            var replaced = false
+            try {
+                articleLock.withLock {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            game.flushNow()
+                            if (staged != null) {
+                                val outcome = manager.commit(confirmedOverwrite = true)
+                                check(outcome.ok)
+                                "恢复完成，已重新加载学习数据。请重新配置 AI 服务。"
+                            } else {
+                                check(manager.undoLastRestore())
+                                "已回退上一次恢复。"
+                            }
+                        }
+                        replaced = true
+                        rollback = staged
+                        canUndoRestore.value = rollback != null
+                        game.go(app.yejian.english.game.GameScreen.Hub)
+                        wordImportDraft.value = ""
+                        loadAll()
+                        restoreMessage.value = result
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) {
+                if (replaced) {
+                    loaded.value = false
+                    loadError.value = "数据已替换，但重新读取失败。请检查存储空间后重试。"
+                } else restoreMessage.value = "操作未完成，请检查备份内容和存储空间。"
+            } finally { restoring.value = false }
+        }
+    }
+
+    val wordImportDraft = MutableStateFlow("")
     suspend fun loadAll() {
         studyJump.value = null
         study.reset()
@@ -966,20 +1013,71 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         }
     }
 
+    val cardWriteError = MutableStateFlow<String?>(null)
+    val cardFailures = MutableStateFlow(0)
+    val savingCards = MutableStateFlow(0)
     fun commitCards(batchId: String, plan: DedupPlan, mode: CardMode, isDemo: Boolean): BatchResult {
-        val r = book.commit(batchId, plan, mode, isDemo=isDemo)
-        persistCards(r.created + r.reusedLinks.map { it.first })
-        r.created.forEach { record(EventType.CARD_CREATED, it, book.cards[it]?.occurrences?.firstOrNull { o -> article(o.articleId) != null }?.articleId, isDemo, correct = null, idKey = "create:$it") }
+        val owner = book
+        owner.batch(batchId)?.let { return it }
+        val r = owner.commit(batchId,plan,mode,isDemo=isDemo)
+        val ids = (r.created + r.reusedLinks.map { it.first }).distinct()
+        if (ids.isEmpty()) return r
+        val now = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault().id
+        val created = r.created.map { id ->
+            val source = owner.cards[id]?.occurrences?.firstOrNull { article(it.articleId) != null }
+            LearningEvent("create:$id",EventType.CARD_CREATED,id,source?.articleId,false,false,isDemo,now,zone)
+        }
+        val changes = ids.map { owner.cards.getValue(it) }
+        savingCards.value++
+        viewModelScope.launch {
+            try {
+                articleLock.withLock {
+                    if (owner !== book) return@withLock
+                    val rows = changes.filter { it.id in owner.cards }.map { it to scheduler.state(it.id) }
+                    db.withTransaction {
+                        rows.forEach { (card,srs) -> repo.saveCard(card,srs) }
+                        created.forEach { check(repo.recordEvent(it)) }
+                    }
+                    created.forEach { events.record(it) }
+                    cardsVersion.value++
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) {
+                owner.undo(batchId)
+                cardFailures.value++
+                cardWriteError.value = "本批制卡未保存，已撤回本批变更。请检查存储空间后重新制卡。"
+                cardsVersion.value++
+            } finally { savingCards.value-- }
+        }
         cardsVersion.value++
         return r
     }
+
     fun undoBatch(batchId: String, r: BatchResult) {
-        book.undo(batchId)
-        viewModelScope.launch { articleLock.withLock { db.withTransaction { r.created.forEach { repo.deleteCard(it) } } } }
-        persistCards(r.reusedLinks.map { it.first }); cardsVersion.value++
-    }
-    private fun persistCards(ids: Collection<String>) = viewModelScope.launch {
-        articleLock.withLock { ids.distinct().forEach { id -> book.cards[id]?.let { repo.saveCard(it, scheduler.state(id)) } } }
+        val owner = book
+        viewModelScope.launch {
+            articleLock.withLock {
+                if (book !== owner || owner.batch(batchId) != r) return@withLock
+                if (r.created.any { !scheduler.state(it).isNew }) {
+                    cardWriteError.value = "本批已有学习记录，已保留卡片和排期。"
+                    return@withLock
+                }
+                val changed = r.reusedLinks.groupBy({ it.first },{ it.second }).mapNotNull { (id,links) ->
+                    owner.cards[id]?.let { it.copy(occurrences=it.occurrences-links.toSet()) to scheduler.state(id) }
+                }
+                try {
+                    db.withTransaction {
+                        r.created.forEach { repo.deleteCard(it); db.dao().deleteEvent("create:$it") }
+                        changed.forEach { (card,srs) -> repo.saveCard(card,srs) }
+                    }
+                    owner.undo(batchId)
+                    r.created.forEach { events.removeCreation(it) }
+                    cardsVersion.value++
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { cardWriteError.value = "无法撤销，本批卡片和记录已保留。" }
+            }
+        }
     }
 
     internal fun reviewId(rec: ReviewRecord) = reviewEvents[rec]?.eventId

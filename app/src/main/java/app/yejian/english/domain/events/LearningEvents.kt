@@ -29,6 +29,7 @@ class LearningEventLog {
     private val events = LinkedHashMap<String, LearningEvent>()
     /** 同 eventId 重复写入幂等（跨入口/重试去重）。 */
     fun record(e: LearningEvent): Boolean { if (e.eventId in events) return false; events[e.eventId] = e; return true }
+    internal fun removeCreation(id: String) { events.remove("create:$id") }
     fun all() = events.values.toList()
     private fun effective(): List<LearningEvent> {
         val undone = events.values.mapNotNull { it.undoesEventId }.toSet()

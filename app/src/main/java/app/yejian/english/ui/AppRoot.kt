@@ -61,6 +61,21 @@ fun AppRoot(state: AppState) {
         var question by remember { mutableStateOf<String?>(null) }
         CompositionLocalProvider(LocalAsk provides { text: String -> question = text }) { AppRootContent(state) }
         question?.let { HelpDialog(state, it) { question = null } }
+        val cardError by state.cardWriteError.collectAsState()
+        cardError?.let { message ->
+            AlertDialog(onDismissRequest={ state.cardWriteError.value=null },text={ Text(message) },
+                confirmButton={ TextButton({ state.cardWriteError.value=null }) { Text("知道了") } })
+        }
+        val restoring by state.restoring.collectAsState()
+        if (restoring) androidx.compose.ui.window.Dialog({},properties=androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress=false,dismissOnClickOutside=false)) {
+            Surface(shape=MaterialTheme.shapes.large) {
+                Column(Modifier.padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                    CircularProgressIndicator()
+                    Text("正在更新学习数据，请稍候", Modifier.padding(top=12.dp))
+                }
+            }
+        }
         val failed by state.game.writeFailed.collectAsState()
         if (failed) Surface(Modifier.align(Alignment.TopCenter).statusBarsPadding()) {
             TextButton({ state.retryGameSave() }) { Text("游戏进度未保存，检查存储后点此重试") }
@@ -96,8 +111,13 @@ private fun AppRootContent(state: AppState) {
     }
     // 文章「练习」里点了拼写游戏：切到游戏页，直接进选词（这篇文章的生词）
     val gReq by state.game.request.collectAsState()
-    LaunchedEffect(gReq) { gReq?.let { r -> state.lookup.close(); openArticle = null; importing = false; top = Top.GAME
+    var articleGame by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(gReq) { gReq?.let { r ->
+        state.lookup.close()
+        articleGame = openArticle != null && r.articleId == openArticle
+        if (!articleGame) { openArticle = null; importing = false; top = Top.GAME }
         state.game.go(app.yejian.english.game.GameScreen.Picker("free", r.articleId)); state.game.request.value = null } }
+    val articlePages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     // 正在玩：全屏（隐藏底部导航），按系统栏 + 输入法留出空间，键盘弹出时游戏区跟着缩
     val playing by state.game.playing.collectAsState()
     playing?.let { req ->
@@ -107,7 +127,18 @@ private fun AppRootContent(state: AppState) {
         return
     }
     val art = openArticle?.let { id -> state.articles.collectAsState().value.firstOrNull { it.id == id } }
-    if (art != null) { ArticleScreen(state, art) { openArticle = null }; return }
+    if (art != null) {
+        val gamePage by state.game.screen.collectAsState()
+        if (articleGame && gamePage != app.yejian.english.game.GameScreen.Hub) {
+            Surface(Modifier.fillMaxSize().systemBarsPadding().imePadding(),color=c.bg) {
+                Box(Modifier.padding(horizontal=16.dp)) { app.yejian.english.ui.game.GameTab(state) }
+            }
+        } else {
+            LaunchedEffect(Unit) { articleGame = false }
+            articlePages.SaveableStateProvider(art.id) { ArticleScreen(state, art) { articlePages.removeState(art.id); openArticle = null } }
+        }
+        return
+    }
     // 导入成功：直达文章工作区；返回时回到该文章所在空间
     if (importing) { ImportScreen(state, importTarget, onCancel = { importing = false }) { id -> importing = false; top = Top.ARTICLES; openSpace = state.article(id)?.spaceId ?: importTarget; openArticle = id }; return }
     val sp = openSpace

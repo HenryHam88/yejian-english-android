@@ -220,11 +220,11 @@ fun BanksScreen(state: AppState) {
     var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var importing by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var bq by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    var draft by remember { mutableStateOf("") }
+    val draft by state.wordImportDraft.collectAsState()
     val homeScroll = rememberScrollState()
     val scroll = if (!importing && open == null) homeScroll else key(open,importing) { rememberScrollState() }
     Column(Modifier.verticalScroll(scroll)) {
-        if (importing) { WordListImport(state, draft, { draft = it }) { importing = false }; return@Column }
+        if (importing) { WordListImport(state, draft, { state.wordImportDraft.value = it }) { importing = false }; return@Column }
         val bank = open?.let { state.banks.banks[it] }
         if (bank != null) { BankDetail(state, bank, cardsVer + ver) { open = null }; return@Column }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 18.dp, bottom = 14.dp)) {
@@ -273,7 +273,7 @@ fun BankDetail(state: AppState, bank: WordBank, tick: Int, onBack: () -> Unit) {
     var q by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf<LearnState?>(null) }
     var sel by remember { mutableStateOf(setOf<String>()) }
-    var info by remember { mutableStateOf<String?>(null) }
+    var info by remember(state.cardFailures.collectAsState().value) { mutableStateOf<String?>(null) }
     val list = remember(q, filter, tick, info) { state.banks.search(bank.id, q, filter) { state.learnState(it) } }
     var shown by remember(q, filter, bank.id) { mutableStateOf(200) }
     val src = app.yejian.english.domain.strategy.LearnSource.BankSrc(bank.id)
@@ -318,15 +318,21 @@ fun BankDetail(state: AppState, bank: WordBank, tick: Int, onBack: () -> Unit) {
     PrimaryButton("勾选制卡（${sel.size}）", Modifier.fillMaxWidth(), enabled = sel.isNotEmpty()) {
         val chosen = bank.entries.filter { it.point.key in sel }
         var created = 0; var reused = 0; val hints = mutableListOf<String>()
+        val grouped = linkedMapOf<CardMode,MutableList<Candidate>>()
         chosen.forEach { e ->
             val existing = state.book.cards.values.filter { !it.isDemo && !it.excluded && it.point == e.point }.map { it.mode }.toSet()
             val d = state.policy.decide(e.point, listOf(src), existing)
             state.policy.excludeOldPrompt(d)?.takeIf { existing.isNotEmpty() }?.let { hints += e.headword + "：" + it }
             d.modes.forEach { m ->
                 val cand = Candidate(e.point, e.zh, listOf(Occurrence("bank:" + bank.id, SpanAnchor("bank", 0, 0, 0), e.headword)), false)
-                val r = state.commitCards("bank:${bank.id}:${e.point.key}:$m", state.book.plan(listOf(cand), m), m, false)
-                created += r.created.size; reused += r.reusedLinks.size
+                grouped.getOrPut(m) { mutableListOf() }.add(cand)
             }
+        }
+        grouped.forEach { (mode,candidates) ->
+            val plan = state.book.plan(candidates,mode)
+            val batch = state.commitCards("bank:" + java.util.UUID.randomUUID(),plan,mode,false)
+            created += batch.created.size
+            reused += plan.reuseCount
         }
         info = "新建 $created · 复用 $reused · 可在全部空间的闪卡复习查看" + if (hints.isNotEmpty()) "\n" + hints.joinToString("\n") else ""; sel = emptySet()
     }
@@ -404,7 +410,12 @@ fun BackupSection(state: AppState) {
     var mode by remember { mutableStateOf<String?>(null) } // export / restore
     var msg by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<RestorePreview?>(null) }
-    val manager = remember { RestoreManager(state.backupCodec, state.localStore) }
+    var manager by remember { mutableStateOf<RestoreManager?>(null) }
+    var validating by remember { mutableStateOf(false) }
+    var confirmUndo by remember { mutableStateOf(false) }
+    val canUndo by state.canUndoRestore.collectAsState()
+    val result by state.restoreMessage.collectAsState()
+    result?.let { Caption(it) }
     SettingsGroup("本机数据") {
         SettingsRow("文章", fmtCount(articles.count { !it.isDemo }) + " 篇", Icons.Default.List, trailing = {}); GroupDivider()
         SettingsRow("卡片", fmtCount(state.book.cards.size) + " 张 · 复习 " + fmtCount(state.events.formalReviewCount()) + " 次" + if (v < 0) "" else "", Icons.Default.Star, trailing = {}); GroupDivider()
@@ -444,8 +455,8 @@ fun BackupSection(state: AppState) {
             catch (_: Exception) { msg = "无法读取备份，请检查文件和读取权限后重试。" }
         } }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PrimaryButton("导出加密备份") { mode = "export"; msg = null }
-        QuietButton("从备份恢复") { opener.launch(arrayOf("*/*")); msg = null }
+        PrimaryButton("导出加密备份", enabled = !validating) { mode = "export"; msg = null; state.restoreMessage.value = null }
+        QuietButton("从备份恢复", enabled = !validating) { opener.launch(arrayOf("*/*")); msg = null; state.restoreMessage.value = null }
     }
     msg?.let { Spacer(Modifier.height(10.dp)); YCard(padding = 16.dp) { Caption(it) } }
     if (mode == "export") {
@@ -457,8 +468,21 @@ fun BackupSection(state: AppState) {
     }
     if (mode == "restore" && restoreBytes != null) {
         OutlinedTextField(pw, { pw = it }, label = { Text("备份口令") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp), shape = RoundedCornerShape(Radii.control), colors = bankFieldColors())
-        PrimaryButton("校验备份") { scope.launch { runCatching { withContext(Dispatchers.IO) { manager.stage(restoreBytes!!, pw.toCharArray()) } }
-            .onSuccess { preview = it }.onFailure { msg = "校验失败：${it.message}" } } }
+        PrimaryButton(if (validating) "正在校验…" else "校验备份", enabled = !validating) {
+            val bytes = restoreBytes ?: return@PrimaryButton
+            val candidate = RestoreManager(state.backupCodec,state.localStore)
+            val password = pw.toCharArray()
+            validating = true
+            msg = null
+            scope.launch {
+                try {
+                    preview = withContext(Dispatchers.IO) { candidate.stage(bytes,password) }
+                    manager = candidate
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { msg = "校验失败，请检查口令、文件和剩余空间。" }
+                finally { password.fill(' '); validating = false }
+            }
+        }
     }
     preview?.let { p ->
         AlertDialog({ preview = null }, containerColor = c.surface, shape = RoundedCornerShape(Radii.card), title = { Text("整库恢复（不合并）", fontWeight = FontWeight.SemiBold) }, text = { Column {
@@ -466,15 +490,18 @@ fun BackupSection(state: AppState) {
             Text("备份：文章 ${p.backup.articles} · 卡片 ${p.backup.cards} · 事件 ${p.backup.events}")
             p.warnings.forEach { Caption(it) }
             Warn("将先为本机生成可回退快照，再用备份整体替换本机数据。") } },
-            confirmButton = { TextButton({ preview = null; scope.launch {
-                val out = try { withContext(Dispatchers.IO) { state.game.flushNow(); manager.commit(confirmedOverwrite = true) } }
-                catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (_: Exception) { msg = "恢复未完成，请检查存储空间。"; return@launch }
-                if (out.ok) { state.loadAll(); msg = "恢复完成：文章 ${out.counts!!.articles} · 卡片 ${out.counts.cards}。请重新配置 AI 服务（未配置前不会发送任何数据）。" } else msg = out.error
-                mode = null; pw = "" } }) { Text("确认恢复", color = c.hero, fontWeight = FontWeight.SemiBold) } },
+            confirmButton = { TextButton({
+                manager?.let { state.applyRestore(it) }
+                preview = null; manager = null; restoreBytes = null; mode = null; pw = "" }) { Text("确认恢复", color = c.hero, fontWeight = FontWeight.SemiBold) } },
             dismissButton = { TextButton({ preview = null }) { Text("取消", color = c.text2) } })
     }
-    TextButton({ scope.launch { val ok = try { withContext(Dispatchers.IO) { state.game.flushNow(); manager.undoLastRestore() } }
-        catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { msg = "回退失败，请检查存储空间后重试。"; return@launch }; if (ok) state.loadAll(); msg = if (ok) "已回退上一次恢复" else "没有可回退的恢复" } }, Modifier.heightIn(min = 48.dp)) { Text("回退上一次恢复", color = c.text2) }
+    if (canUndo) {
+        Caption("本次运行期间可回退，退出应用或进程结束后快照会失效。")
+        TextButton({ confirmUndo = true }) { Text("回退上一次恢复", color = c.text2) }
+    }
+    if (confirmUndo) AlertDialog(onDismissRequest = { confirmUndo=false },
+        title = { Text("回退到恢复前？") },
+        text = { Text("回退将覆盖恢复后新增的学习记录。") },
+        confirmButton = { TextButton({ confirmUndo=false; state.applyRestore() }) { Text("确认回退") } },
+        dismissButton = { TextButton({ confirmUndo=false }) { Text("取消") } })
 }

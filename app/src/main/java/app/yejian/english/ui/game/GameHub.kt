@@ -280,9 +280,13 @@ fun WordPickerScreen(state: AppState, s: GameScreen.Picker) {
     val articles by state.articles.collectAsState()
     val lastOpened by state.lastOpened.collectAsState()
     val banks = remember { state.gameBanks() }
-    var articleSel by remember(s) { mutableStateOf(s.articleId ?: lastOpened?.takeIf { id -> articles.any { it.id == id } } ?: articles.firstOrNull { !it.isDemo }?.id ?: articles.firstOrNull()?.id) }
-    var sources by remember(s) { mutableStateOf(if (editing != null) emptySet() else if (s.articleId != null || (articleSel != null && s.purpose == "free")) setOf("article") else setOf("notebook")) }
-    val picker = remember(s) { WordPicker(editing?.words.orEmpty()).also { p -> editing?.words?.forEach { p.selected += it.key } } }
+    var articleSel by remember(s) { mutableStateOf(s.selectedArticle ?: s.articleId ?: lastOpened?.takeIf { id -> articles.any { it.id == id } } ?: articles.firstOrNull { !it.isDemo }?.id ?: articles.firstOrNull()?.id) }
+    var sources by remember(s) { mutableStateOf(s.sources ?: if (editing != null) emptySet() else if (s.articleId != null || (articleSel != null && s.purpose == "free")) setOf("article") else setOf("notebook")) }
+    val picker = remember(s) { s.selection ?: WordPicker(editing?.words.orEmpty()).also { p ->
+        editing?.words?.forEach { p.selected += it.key }
+        s.selection = p
+    } }
+    val wordScroll = androidx.compose.foundation.lazy.rememberLazyListState(s.scrollIndex,s.scrollOffset)
     var tick by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var naming by remember { mutableStateOf<String?>(null) }
@@ -296,7 +300,12 @@ fun WordPickerScreen(state: AppState, s: GameScreen.Picker) {
     val imageKeys = remember(pictures) { pictures.mapTo(hashSetOf()) { it.key } }
     val provisional = remember(pictures) { pictures.filter { it.provisional }.mapTo(hashSetOf()) { GameText.norm(it.word) } }
     fun pictured(w: GameWord) = w.key in imageKeys || WordDraw.id(w) in provisional
-    var undo by remember(s) { mutableStateOf<Pair<DrawDeck, Set<String>>?>(null) }
+    var undo by remember(s) { mutableStateOf(s.lastDraw) }
+    SideEffect { s.sources = sources; s.selectedArticle = articleSel; s.lastDraw = undo }
+    DisposableEffect(s) { onDispose {
+        s.scrollIndex = wordScroll.firstVisibleItemIndex
+        s.scrollOffset = wordScroll.firstVisibleItemScrollOffset
+    } }
     LaunchedEffect(sources, articleSel) {
         loading = true
         val parts = ArrayList<List<GameWord>>()
@@ -315,7 +324,7 @@ fun WordPickerScreen(state: AppState, s: GameScreen.Picker) {
     val currentWords = picker.all.also { tick }
     val allIds = remember(currentWords) { picker.all.mapTo(hashSetOf(), WordDraw::id) }
     val done = remember(allIds, shared) { allIds.count { it in shared.drawn } }
-    val back = { state.game.go(if (editing != null) GameScreen.Lists else GameScreen.Hub) }
+    val back = { state.game.leavePicker() }
     GameSubPage(if (editing != null) "编辑词单" else if (s.purpose == "list") "新建词单 · 选词" else "自由模式 · 选词", back,
         "来源可以多选：文章里还没掌握的词和这篇的闪卡词、生词本（标了不懂 / 学习中的词和全部闪卡词）、考试词表（只出还没掌握的词）。") {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -350,7 +359,7 @@ fun WordPickerScreen(state: AppState, s: GameScreen.Picker) {
         }
         val vis = remember(tick) { picker.visible() }
         Caption((if (loading) "加载中… · " else "") + "已选 " + picker.count.also { tick } + " / 共 " + picker.all.size + " 个义项", Modifier.padding(vertical = 6.dp))
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
+        LazyColumn(Modifier.weight(1f), state = wordScroll, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
             items(vis, key = { it.key }) { w ->
                 val on = picker.isSelected(w.key).also { tick }
                 val rowShape = RoundedCornerShape(20.dp)
@@ -580,7 +589,7 @@ fun FreeSetupScreen(state: AppState, words: List<GameWord>) {
     var naming by remember { mutableStateOf(false) }
     var confirmDel by remember { mutableStateOf<GamePreset?>(null) }
     val all = GamePresets.builtins + custom
-    GameSubPage("自由模式", { state.game.go(GameScreen.Picker("free")) }) {
+    GameSubPage("自由模式", { state.game.leaveSetup() }) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             Caption(words.size.toString() + " 个词 · " + summary(s))
             Text("预设", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = LocalYejian.current.text, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))

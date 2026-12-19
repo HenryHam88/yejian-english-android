@@ -406,7 +406,7 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
         )) { SelectionState(cands).also { it.showAiOnly = false } }
     sel.all = cands
     var tick by remember { mutableIntStateOf(0) }
-    var lastBatch by remember { mutableStateOf<Pair<String, BatchResult>?>(null) }
+    var lastBatch by remember(state.cardFailures.collectAsState().value) { mutableStateOf<Pair<String, BatchResult>?>(null) }
     var confirm by remember { mutableStateOf<DedupPlan?>(null) }
     var hideOld by rememberSaveable(article.id) { mutableStateOf(false) }
     var expanded by rememberSaveable(article.id) { mutableStateOf(setOf(0)) }
@@ -515,6 +515,7 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
             if (selection.isNotEmpty()) PrimaryButton("制卡（已选 ${selection.size}）", Modifier.fillMaxWidth().padding(bottom = 12.dp), enabled = sel.selected.isNotEmpty()) {
                 confirm = state.book.plan(cands.filter { it.point.key in sel.selected }, CardMode.RECOGNIZE, article.isDemo)
             }
+            else if (state.savingCards.collectAsState().value > 0) Caption("正在保存闪卡…")
             else lastBatch?.let { (id, r) ->
                 Row(verticalAlignment = Alignment.CenterVertically) { Caption("新建 ${r.created.size} 张 · 新增 ${r.reusedLinks.size} 处出处", Modifier.weight(1f)); TextButton({ state.undoBatch(id, r); lastBatch = null }) { Text("撤销本批", color = c.text) } }
                 if (r.created.isNotEmpty()) PrimaryButton("学习本批新卡 · ${r.created.size} 张",Modifier.fillMaxWidth()) {

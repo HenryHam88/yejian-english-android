@@ -307,7 +307,7 @@ internal fun CampaignResults(state: AppState, req: PlayRequest, r: GameResult, e
     val images = wordPictures(state, req.words)
     var picture by remember { mutableStateOf<CachedImage?>(null) }
     var study by remember { mutableIntStateOf(-1) }
-    var added by remember { mutableStateOf<Int?>(null) }
+    var added by remember(state.cardFailures.collectAsState().value) { mutableStateOf<Int?>(null) }
     val scroll = rememberLazyListState()
     LaunchedEffect(tab) { scroll.scrollToItem(0) }
     fun train() {

@@ -32,6 +32,7 @@ data class ArticleEntity(@PrimaryKey val id: String, val title: String, val isDe
     @Query("SELECT * FROM drafts") suspend fun drafts(): List<DraftEntity>
     @Upsert suspend fun upsertDraft(d: DraftEntity)
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertEvent(e: EventEntity): Long
+    @Query("DELETE FROM events WHERE eventId = :eventId") suspend fun deleteEvent(eventId: String)
     @Query("SELECT * FROM events") suspend fun events(): List<EventEntity>
     @Query("SELECT * FROM kv") suspend fun kv(): List<KvEntity>
     @Upsert suspend fun putKv(e: KvEntity)

@@ -143,6 +143,7 @@ data class BatchResult(val batchId: String, val created: List<String>, val reuse
 class CardBook(initial: List<StoredCard> = emptyList()) {
     val cards = LinkedHashMap<String, StoredCard>().apply { initial.forEach { put(it.id, it) } }
     private val batches = HashMap<String, BatchResult>()
+    internal fun batch(id: String) = batches[id]
     /** 待确认义项的收词（不建卡，等用户在原文确认义项）。 */
     val pending = LinkedHashMap<String, Candidate>()
 

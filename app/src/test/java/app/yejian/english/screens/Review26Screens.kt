@@ -1,6 +1,8 @@
 package app.yejian.english.screens
 
 import android.app.Application
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import android.graphics.Bitmap
 import android.os.Looper
 import androidx.compose.foundation.layout.*
@@ -296,6 +298,120 @@ class Review26Screens {
             rule.onNodeWithText("导入第一篇").assertExists()
             assertTrue(s.articles.value.isEmpty())
         }
+    }
+
+    @Test fun practicePickerReturnsToOriginalArticle() {
+        val s = state()
+        s.online = false
+        val a = article(s,"River")
+        settle()
+        navigation { AppRoot(s) }
+        rule.onNodeWithText("练习").performScrollTo().performClick()
+        rule.onNodeWithText("开始拼写游戏").performScrollTo().performClick()
+        settle()
+        assertEquals(a.id,(s.game.screen.value as GameScreen.Picker).articleId)
+        systemBack()
+        rule.onNodeWithText("开始拼写游戏").assertExists()
+        rule.onNodeWithText("River").assertExists()
+        systemBack()
+        rule.onNodeWithText("闪卡复习").assertExists()
+    }
+
+    @Test fun pickerRetainsFilterAndSelectionAndMapOrigin() {
+        val s = state()
+        val game = s.game
+        val list = game.saveList("Garden",words,3)
+        game.go(GameScreen.Lists)
+        game.go(GameScreen.Map(list.id))
+        game.go(GameScreen.Setup(list.words))
+        navigation { GameTab(s) }
+        rule.onNodeWithContentDescription("返回").performClick()
+        assertEquals(GameScreen.Map(list.id),game.screen.value)
+        systemBack()
+        assertEquals(GameScreen.Lists,game.screen.value)
+        val picker = GameScreen.Picker("free",listId=list.id)
+        rule.runOnIdle { game.go(picker) }
+        settle(700)
+        rule.onNode(hasSetTextAction()).performTextInput("apple")
+        rule.onNodeWithText("清空").performClick()
+        rule.onNodeWithText("全选").performClick()
+        rule.onNodeWithText("下一步（1）").performClick()
+        settle()
+        assertTrue(game.screen.value is GameScreen.Setup)
+        systemBack()
+        assertSame(picker,game.screen.value)
+        assertEquals("apple",picker.selection?.query)
+        assertEquals(1,picker.selection?.count)
+        assertTrue(picker.sources?.isEmpty() == true)
+        rule.onNodeWithText("下一步（1）").assertExists()
+    }
+
+    @Test fun importDraftSurvivesScreenRecreation() {
+        val s = state()
+        val tester = androidx.compose.ui.test.junit4.StateRestorationTester(rule)
+        tester.setContent { YejianTheme(false) { BanksScreen(s) } }
+        rule.onNodeWithText("导入词表").performScrollTo().performClick()
+        rule.onNode(hasSetTextAction()).performScrollTo().performTextInput("river")
+        tester.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText("river").assertExists()
+    }
+
+    @Test fun cardCreationLogFailureAndRetry() {
+        val s = state()
+        val db = AppState::class.java.getDeclaredField("db").apply { isAccessible=true }.get(s) as app.yejian.english.data.db.YejianDb
+        val sql = db.openHelper.writableDatabase
+        val m = CardMode.RECOGNIZE
+        val c = Candidate(TestPoint("river","n","stream"),"河流",emptyList(),false)
+        fun add(id: String) = s.commitCards(id,s.book.plan(listOf(c),m),m,false)
+        sql.execSQL("CREATE TRIGGER reject_creation BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'write failed'); END")
+        try {
+            add("one")
+            settle(700)
+            assertNotNull(s.cardWriteError.value)
+            assertTrue(s.book.cards.isEmpty())
+            assertTrue(kotlinx.coroutines.runBlocking { db.dao().cards().isEmpty() && db.dao().events().isEmpty() })
+        } finally { sql.execSQL("DROP TRIGGER reject_creation") }
+        val result = add("one")
+        settle()
+        val id = result.created.single()
+        assertTrue(add("two").created.isEmpty())
+        assertEquals(1,s.book.plan(listOf(c),m).reuseCount)
+        val reloaded = state()
+        assertTrue(id in reloaded.book.cards)
+        assertEquals(1,reloaded.events.cardHistory(setOf(id)).size)
+        s.undoBatch("one",result)
+        settle(700)
+        assertTrue(kotlinx.coroutines.runBlocking { db.dao().cards().isEmpty() && db.dao().events().isEmpty() })
+    }
+
+    @Test fun restoreSurvivesLeavingPageAndCanUndo() {
+        val s = state()
+        val original = article(s,"Before")
+        settle(700)
+        val manager = app.yejian.english.domain.backup.RestoreManager(s.backupCodec,s.localStore)
+        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            val bytes = s.backupCodec.encode(app.yejian.english.domain.backup.BackupPayload(),
+                "test-only-password".toCharArray(),System.currentTimeMillis(),false)
+            manager.stage(bytes,"test-only-password".toCharArray())
+        }
+        var show by androidx.compose.runtime.mutableStateOf(true)
+        render(false) { if (show) Column(Modifier.verticalScroll(rememberScrollState())) { BackupSection(s) } }
+        rule.runOnIdle { s.applyRestore(manager); show=false }
+        fun awaitLoad() {
+            val end = System.currentTimeMillis()+15000
+            while (s.restoring.value && System.currentTimeMillis()<end) settle(100)
+            assertFalse(s.restoring.value)
+        }
+        awaitLoad()
+        assertTrue(s.articles.value.isEmpty())
+        assertTrue(s.canUndoRestore.value)
+        rule.runOnIdle { show=true }
+        rule.onNodeWithText("回退上一次恢复").performScrollTo().performClick()
+        rule.onNodeWithText("确认回退").performClick()
+        awaitLoad()
+        assertNotNull(s.article(original.id))
+        assertNotNull(state().article(original.id))
+        assertFalse(s.canUndoRestore.value)
     }
 
     @Test fun helpOffline() {
