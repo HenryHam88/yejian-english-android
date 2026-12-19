@@ -763,7 +763,7 @@ fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.un
     fun grade(roundNo: Int) {
         if (busy) return
         scope.launch {
-            if (!state.online) { err = "离线：草稿已保存，联网后再提交"; retry = null; return@launch }
+            if (!state.online) { err = "离线：联网后再提交批改"; retry = null; return@launch }
             busy = true; err = null; retry = null; noModel = false
             val draft = text
             try {
@@ -771,10 +771,12 @@ fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.un
                 val vc = CritiqueValidator.validate(g.raw, source, draft)
                 if (roundNo == 1) {
                     session.submitFirst(draft, vc); round = 1
-                    state.record(EventType.TRANSLATION_SUBMIT, uid, article.id, article.isDemo, vc.overall == Verdict.CORRECT, first = true)
+                    if (!g.simulated) state.recordTranslation(key,false,vc.overall != Verdict.SUBSTANTIVE_ERROR)
                 } else {
                     val ref = state.translationChecker.reference(key, source, context)
                     cmp = session.submitRevision(draft, vc, ref); state.markDone(key)
+                    if (!g.simulated && session.first?.overall == Verdict.SUBSTANTIVE_ERROR)
+                        state.recordTranslation(key,true,vc.overall != Verdict.SUBSTANTIVE_ERROR)
                 }
                 if (!g.simulated && !article.isDemo) state.editCorrections(key) { it.graded(key, source, draft, vc) }
                 gradedBy = labelOf(g)
@@ -823,6 +825,10 @@ fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.un
             Text(source, style = readingStyle(state.prefs.collectAsState().value, c), modifier = Modifier.padding(top = 10.dp))
         }
         Spacer(Modifier.height(12.dp))
+        val draftFailures by state.draftFailures.collectAsState()
+        if (key in draftFailures) TextButton({ state.saveDraft(key,text) }) {
+            Text("草稿未保存，检查存储空间后点此重试",color=c.warn)
+        }
         OutlinedTextField(text, { text = it; state.saveDraft(key, it) }, label = { Text(if (round == 0) "你的初译" else "改译") }, readOnly = busy, shape = RoundedCornerShape(22.dp), colors = creamFieldColors(), modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp))
         Caption("草稿自动保存")
         if (noModel || (!configured && !simulated)) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {

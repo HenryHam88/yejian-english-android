@@ -13,14 +13,15 @@ class RoomLocalStore(private val db: YejianDb, private val dataDir: File) : Loca
     private val dao = db.dao()
     override val freeBytes: Long get() = dataDir.usableSpace
     override fun isEmpty() = dao.articlesSync().none { !it.isDemo } && dao.cardsSync().isEmpty()
-    override fun snapshot(): BackupPayload {
+    override fun snapshot(): BackupPayload = db.runInTransaction(java.util.concurrent.Callable {
+        val savedCards = dao.cardsSync()
         val kv = dao.kvSync().associate { it.k to it.v }
-        return BackupPayload(
+        BackupPayload(
             articles = dao.articlesSync().map { it.json },
             spaces = dao.spacesSync().map { kotlinx.serialization.json.Json.encodeToString(app.yejian.english.domain.space.Space.serializer(), Space(it.id, it.name, it.description, it.sortOrder, it.createdAt, it.updatedAt, it.isDefault, it.isPinned)) },
             words = dao.wordsSync().map { app.yejian.english.domain.vocab.WordMasteryBook.encode(app.yejian.english.domain.vocab.WordMark(it.lemma, it.status, it.updatedAt)) },
-            cards = dao.cardsSync().map { it.json },
-            srs = dao.cardsSync().associate { it.id to it.srsJson },
+            cards = savedCards.map { it.json },
+            srs = savedCards.associate { it.id to it.srsJson },
             events = dao.eventsSync().map { it.json },
             drafts = dao.draftsSync().associate { it.key to (if (it.done) "1" else "0") + it.text },
             readingPositions = kv.filterKeys { it.startsWith("pos:") },
@@ -30,7 +31,7 @@ class RoomLocalStore(private val db: YejianDb, private val dataDir: File) : Loca
             prefs = PrefsFilter.safe(kv),
             game = kv.filterKeys { it.startsWith(app.yejian.english.domain.game.GameKv.PREFIX) && it != app.yejian.english.domain.game.GameKv.SESSION && kv[it].orEmpty().isNotBlank() }.map { (k, v) -> k + "\u0000" + v },
         )
-    }
+    })
     override fun replaceAll(p: BackupPayload) = db.runInTransaction {
         dao.clearSpaces(); dao.clearWords(); dao.clearArticles(); dao.clearCards(); dao.clearDrafts(); dao.clearEvents(); dao.clearKv()
         val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }

@@ -705,6 +705,13 @@ fun LevelMapScreen(state: AppState, listId: String) {
     val c = LocalYejian.current
     val p = progressAll[l.id] ?: ListProgress(l.id)
     val cur = p.current(l.levelCount)
+    var resize by remember(listId) { mutableStateOf<Int?>(null) }
+    resize?.let { size ->
+        AlertDialog(onDismissRequest = { resize = null }, title = { Text("改为每关 ${size} 个词？") },
+            text = { Text("重新分关后，内容变化的关卡会清除星星、成绩和暂停存档。单词拼写记录保留。") },
+            confirmButton = { TextButton({ state.game.setLevelSize(l.id,size); resize = null }) { Text("重新分关") } },
+            dismissButton = { TextButton({ resize = null }) { Text("取消") } })
+    }
     GameSubPage(l.name, { state.game.go(GameScreen.Hub) }, "每关 " + l.levelSize + " 个词。通关且正确率 ≥ 60% 一星、≥ 75% 两星、≥ 90% 三星；拿到星就解锁下一关。") {
         LazyColumn(Modifier.weight(1f)) {
             item {
@@ -719,7 +726,7 @@ fun LevelMapScreen(state: AppState, listId: String) {
                     }
                 }
                 CampaignControls(state, cur)
-                ChipRowPlain("每关词数") { listOf(5, 10, 15, 20).forEach { n -> YChip(n.toString(), l.levelSize == n) { state.game.setLevelSize(l.id, n) } } }
+                ChipRowPlain("每关词数") { listOf(5, 10, 15, 20).forEach { n -> YChip(n.toString(), l.levelSize == n) { if (n != l.levelSize) { if (l.id in progressAll || state.game.session.value?.meta?.listId == l.id) resize = n else state.game.setLevelSize(l.id,n) } } } }
             }
             items(l.levelCount) { i -> LevelNode(i, l, p, cur) { enterLevel(state, l, i) } }
             item {
@@ -825,7 +832,7 @@ fun ListsScreen(state: AppState) {
     }
     renaming?.let { l -> NameDialog("改名", l.name, { renaming = null }) { n -> state.game.renameList(l.id, n); renaming = null } }
     deleting?.let { l -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("删除词单「" + l.name + "」？") },
-        text = { Text("闯关进度一起删除；单词的拼写记录和配图保留。") },
+        text = { Text("闯关进度和本词单的暂停存档一起删除；单词的拼写记录和配图保留。") },
         confirmButton = { YButton("删除", kind = ButtonKind.DESTRUCTIVE, compact = true) { state.game.deleteList(l.id); deleting = null } },
         dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { deleting = null } }, containerColor = c.surface, shape = RoundedCornerShape(28.dp)) }
 }

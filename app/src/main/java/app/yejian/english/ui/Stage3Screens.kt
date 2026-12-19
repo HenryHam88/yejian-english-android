@@ -94,7 +94,7 @@ fun PracticeHub(state: AppState, article: Article) {
     Segmented(listOf(Difficulty.EASY to "易", Difficulty.MEDIUM to "中", Difficulty.HARD to "难"), diff, { diff = it })
     if (kind == PracticeKind.READING) { Spacer(Modifier.height(8.dp)); Text("范围", style = MaterialTheme.typography.labelLarge, color = LocalYejian.current.text, modifier = Modifier.padding(bottom = 6.dp))
         Segmented(listOf(true to "全文", false to "仅第 1 段"), fullText, { fullText = it }) }
-    val articleCards = state.book.cards.values.filter { card -> card.occurrences.any { it.articleId == article.id } }
+    val articleCards = state.book.cards.values.filter { card -> !card.excluded && card.isDemo == article.isDemo && card.occurrences.any { it.articleId == article.id } }
     PrimaryButton("练一下", Modifier.fillMaxWidth().padding(top = 8.dp)) {
         val covered = if (fullText) article.current.paragraphs.map { it.id }.toSet() else setOf(article.current.paragraphs.first().id)
         val s = PracticeSession<Any>(PracticeRequest(kind, covered.toList(), count, diff, startedByUser = true), state.suggestions) { q ->
@@ -106,11 +106,12 @@ fun PracticeHub(state: AppState, article: Article) {
         }
         session = s; tick++ }
     val s = session ?: return
-    key(tick) {
+    val questions = remember(s,tick) { s.questions.toList() }
+    key(s) {
         if (s.questions.isEmpty()) YCard(Modifier.padding(top = 10.dp), padding = 16.dp) { Caption(when (kind) { PracticeKind.PARAPHRASE -> "本文还没有已加入的卡片，先在「闪卡」加入。"; PracticeKind.ERROR_RETRY -> "还没有需要再练的错因：在「翻译」批改结果里点「按错因再练」。"; else -> "暂无可出的题目。" }) }
         if (kind == PracticeKind.READING) Caption(PracticeValidator.coverageLabel(article, s.request.scopeIds.toSet()) + " · 主旨题仅在全文练习中出现")
-        Caption("出题：测试替身（非真实 AI）", Modifier.padding(bottom = 4.dp))
-        s.questions.toList().forEach { q -> QuestionCard(state, article, s, q, kind) { tick++ } }
+        Caption("本地示例练习，不调用在线模型", Modifier.padding(bottom = 4.dp))
+        questions.forEach { q -> key(q) { QuestionCard(state, article, s, q, kind) { tick++ } } }
     }
 }
 
@@ -124,7 +125,7 @@ private fun QuestionCard(state: AppState, article: Article, s: PracticeSession<A
     fun submit(ok: Boolean, rt: ReadingType? = null) { result = ok
         val a = s.answer(qid, when (kind) { PracticeKind.READING -> AttemptKind.READING; PracticeKind.PARAPHRASE -> AttemptKind.NEW_SENTENCE; else -> AttemptKind.ERROR_RETEST }, ok,
             readingType = rt, full = if (rt != null) s.request.scopeIds.size == article.current.paragraphs.size else null, now = System.currentTimeMillis())
-        state.addAttempt(a.copy(articleId = article.id)) }
+        if (!article.isDemo) state.addAttempt(a.copy(articleId = article.id)) }
     Spacer(Modifier.height(10.dp))
     YCard {
         when (q) {
@@ -145,7 +146,7 @@ private fun QuestionCard(state: AppState, article: Article, s: PracticeSession<A
                 }
             }
             is ParaphraseQuestion -> {
-                Pill("AI 例句（非原文出处）· 考查：" + q.point.headword, Tone.ACCENT)
+                Pill("本地例句（非原文出处）· 考查：" + q.point.headword, Tone.ACCENT)
                 Text(q.sentence, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 27.sp), color = c.text, modifier = Modifier.padding(vertical = 10.dp))
                 OutlinedTextField(input, { input = it }, label = { Text("用中文说出这句里 " + q.point.headword + " 的意思") }, shape = RoundedCornerShape(20.dp), colors = practiceFieldColors(), modifier = Modifier.fillMaxWidth(), enabled = result == null)
                 if (result == null) PrimaryButton("提交", Modifier.fillMaxWidth().padding(top = 10.dp)) { submit(MeaningJudge.judge(input, q.acceptableMeanings)) }
@@ -162,8 +163,8 @@ private fun QuestionCard(state: AppState, article: Article, s: PracticeSession<A
                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(18.dp)).background(if (result == true) c.sageSoft else c.roseSoft).padding(14.dp))
             }
         }
-        if (result == false) Caption("答错只生成加练建议，需在下方确认后才执行。")
-        TextButton({ s.reportProblem(qid, "用户报错")?.let { v -> state.addAttempt(v.copy(articleId = article.id)) }; onChange() }) { Text("题目有问题，换一题（不计错）", color = c.text2) }
+        if (result == false) Caption("答错后可在今天页查看加练建议。")
+        TextButton({ s.reportProblem(qid, "用户报错")?.let { v -> if (!article.isDemo) state.addAttempt(v.copy(articleId = article.id)) }; onChange() }) { Text("题目有问题，移除本题（不计错）", color = c.text2) }
     }
 }
 
@@ -197,6 +198,7 @@ fun StatsScreen(state: AppState, onBack: () -> Unit) {
             StatTile(due.relearnCount.toString(), "重学", Modifier.weight(1f), dot = c.clay)
         }
         val metrics = listOf(eng.firstRecall(from, to), eng.newSentence(from, to), eng.errorRetest(from, to), eng.firstDraft(from, to, "SENTENCE"), eng.revisionFix(from, to, "SENTENCE"),
+            eng.firstDraft(from, to, "PARAGRAPH"), eng.revisionFix(from, to, "PARAGRAPH"),
             eng.reading(from, to, "DETAIL", true), eng.reading(from, to, "INFERENCE", true), eng.reading(from, to, "MAIN", true), eng.reading(from, to, "DETAIL", false))
         SectionHeader("正确率")
         val barColors = listOf(c.sage, c.gold, c.clay)
@@ -251,11 +253,11 @@ fun ParaphraseQuick(state: AppState, card: app.yejian.english.domain.cards.Store
     val qq = q!!
     Spacer(Modifier.height(8.dp))
     YCard(padding = 16.dp) {
-        Pill("AI 例句 · 非原文出处", Tone.ACCENT)
+        Pill("本地练习例句 · 非原文出处", Tone.ACCENT)
         Text(qq.sentence, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif, fontSize = 18.sp, lineHeight = 27.sp), color = c.text, modifier = Modifier.padding(vertical = 10.dp))
         OutlinedTextField(input, { input = it }, label = { Text("这里 " + qq.point.headword + " 是什么意思？") }, singleLine = true, enabled = res == null, shape = RoundedCornerShape(20.dp), colors = practiceFieldColors(), modifier = Modifier.fillMaxWidth())
         if (res == null) TextButton({ val ok = MeaningJudge.judge(input, qq.acceptableMeanings); res = ok
-            state.addAttempt(PracticeAttempt("att:" + qq.id, qq.id, AttemptKind.NEW_SENTENCE, ok, false, true, epochMillis = System.currentTimeMillis(), articleId = card.occurrences.firstOrNull()?.articleId)) }, Modifier.heightIn(min = 48.dp)) { Text("提交", color = c.hero, fontWeight = FontWeight.Bold) }
+            if (!card.isDemo) state.addAttempt(PracticeAttempt("att:" + java.util.UUID.randomUUID(), qq.id, AttemptKind.NEW_SENTENCE, ok, false, true, epochMillis = System.currentTimeMillis(), articleId = card.occurrences.firstOrNull()?.articleId)) }, Modifier.heightIn(min = 48.dp)) { Text("提交", color = c.hero, fontWeight = FontWeight.Bold) }
         else Text((if (res == true) "意思对了" else "意思不对") + " · 参考：" + qq.acceptableMeanings.first().replace("|", " / "), style = MaterialTheme.typography.bodyMedium, color = c.text,
             modifier = Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(18.dp)).background(if (res == true) c.sageSoft else c.roseSoft).padding(14.dp))
     }

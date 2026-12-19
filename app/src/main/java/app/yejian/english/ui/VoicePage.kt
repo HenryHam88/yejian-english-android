@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 interface VoiceRecorder {
     fun start(): Boolean
     fun stop(): ByteArray
+    fun cancel() { stop() }
     val isRunning: Boolean
     val seconds: Float
     val limitReached: Boolean
@@ -40,6 +41,7 @@ interface VoiceRecorder {
 private class RealRecorder(private val r: PcmRecorder = PcmRecorder()) : VoiceRecorder {
     override fun start() = r.start()
     override fun stop() = r.stop()
+    override fun cancel() = r.cancel()
     override val isRunning get() = r.isRunning
     override val seconds get() = r.seconds
     override val limitReached get() = r.limitReached
@@ -152,6 +154,15 @@ fun VoicePage(state: AppState, onBack: () -> Unit) {
         var recSec by remember { mutableIntStateOf(0) }
         val recorder = remember { voiceRecorderFactory() }
         var pendingStart by remember { mutableStateOf(false) }
+        DisposableEffect(recorder, prefs.asrService, prefs.asrServiceId) {
+            onDispose {
+                pendingStart = false
+                if (recording || recorder.isRunning) {
+                    recording = false
+                    recorder.cancel()
+                }
+            }
+        }
         fun recognize(wav: ByteArray) {
             recognizing = true
             scope.launch {
@@ -178,6 +189,10 @@ fun VoicePage(state: AppState, onBack: () -> Unit) {
             if (!recording) return
             recording = false
             val wav = recorder.stop()
+            if (recorder.error != null || wav.size <= 44) {
+                asrNote = recorder.error ?: "没有录到声音，请重试"
+                return
+            }
             if (recorder.limitReached) asrNote = "已到上限（120 秒 / 8 MB），自动停止。"
             recognize(wav)
         }

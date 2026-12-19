@@ -78,7 +78,7 @@ class PracticeSession<Q : Any>(val request: PracticeRequest, private val gate: S
     fun explanationVisible(qid: String) = qid in answered
     fun answer(qid: String, kind: AttemptKind, correct: Boolean, helped: Boolean = false, readingType: ReadingType? = null, full: Boolean? = null, now: Long = 0): PracticeAttempt {
         val first = attempts.none { it.questionId == qid }
-        val a = PracticeAttempt("att:$qid:${attempts.size}", qid, kind, correct, helped, first, readingType = readingType, fullCoverage = full, epochMillis = now)
+        val a = PracticeAttempt("att:${java.util.UUID.randomUUID()}", qid, kind, correct, helped, first, readingType = readingType, fullCoverage = full, epochMillis = now)
         attempts += a; answered += qid
         if (!correct) gate.offer(PracticeSuggestion("retry:$qid", "本题答错：建议再练同类题", 3, 2, 0))
         return a
@@ -86,6 +86,7 @@ class PracticeSession<Q : Any>(val request: PracticeRequest, private val gate: S
     fun reportProblem(qid: String, reason: String): PracticeAttempt? {
         val i = attempts.indexOfLast { it.questionId == qid }
         questions.removeAll { idOf(it) == qid }
+        if (i >= 0 && !attempts[i].correct) gate.dismiss("retry:$qid")
         return if (i >= 0) attempts[i].copy(voided = true).also { attempts[i] = it } else null
     }
 }

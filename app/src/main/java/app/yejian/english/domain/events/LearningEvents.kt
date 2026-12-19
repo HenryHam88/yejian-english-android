@@ -21,6 +21,8 @@ data class LearningEvent(
     val undoesEventId: String? = null,
     val rating: String? = null,
     val nextDue: Long? = null,
+    val granularity: String? = null,
+    val revision: Boolean = false,
 )
 
 class LearningEventLog {

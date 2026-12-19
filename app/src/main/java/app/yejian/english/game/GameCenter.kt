@@ -114,7 +114,11 @@ class GameCenter(
         progress.value = kv.filterKeys { it.startsWith(GameKv.PROG) }.values.filter { it.isNotBlank() }.mapNotNull { GameKv.decProg(it) }.associateBy { it.listId }
         history.value = GameKv.decHist(kv[GameKv.HIST])
         customPresets.value = GameKv.decPresets(kv[GameKv.PRESETS])
-        session.value = GameKv.decSession(kv[GameKv.SESSION])
+        session.value = GameKv.decSession(kv[GameKv.SESSION])?.takeIf { snap ->
+            snap.meta.mode != SessionMeta.MODE_CAMPAIGN || list(snap.meta.listId)?.let { l ->
+                snap.meta.levelIndex in 0 until l.levelCount
+            } == true
+        }
         spell.load(kv[GameKv.SPELL]); spellVersion.value++
         depictCache.clear(); depictCache.putAll(GameKv.decDepict(kv[GameKv.DEPICT]))
         loadDraws(kv)
@@ -162,14 +166,35 @@ class GameCenter(
     fun saveList(name: String, words: List<GameWord>, levelSize: Int = 10, now: Long = System.currentTimeMillis(), id: String? = null): SavedList {
         val old = id?.let { i -> lists.value.firstOrNull { it.id == i } }
         val l = SavedList(id ?: ("l" + UUID.randomUUID().toString().take(8)), name.trim().ifBlank { "我的词单" }.take(20), words, old?.createdAt ?: now, now, levelSize.coerceIn(3, 50))
+        if (old != null && (old.words != l.words || old.levelSize != l.levelSize)) {
+            val unchanged = (0 until minOf(old.levelCount,l.levelCount)).filter { idx ->
+                Rounds.level(old.words,old.levelSize,idx) == Rounds.level(l.words,l.levelSize,idx)
+            }.toSet()
+            session.value?.meta?.let { if (it.listId == l.id && it.levelIndex !in unchanged) clearSession() }
+            progress.value[l.id]?.let { p ->
+                val best = p.best.filterKeys { it in unchanged }
+                val accuracy = p.bestAccuracy.filterKeys { it in unchanged }
+                val kept = p.copy(stars=p.stars.filterKeys { it in unchanged }, best=best,
+                    bestAccuracy=accuracy, failures=p.failures.filterKeys { it in unchanged },
+                    bestScore=best.values.maxOrNull() ?: 0, bestLevel=(accuracy.keys.maxOrNull() ?: -1)+1)
+                progress.value = progress.value + (l.id to kept)
+                write(GameKv.PROG + l.id,GameKv.encProg(kept))
+            }
+        }
         lists.value = listOf(l) + lists.value.filter { it.id != l.id }; write(GameKv.LIST + l.id, GameKv.encList(l)); return l
     }
     fun renameList(id: String, name: String) { lists.value.firstOrNull { it.id == id }?.let { saveList(name, it.words, it.levelSize, id = id) } }
-    fun setLevelSize(id: String, size: Int) { lists.value.firstOrNull { it.id == id }?.let { l ->
-        saveList(l.name, l.words, size, id = id)
-        // 改了每关词数，关卡划分变了：旧星星作废
-        progress.value = progress.value - id; write(GameKv.PROG + id, "") } }
-    fun deleteList(id: String) { lists.value = lists.value.filter { it.id != id }; progress.value = progress.value - id; write(GameKv.LIST + id, ""); write(GameKv.PROG + id, "") }
+    fun setLevelSize(id: String, size: Int) {
+        val l = list(id) ?: return
+        if (size.coerceIn(3,50) != l.levelSize) saveList(l.name,l.words,size,id=id)
+    }
+    fun deleteList(id: String) {
+        lists.value = lists.value.filter { it.id != id }
+        progress.value = progress.value - id
+        if (session.value?.meta?.listId == id) clearSession()
+        write(GameKv.LIST + id, "")
+        write(GameKv.PROG + id, "")
+    }
     fun list(id: String?): SavedList? = id?.let { i -> lists.value.firstOrNull { it.id == i } }
     fun progressOf(id: String): ListProgress = progress.value[id] ?: ListProgress(id)
     fun masteredIn(l: SavedList): Int = spell.masteredCount(l.words)

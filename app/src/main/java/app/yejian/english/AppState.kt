@@ -429,6 +429,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             }
             cardsVersion.value++
             keys.forEach { drafts.drafts.remove(it); drafts.completed.remove(it) }
+            draftFailures.value = draftFailures.value.filterNot { it.articleId == id }.toSet()
             readProgress.value -= id
             readerPositions.keys.removeAll { it.startsWith(id + ":") }
             translations.value = translations.value.filterKeys { !it.startsWith(id + ":") }
@@ -502,7 +503,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun savePrompts() { val lines = runCatching { prompts.export() }.getOrElse { return }
         viewModelScope.launch { runCatching { repo.putKv("prompt:center", kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), lines)) } } }
     fun saveStrategies() { viewModelScope.launch { repo.putKv("strategy:policy", policy.export().joinToString("\n")) } }
-    fun addAttempt(a: app.yejian.english.domain.practice.PracticeAttempt) { practiceAttempts.value = practiceAttempts.value + a
+    fun addAttempt(a: app.yejian.english.domain.practice.PracticeAttempt) { practiceAttempts.value = practiceAttempts.value.filterNot { it.id == a.id } + a
         viewModelScope.launch { repo.putKv("pos:attempt:" + a.id, kotlinx.serialization.json.Json.encodeToString(app.yejian.english.domain.practice.PracticeAttempt.serializer(), a)) } }
     fun statEvents(): List<app.yejian.english.domain.stats.StatEvent> {
         val zone = java.time.ZoneId.systemDefault()
@@ -516,7 +517,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             when (e.type) {
                 EventType.CARD_REVIEW -> app.yejian.english.domain.stats.StatEvent(e.eventId, app.yejian.english.domain.stats.StatKind.CARD_REVIEW, e.itemKey, day, firstAttempt = e.firstIndependent, helped = e.helped,
                     selfRating = Rating.entries.find { it.name == e.rating }?.v ?: (if (e.correct == true) 3 else 1), isDemo = e.isDemo, undone = undone, relearn = relearn, due = !e.firstIndependent && !relearn, articleId = e.articleId)
-                EventType.TRANSLATION_SUBMIT -> app.yejian.english.domain.stats.StatEvent(e.eventId, app.yejian.english.domain.stats.StatKind.FIRST_DRAFT, e.itemKey, day, correct = e.correct, granularity = "SENTENCE", isDemo = e.isDemo, articleId = e.articleId)
+                EventType.TRANSLATION_SUBMIT -> app.yejian.english.domain.stats.StatEvent(e.eventId, if (e.revision) app.yejian.english.domain.stats.StatKind.REVISION else app.yejian.english.domain.stats.StatKind.FIRST_DRAFT, e.itemKey, day, correct = e.correct, granularity = e.granularity ?: "SENTENCE", isDemo = e.isDemo, articleId = e.articleId)
                 else -> null
             } }.filterNotNull()
         val fromPractice = practiceAttempts.value.map { p -> val day = java.time.Instant.ofEpochMilli(p.epochMillis).atZone(zone).toLocalDate()
@@ -839,7 +840,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         articles.value.filter { a -> priorSpaces[a.id] != a.spaceId }.forEach { repo.saveArticle(it) }
         wordBook.load(repo.loadWords())
         val cs = repo.loadCards()
-        scheduler.reset(); reviewEvents.clear(); drafts.drafts.clear(); drafts.completed.clear()
+        scheduler.reset(); reviewEvents.clear(); draftFailures.value = emptySet(); drafts.drafts.clear(); drafts.completed.clear()
         events = LearningEventLog()
         book = CardBook(cs.map { it.first }); cs.forEach { scheduler.states[it.first.id] = it.second }
         repo.loadDrafts().forEach { d -> runCatching { kotlinx.serialization.json.Json.decodeFromString<DraftKey>(d.key) }.getOrNull()?.let { k -> drafts.save(k, d.text); if (d.done) drafts.markDone(k) } }
@@ -1032,13 +1033,34 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         }
     }
 
-    fun record(type: EventType, item: String, articleId: String?, isDemo: Boolean, correct: Boolean?, helped: Boolean = false, first: Boolean = false, undoes: String? = null, idKey: String? = null) {
-        val e = LearningEvent(idKey ?: UUID.randomUUID().toString(), type, item, articleId, first, helped, isDemo, System.currentTimeMillis(), ZoneId.systemDefault().id, correct, undoes)
+    internal fun recordTranslation(key: DraftKey, revision: Boolean, correct: Boolean) {
+        val a = article(key.articleId) ?: return
+        if (a.isDemo) return
+        val item = "${a.id}:${key.versionNo}:${key.granularity}:${key.unitId}"
+        record(EventType.TRANSLATION_SUBMIT, item, a.id, false, correct, first = !revision,
+            idKey = "translation:$item:$revision", granularity = key.granularity.name, revision = revision)
+    }
+
+    fun record(type: EventType, item: String, articleId: String?, isDemo: Boolean, correct: Boolean?, helped: Boolean = false, first: Boolean = false, undoes: String? = null, idKey: String? = null, granularity: String? = null, revision: Boolean = false) {
+        val e = LearningEvent(idKey ?: UUID.randomUUID().toString(), type, item, articleId, first, helped, isDemo, System.currentTimeMillis(), ZoneId.systemDefault().id, correct, undoes, granularity=granularity, revision=revision)
         require(type != EventType.CARD_REVIEW)
         if (events.record(e)) viewModelScope.launch { repo.recordEvent(e) }
     }
 
-    fun saveDraft(k: DraftKey, text: String) { drafts.save(k, text); viewModelScope.launch { repo.saveDraft(kotlinx.serialization.json.Json.encodeToString(DraftKey.serializer(), k), text, k in drafts.completed) } }
+    val draftFailures = MutableStateFlow<Set<DraftKey>>(emptySet())
+    fun saveDraft(k: DraftKey, text: String) {
+        drafts.save(k,text)
+        viewModelScope.launch {
+            articleLock.withLock {
+                if (drafts.drafts[k] != text) return@withLock
+                try {
+                    repo.saveDraft(kotlinx.serialization.json.Json.encodeToString(DraftKey.serializer(),k),text,k in drafts.completed)
+                    draftFailures.value -= k
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { draftFailures.value += k }
+            }
+        }
+    }
     fun markDone(k: DraftKey) { drafts.markDone(k); saveDraft(k, drafts.get(k)) }
 
     fun setRetention(v: Double, persist: Boolean = true) { retention.value = v; scheduler.fsrs = Fsrs(v); if (persist) viewModelScope.launch { repo.putKv("retention", v.toString()) } }

@@ -13,6 +13,10 @@ import app.yejian.english.ui.theme.YejianTheme
 
 class MainActivity : ComponentActivity() {
     private val state: AppState by viewModels()
+    override fun onStop() {
+        if (state.game.pendingCount() > 0) state.retryGameSave()
+        super.onStop()
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

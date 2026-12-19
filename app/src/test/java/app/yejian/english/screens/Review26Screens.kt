@@ -128,6 +128,55 @@ class Review26Screens {
         assertEquals(s.scheduler.state(card.id),restored.scheduler.state(card.id))
     }
 
+    @Test fun campaignEditsOnlyResetChangedLevels() {
+        val s = state()
+        val game = s.game
+        val l = game.saveList("Garden",words,3)
+        val meta = SessionMeta(SessionMeta.MODE_CAMPAIGN,"Garden",l.id,1)
+        val snap = GameEngine(words.drop(3),GamePresets.campaign(1,3)).snapshot(meta)
+        game.saveSession(snap)
+        val p = ListProgress(l.id,stars=mapOf(0 to 3,1 to 2))
+        game.progress.value = mapOf(l.id to p)
+        game.setLevelSize(l.id,3)
+        game.renameList(l.id,"Plants")
+        assertEquals(p,game.progressOf(l.id))
+        assertEquals(snap,game.session.value)
+        game.saveList("Plants",words.take(3)+words.drop(3).reversed(),3,id=l.id)
+        assertEquals(mapOf(0 to 3),game.progressOf(l.id).stars)
+        assertNull(game.session.value)
+        game.saveSession(snap)
+        game.deleteList(l.id)
+        assertNull(game.session.value)
+        kotlinx.coroutines.runBlocking { game.flushNow() }
+        val restored = state().game
+        assertNull(restored.list(l.id))
+        assertNull(restored.session.value)
+        assertFalse(l.id in restored.progress.value)
+    }
+
+    @Test fun translationAndVoidedPracticePersist() {
+        val s = state()
+        val a = article(s,"River")
+        val k = app.yejian.english.domain.translation.DraftKey(a.id,a.current.versionNo,
+            app.yejian.english.domain.translation.Granularity.PARAGRAPH,a.current.paragraphs.first().id)
+        s.recordTranslation(k,false,false)
+        s.recordTranslation(k,false,true)
+        s.recordTranslation(k,true,true)
+        val attempt = app.yejian.english.domain.practice.PracticeAttempt("a1","q1",
+            app.yejian.english.domain.practice.AttemptKind.READING,false,false,true,articleId=a.id)
+        s.addAttempt(attempt)
+        s.addAttempt(attempt.copy(voided=true))
+        assertTrue(s.practiceAttempts.value.single().voided)
+        settle(800)
+        val restored = state()
+        val rows = restored.statEvents().filter { it.articleId == a.id }
+        assertTrue(rows.single { it.eventId == "a1" }.voided)
+        val grades = rows.filter { it.granularity == "PARAGRAPH" }
+        assertEquals(2,grades.size)
+        assertEquals(false,grades.single { it.kind.name == "FIRST_DRAFT" }.correct)
+        assertEquals(true,grades.single { it.kind.name == "REVISION" }.correct)
+    }
+
     @Test fun helpOffline() {
         val s = state()
         render(false) { TodayScreen(s, {}, {}) }

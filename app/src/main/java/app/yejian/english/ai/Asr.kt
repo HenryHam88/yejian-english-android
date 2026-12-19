@@ -87,9 +87,12 @@ class PcmRecorder {
     @Volatile var error: String? = null; private set
     val seconds: Float get() = synchronized(pcm) { pcm.size() } / (AsrRequest.SAMPLE_RATE * 2f)
 
+    fun cancel() { running = false }
+
     @SuppressWarnings("MissingPermission")
     fun start(): Boolean {
         if (running) return true
+        if (thread?.isAlive == true) return false
         val min = android.media.AudioRecord.getMinBufferSize(AsrRequest.SAMPLE_RATE, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT)
         val rec = try { android.media.AudioRecord(android.media.MediaRecorder.AudioSource.MIC, AsrRequest.SAMPLE_RATE, android.media.AudioFormat.CHANNEL_IN_MONO,
             android.media.AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 4096) * 2) } catch (e: Throwable) { error = "打不开麦克风"; return false }
@@ -102,18 +105,19 @@ class PcmRecorder {
                 rec.startRecording()
                 while (running) {
                     val n = rec.read(buf, 0, buf.size)
+                    if (n < 0) { error = "读取麦克风失败"; break }
                     if (n > 0) synchronized(pcm) {
                         pcm.write(buf, 0, n)
                         if (pcm.size() >= AsrRequest.MAX_BYTES - 44 || pcm.size() >= AsrRequest.SAMPLE_RATE * 2 * AsrRequest.MAX_SECONDS) { limitReached = true; running = false }
                     }
                 }
-            } catch (e: Throwable) { error = "录音出错" } finally { runCatching { rec.stop() }; runCatching { rec.release() } }
+            } catch (e: Throwable) { error = "录音出错" } finally { running = false; runCatching { rec.stop() }; runCatching { rec.release() } }
         }.also { it.start() }
         return true
     }
 
     /** 停止并返回 WAV。 */
-    fun stop(): ByteArray { running = false; runCatching { thread?.join(1500) }; thread = null; return AsrRequest.wav(synchronized(pcm) { pcm.toByteArray() }) }
+    fun stop(): ByteArray { running = false; runCatching { thread?.join(1500) }; if (thread?.isAlive != true) thread = null; return AsrRequest.wav(synchronized(pcm) { pcm.toByteArray() }) }
     val isRunning: Boolean get() = running
 }
 
