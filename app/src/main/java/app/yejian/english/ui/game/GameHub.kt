@@ -67,13 +67,14 @@ import kotlinx.coroutines.withContext
 @Composable
 fun GameTab(state: AppState) {
     val screen by state.game.screen.collectAsState()
+    val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     when (val s = screen) {
-        GameScreen.Hub -> GameHub(state)
+        GameScreen.Hub -> pages.SaveableStateProvider("hub") { GameHub(state) }
         is GameScreen.Picker -> WordPickerScreen(state, s)
         is GameScreen.Setup -> FreeSetupScreen(state, s.words)
         is GameScreen.Map -> LevelMapScreen(state, s.listId)
         is GameScreen.Preview -> LevelPreview(state, s)
-        GameScreen.Lists -> ListsScreen(state)
+        GameScreen.Lists -> pages.SaveableStateProvider("lists") { ListsScreen(state) }
         GameScreen.Gallery -> GalleryScreen(state)
         GameScreen.History -> HistoryScreen(state)
         GameScreen.PackExport -> PackExportScreen(state)
@@ -712,7 +713,7 @@ fun LevelMapScreen(state: AppState, listId: String) {
             confirmButton = { TextButton({ state.game.setLevelSize(l.id,size); resize = null }) { Text("重新分关") } },
             dismissButton = { TextButton({ resize = null }) { Text("取消") } })
     }
-    GameSubPage(l.name, { state.game.go(GameScreen.Hub) }, "每关 " + l.levelSize + " 个词。通关且正确率 ≥ 60% 一星、≥ 75% 两星、≥ 90% 三星；拿到星就解锁下一关。") {
+    GameSubPage(l.name, { state.game.leaveMap() }, "每关 " + l.levelSize + " 个词。通关且正确率 ≥ 60% 一星、≥ 75% 两星、≥ 90% 三星；拿到星就解锁下一关。") {
         LazyColumn(Modifier.weight(1f)) {
             item {
                 val m = state.game.masteredIn(l)

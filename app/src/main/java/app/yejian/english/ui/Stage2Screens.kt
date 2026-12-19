@@ -217,14 +217,16 @@ fun BanksScreen(state: AppState) {
     val c = LocalYejian.current
     val ver by state.banksVersion.collectAsState()
     val cardsVer by state.cardsVersion.collectAsState()
-    var open by remember { mutableStateOf<String?>(null) }
-    var importing by remember { mutableStateOf(false) }
-    val scroll = rememberScrollState()
+    var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var importing by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var bq by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var draft by remember { mutableStateOf("") }
+    val homeScroll = rememberScrollState()
+    val scroll = if (!importing && open == null) homeScroll else key(open,importing) { rememberScrollState() }
     Column(Modifier.verticalScroll(scroll)) {
-        if (importing) { WordListImport(state) { importing = false }; return@Column }
+        if (importing) { WordListImport(state, draft, { draft = it }) { importing = false }; return@Column }
         val bank = open?.let { state.banks.banks[it] }
         if (bank != null) { BankDetail(state, bank, cardsVer + ver) { open = null }; return@Column }
-        var bq by remember { mutableStateOf("") }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 18.dp, bottom = 14.dp)) {
             Text("词库", style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.weight(1f).semantics { heading() })
             SpaceFilterPill(state); Spacer(Modifier.width(8.dp))
@@ -276,6 +278,7 @@ fun BankDetail(state: AppState, bank: WordBank, tick: Int, onBack: () -> Unit) {
     var shown by remember(q, filter, bank.id) { mutableStateOf(200) }
     val src = app.yejian.english.domain.strategy.LearnSource.BankSrc(bank.id)
     val modes = state.policy.decide(TestPoint("_", "", null), listOf(src), emptySet()).modes
+    androidx.activity.compose.BackHandler(onBack = onBack)
     BackToBanks(onBack)
     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         BankBadge(bank); Spacer(Modifier.width(14.dp))
@@ -332,10 +335,13 @@ fun BankDetail(state: AppState, bank: WordBank, tick: Int, onBack: () -> Unit) {
 }
 
 @Composable
-fun WordListImport(state: AppState, onDone: () -> Unit) {
+fun WordListImport(state: AppState, onDone: () -> Unit) = WordListImport(state,"",{},onDone)
+
+@Composable
+private fun WordListImport(state: AppState, initialText: String, onDraft: (String) -> Unit, onDone: () -> Unit) {
     val c = LocalYejian.current
     val scope = rememberCoroutineScope()
-    var text by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf(initialText) }
     var preview by remember { mutableStateOf<ParsePreview?>(null) }
     var batch by remember { mutableStateOf<ImportBatch?>(null) }
     var msg by remember { mutableStateOf<String?>(null) }
@@ -350,10 +356,12 @@ fun WordListImport(state: AppState, onDone: () -> Unit) {
                 else -> { val (t, enc) = TextDecoding.decode(b); val (rows, d) = WordListParser.rowsFromText(t); WordListParser.preview(rows, d, state.banks.banks["mine"]?.entries.orEmpty(), encoding = enc) }
             } } }.onSuccess { preview = it; if (it == null) msg = "无法解析该文件" }.onFailure { msg = "解析失败：${it.message}" } }
     }
-    BackToBanks(onDone)
+    val leave = { if (preview != null) preview = null else onDone() }
+    androidx.activity.compose.BackHandler(onBack = leave)
+    BackToBanks(leave)
     PageTitle("导入词表")
     ModeHint("粘贴或选择词表文件", "支持粘贴、TXT、CSV/TSV、Excel(.xlsx)、PDF/Word。规则可解析的内容在本机处理，不发送 AI。")
-    OutlinedTextField(text, { text = it }, label = { Text("粘贴词表（每行一词）") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 140.dp), shape = RoundedCornerShape(Radii.control), colors = bankFieldColors())
+    OutlinedTextField(text, { text = it; onDraft(it); preview = null }, label = { Text("粘贴词表（每行一词）") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 140.dp), shape = RoundedCornerShape(Radii.control), colors = bankFieldColors())
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
         QuietButton("解析粘贴内容", enabled = text.isNotBlank()) { val (rows, d) = WordListParser.rowsFromText(text); preview = WordListParser.preview(rows, d, state.banks.banks["mine"]?.entries.orEmpty()) }
         QuietButton("选择文件") { picker.launch(arrayOf("*/*")) }
@@ -367,7 +375,7 @@ fun WordListImport(state: AppState, onDone: () -> Unit) {
             p.rows.take(60).forEach { r -> Caption("第 ${r.line} 行 · ${r.outcome.name} · ${r.entry?.headword ?: r.raw}" + if (r.reason.isNotEmpty()) "（${r.reason}）" else "", Modifier.padding(vertical = 2.dp)) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-            PrimaryButton("确认入库（我的词库）") { batch = state.bankImporter.commit("wl:" + System.currentTimeMillis(), "mine", p); state.banks.banks["mine"]?.let { } ; state.savePersonalBank("mine"); preview = null }
+            PrimaryButton("确认入库（我的词库）") { batch = state.bankImporter.commit("wl:" + System.currentTimeMillis(), "mine", p); state.banks.banks["mine"]?.let { } ; state.savePersonalBank("mine"); onDraft(""); preview = null }
             QuietButton("取消") { preview = null }
         }
     }

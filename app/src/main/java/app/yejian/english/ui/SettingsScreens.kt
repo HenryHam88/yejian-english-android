@@ -68,12 +68,17 @@ private enum class SettingsPage { MAIN, READING, REVIEW, DATA, DEV, AI, OCR, PRO
 fun SettingsScreen(state: AppState) {
     val c = LocalYejian.current
     var page by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
-    val back = { page = SettingsPage.MAIN }
+    val mainScroll = rememberScrollState()
+    var voiceFromAi by rememberSaveable { mutableStateOf(false) }
+    val back = {
+        page = if (page == SettingsPage.VOICE && voiceFromAi) SettingsPage.AI else SettingsPage.MAIN
+        voiceFromAi = false
+    }
     LaunchedEffect(page) { state.settingsSubPage.value = page != SettingsPage.MAIN }
     val goAi by state.goAiSettings.collectAsState()
     LaunchedEffect(goAi) { if (goAi) { page = SettingsPage.AI; state.goAiSettings.value = false } }
     val goVoice by state.goVoiceSettings.collectAsState()
-    LaunchedEffect(goVoice) { if (goVoice) { page = SettingsPage.VOICE; state.goVoiceSettings.value = false } }
+    LaunchedEffect(goVoice) { if (goVoice) { voiceFromAi = page == SettingsPage.AI; page = SettingsPage.VOICE; state.goVoiceSettings.value = false } }
     when (page) {
         SettingsPage.AI -> { AiModelsScreen(state, back); return }
         SettingsPage.OCR -> { OcrSettingsScreen(state, back); return }
@@ -95,7 +100,7 @@ fun SettingsScreen(state: AppState) {
     val av by state.aiVersion.collectAsState()
     val last by state.lastExport.collectAsState()
     var tick by remember { mutableIntStateOf(0) }
-    Column(Modifier.verticalScroll(rememberScrollState())) {
+    Column(Modifier.verticalScroll(mainScroll)) {
         Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { PageTitle("设置") }; HelpButton(state) }
         SectionHeader("外观主题", Modifier.padding(top = 0.dp))
         Segmented(listOf<Pair<Boolean?, String>>(null to "跟随系统", false to "浅色", true to "深色"), dark, { state.setDark(it) })

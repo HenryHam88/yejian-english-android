@@ -177,6 +177,127 @@ class Review26Screens {
         assertEquals(true,grades.single { it.kind.name == "REVISION" }.correct)
     }
 
+    private lateinit var dispatcher: androidx.activity.OnBackPressedDispatcher
+    private fun navigation(content: @androidx.compose.runtime.Composable () -> Unit) {
+        render(false) {
+            dispatcher = requireNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            content()
+        }
+    }
+    private fun systemBack() {
+        rule.runOnIdle {
+            assertTrue("No back handler on this screen",dispatcher.hasEnabledCallbacks())
+            dispatcher.onBackPressed()
+        }
+        settle(250)
+    }
+
+    @Test fun bankBackPreservesSearchAndUnsubmittedDraft() {
+        val s = state()
+        navigation { BanksScreen(s) }
+        rule.onNode(hasSetTextAction()).performScrollTo().performTextInput("CET")
+        rule.onNodeWithText("导入词表").performScrollTo().performClick()
+        rule.onNode(hasSetTextAction()).performScrollTo().performTextInput("river")
+        systemBack()
+        rule.onNodeWithText("CET").assertExists()
+        rule.onNodeWithText("导入词表").performScrollTo().performClick()
+        rule.onNodeWithText("river").assertExists()
+        rule.onNodeWithText("← 返回词库").performScrollTo().performClick()
+        rule.onNodeWithText("CET").assertExists()
+    }
+
+    @Test fun nestedSettingsBack() {
+        val s = state()
+        navigation { SettingsScreen(s) }
+        fun open(label: String) { rule.onNodeWithText(label).performScrollTo().performClick(); settle(200) }
+        open("提示词")
+        open("语境辨义")
+        systemBack()
+        rule.onNodeWithText("内置模板始终可恢复").assertExists()
+        rule.onNodeWithText("← 返回").performScrollTo().performClick()
+        open("阅读排版")
+        rule.onNodeWithContentDescription("返回设置").performClick()
+        for (label in listOf("复习策略","学习小结","数据与备份","语音","AI 模型","文档解析 / OCR")) {
+            open(label)
+            systemBack()
+            rule.onNodeWithText("外观主题").assertExists()
+        }
+    }
+
+    @Test fun gameBackDismissesSelectionAndReturnsToSource() {
+        val s = state()
+        val l = s.game.saveList("River",words,3)
+        s.game.go(GameScreen.Gallery)
+        navigation { GameTab(s) }
+        rule.onNodeWithText("多选").performClick()
+        systemBack()
+        rule.onNodeWithText("多选").assertExists()
+        assertEquals(GameScreen.Gallery,s.game.screen.value)
+        rule.onNodeWithContentDescription("返回").performClick()
+        assertEquals(GameScreen.Hub,s.game.screen.value)
+        rule.runOnIdle { s.game.go(GameScreen.Lists) }
+        settle()
+        rule.onNodeWithText(l.name).performClick()
+        settle()
+        assertEquals(GameScreen.Map(l.id),s.game.screen.value)
+        systemBack()
+        assertEquals(GameScreen.Lists,s.game.screen.value)
+        systemBack()
+        assertEquals(GameScreen.Hub,s.game.screen.value)
+    }
+
+    @Test fun studyBackStaysInsideArticle() {
+        val s = state()
+        s.online = false
+        val a = article(s,"River")
+        val o = Occurrence(a.id,SpanAnchor(a.current.segments.first().id,10,14,a.current.versionNo),"bank")
+        s.book.cards["one"] = StoredCard("one",TestPoint("bank","n","r"),CardMode.RECOGNIZE,"河岸",listOf(o),"b")
+        s.openTab = 1
+        var exits = 0
+        navigation { ArticleScreen(s,a) { exits++ } }
+        repeat(2) { i ->
+            rule.onNodeWithText("开始学习（1 张）").performScrollTo().performClick()
+            rule.onNodeWithText("查看答案").assertExists()
+            if (i == 0) systemBack() else rule.onNodeWithContentDescription("返回").performClick()
+            rule.onNodeWithText("开始学习（1 张）").assertExists()
+            assertEquals(0,exits)
+        }
+        systemBack()
+        assertEquals(1,exits)
+        assertTrue(s.scheduler.state("one").isNew)
+    }
+
+    @Test fun dialogBackKeepsDraftAndReturnsToCaller() {
+        val s = state()
+        s.online = false
+        render(false) { TodayScreen(s, {}, {}) }
+        rule.onNodeWithText("帮助").performClick()
+        rule.onNodeWithText("问 AI").performClick()
+        rule.onNodeWithText("你想了解什么？").performTextInput("river")
+        rule.onNodeWithContentDescription("返回").performClick()
+        rule.onNodeWithText("使用说明").assertExists()
+        rule.onNodeWithText("问 AI").performClick()
+        rule.onNodeWithText("river").assertExists()
+        rule.onNodeWithContentDescription("返回").performClick()
+        rule.onNodeWithText("关闭").performClick()
+        rule.onNode(isDialog()).assertDoesNotExist()
+        rule.onNodeWithText("闪卡复习").performClick()
+        rule.onNodeWithText("关闭").performClick()
+        rule.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    @Test fun firstImportSystemAndToolbarCancel() {
+        val s = state()
+        navigation { AppRoot(s) }
+        repeat(2) { i ->
+            rule.onNodeWithText("导入第一篇").performScrollTo().performClick()
+            rule.onNodeWithText("英文正文").assertExists()
+            if (i == 0) systemBack() else rule.onNodeWithContentDescription("取消导入").performClick()
+            rule.onNodeWithText("导入第一篇").assertExists()
+            assertTrue(s.articles.value.isEmpty())
+        }
+    }
+
     @Test fun helpOffline() {
         val s = state()
         render(false) { TodayScreen(s, {}, {}) }

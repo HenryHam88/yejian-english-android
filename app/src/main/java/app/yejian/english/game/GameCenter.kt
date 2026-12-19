@@ -104,7 +104,14 @@ class GameCenter(
     val screen = MutableStateFlow<GameScreen>(GameScreen.Hub)
     /** 对比页做完回到哪一页。 */
     val compareBack = MutableStateFlow<GameScreen>(GameScreen.Gallery)
-    fun go(s: GameScreen) { screen.value = s; subPage.value = s != GameScreen.Hub }
+    private var mapFromLists = false
+    fun go(s: GameScreen) {
+        if (s is GameScreen.Map && screen.value !is GameScreen.Preview && screen.value !is GameScreen.Map)
+            mapFromLists = screen.value == GameScreen.Lists
+        screen.value = s
+        subPage.value = s != GameScreen.Hub
+    }
+    fun leaveMap() = go(if (mapFromLists) GameScreen.Lists else GameScreen.Hub)
 
     /** preload 完成后为 true（之前的改动会被存储里的数据覆盖，界面在这之前只读）。 */
     val loaded = MutableStateFlow(false)

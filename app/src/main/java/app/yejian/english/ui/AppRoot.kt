@@ -79,7 +79,21 @@ private fun AppRootContent(state: AppState) {
     var openSpace by rememberSaveable { mutableStateOf<String?>(null) }
     val c = LocalYejian.current
     val goAi by state.goAiSettings.collectAsState()
-    LaunchedEffect(goAi) { if (goAi) { state.lookup.close(); openArticle = null; importing = false; top = Top.SETTINGS } }
+    BackHandler(enabled = top != Top.TODAY) { top = Top.TODAY }
+    if (goAi && (top != Top.SETTINGS || openArticle != null || importing)) {
+        val voice by state.goVoiceSettings.collectAsState()
+        fun backFromConfig() {
+            if (voice) state.goVoiceSettings.value = false else state.goAiSettings.value = false
+        }
+        androidx.compose.ui.window.Dialog(::backFromConfig,
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize().systemBarsPadding().imePadding(),color = c.bg) {
+                Box(Modifier.padding(horizontal = 18.dp)) {
+                    if (voice) VoicePage(state, ::backFromConfig) else AiModelsScreen(state, ::backFromConfig)
+                }
+            }
+        }
+    }
     // 文章「练习」里点了拼写游戏：切到游戏页，直接进选词（这篇文章的生词）
     val gReq by state.game.request.collectAsState()
     LaunchedEffect(gReq) { gReq?.let { r -> state.lookup.close(); openArticle = null; importing = false; top = Top.GAME

@@ -37,12 +37,13 @@ fun PromptsScreen(state: AppState, onBack: () -> Unit) {
     var advanced by remember { mutableStateOf(false) }
     val picture = task == PromptTask.GAME_IMAGE_STYLE || task == PromptTask.GAME_DETECT
     fun back() { if (advanced) advanced = false else if (task != null) task = null else onBack() }
-    androidx.activity.compose.BackHandler(enabled = picture) { back() }
+    androidx.activity.compose.BackHandler(enabled = task != null) { back() }
     var tick by remember { mutableIntStateOf(0) }
     // 选中的提示词和提示文字放在外层：保存 / 启用后编辑区重建也不丢
     val selIds = remember { mutableStateMapOf<PromptTask, String>() }
     val notes = remember { mutableStateMapOf<PromptTask, String>() }
-    val scroll = key(task, advanced) { rememberScrollState() }
+    val homeScroll = rememberScrollState()
+    val scroll = if (task == null) homeScroll else key(task, advanced) { rememberScrollState() }
     Column(Modifier.verticalScroll(scroll)) {
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton({ back() },

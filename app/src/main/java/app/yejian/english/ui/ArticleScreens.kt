@@ -86,6 +86,7 @@ fun ArticleScreen(state: AppState, article: Article, onBack: () -> Unit) {
     val readerList = key(readerKey) { rememberLazyListState(saved?.first?.coerceIn(0,article.current.paragraphs.size) ?: 0, saved?.second?.coerceAtLeast(0) ?: 0) }
     val readFrac = state.readProgress.collectAsState().value[article.id] ?: 0f
     var focus by rememberSaveable(readerKey) { mutableStateOf(false) }
+    val dispatcher = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     BackHandler { if (focus) focus = false else { state.lookup.close(); onBack() } }
     Scaffold(containerColor = c.bg, topBar = {
         if (focus) Row(Modifier.fillMaxWidth().statusBarsPadding(), horizontalArrangement = Arrangement.End) {
@@ -94,7 +95,7 @@ fun ArticleScreen(state: AppState, article: Article, onBack: () -> Unit) {
             var moveMenu by remember { mutableStateOf(false) }
             val spaceNow by state.spaces.collectAsState()
             TopAppBar(title = { Column { Text(article.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 19.sp), color = c.text); if (!article.isDemo) Text(state.spaceName(article.spaceId), style = MaterialTheme.typography.labelSmall, color = c.text2, modifier = Modifier.padding(top = 1.dp).let { if (spaceNow.size > 1) it else it }) } },
-                navigationIcon = { IconActionButton(Icons.AutoMirrored.Filled.ArrowBack, "返回") { state.lookup.close(); onBack() } },
+                navigationIcon = { IconActionButton(Icons.AutoMirrored.Filled.ArrowBack, "返回") { if (dispatcher != null) dispatcher.onBackPressed() else onBack() } },
                 actions = { IconActionButton(Icons.Default.Settings, "阅读设置") { showPrefs = true }
                     if (!article.isDemo) Box { IconActionButton(Icons.Default.MoreVert, "更多：移动到空间") { moveMenu = true }
                         DropdownMenu(moveMenu, { moveMenu = false }, containerColor = c.surface, shape = RoundedCornerShape(20.dp)) {
@@ -737,7 +738,8 @@ fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.un
     var unit by rememberSaveable(article.id) { mutableIntStateOf(
         (if (para) article.current.paragraphs.map { it.id } else article.current.segments.map { it.id }).indexOf(target?.unitId.orEmpty()).coerceAtLeast(0)
     ) }
-    var notebook by remember { mutableStateOf(false) }
+    var notebook by rememberSaveable(article.id) { mutableStateOf(false) }
+    BackHandler(enabled = notebook) { notebook = false }
     val v = article.current
     val units = if (para) v.paragraphs.map { p -> p.id to p.segments.joinToString(" ") { it.text } } else v.segments.map { it.id to it.text }
     if (units.isEmpty()) { Caption("暂无可翻译的正文"); return }

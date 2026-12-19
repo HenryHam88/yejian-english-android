@@ -26,7 +26,7 @@ internal fun WordHistory(state: AppState, close: () -> Unit) {
     val scope = remember(articles, space) { SpaceScope.articleIds(articles, space) }
     var q by rememberSaveable { mutableStateOf("") }
     var source by remember { mutableStateOf<Occurrence?>(null) }
-    var practice by remember { mutableStateOf<String?>(null) }
+    var practice by rememberSaveable { mutableStateOf<String?>(null) }
     val byWord = remember(scope,version) {
         SpaceScope.cardsIn(state.book.cards.values.filterNot { it.isDemo || it.excluded }, scope)
             .groupBy { it.point.headword.lowercase() }.toSortedMap()
@@ -34,7 +34,8 @@ internal fun WordHistory(state: AppState, close: () -> Unit) {
     val matches = remember(byWord, q) {
         byWord.filter { (word, cards) -> word.contains(q.trim(),true) || cards.any { it.senseZh.contains(q.trim(),true) } }.keys.toList()
     }
-    Dialog(close, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+    val listState = key(q) { androidx.compose.foundation.lazy.rememberLazyListState() }
+    Dialog({ if (practice != null) practice = null else close() }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
             Column(Modifier.padding(18.dp)) {
                 val id = practice
@@ -48,7 +49,7 @@ internal fun WordHistory(state: AppState, close: () -> Unit) {
                     ShelfSearchField(q, { q = it }, "搜英文或中文释义")
                     Caption("${state.spaceName(space)} · ${matches.size} 个词 · 按义项分别记录")
                     key(q, spelling) {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(matches, key = { it }) { word ->
                                 YCard {
                                     Text(word, style = MaterialTheme.typography.titleLarge)

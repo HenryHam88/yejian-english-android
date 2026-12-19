@@ -87,6 +87,7 @@ internal fun ReviewHome(state: AppState, only: String? = null, close: () -> Unit
     var search by rememberSaveable { mutableStateOf("") }
     var browse by rememberSaveable { mutableStateOf(false) }
     var upcoming by rememberSaveable { mutableStateOf(false) }
+    val logScroll = key(search,upcoming) { androidx.compose.foundation.lazy.rememberLazyListState() }
     val rows = remember(search,events,cards) { events.filter { e ->
         val card = cards.getValue(e.itemKey)
         card.point.headword.contains(search.trim(),true) || card.senseZh.contains(search.trim())
@@ -102,7 +103,7 @@ internal fun ReviewHome(state: AppState, only: String? = null, close: () -> Unit
                         Text(if (only == null) "闪卡复习" else "单卡日志",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
                         TextButton(close) { Text("关闭") }
                     }
-                    LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=24.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(),state=logScroll,verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=24.dp)) {
                         item {
                             YCard(padding=16.dp) {
                                 if (only == null) Caption(state.spaceName(space) + " · 共 ${cards.size} 张")
