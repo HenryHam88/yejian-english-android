@@ -6,6 +6,7 @@ import app.yejian.english.domain.game.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -124,11 +125,26 @@ class GameCenter(
     // ———— 合并批写 ————
     private val pending = LinkedHashMap<String, String>()
     private var flushJob: Job? = null
+    private val flushLock = kotlinx.coroutines.sync.Mutex()
+    val writeFailed = MutableStateFlow(false)
     private fun write(k: String, v: String) {
         synchronized(pending) { pending[k] = v
-            if (flushJob?.isActive != true) flushJob = scope.launch(io) { delay(flushDelayMs); flushNow() } }
+            if (flushJob == null) flushJob = scope.launch(io) {
+                delay(flushDelayMs)
+                synchronized(pending) { flushJob = null }
+                try { flushNow() }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { writeFailed.value = true }
+            } }
     }
-    suspend fun flushNow() { val batch = synchronized(pending) { LinkedHashMap(pending).also { pending.clear() } }; batch.forEach { (k, v) -> put(k, v) } }
+    suspend fun flushNow() = flushLock.withLock {
+        val batch = synchronized(pending) { LinkedHashMap(pending) }
+        for ((k, v) in batch) {
+            put(k, v)
+            synchronized(pending) { if (pending[k] == v) pending.remove(k) }
+        }
+        writeFailed.value = false
+    }
     /** 测试 / 备份前：当前还没写进去的内容。 */
     fun pendingCount(): Int = synchronized(pending) { pending.size }
 

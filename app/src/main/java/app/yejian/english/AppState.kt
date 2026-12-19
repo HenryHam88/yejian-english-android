@@ -508,11 +508,14 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val zone = java.time.ZoneId.systemDefault()
         val log = events.all()
         val undoneIds = log.mapNotNullTo(HashSet()) { it.undoesEventId }
-        val fromLog = log.map { e -> val day = java.time.Instant.ofEpochMilli(e.epochMillis).atZone(zone).toLocalDate()
-            val undone = e.eventId in undoneIds
+        val priorRatings = mutableMapOf<String, String?>()
+        val fromLog = log.sortedBy { it.epochMillis }.map { e -> val day = java.time.Instant.ofEpochMilli(e.epochMillis).atZone(zone).toLocalDate()
+            val undone = e.eventId in undoneIds || e.undoesEventId != null
+            val relearn = !e.firstIndependent && priorRatings[e.itemKey] == Rating.AGAIN.name
+            if (!undone && !e.isDemo && e.type == EventType.CARD_REVIEW) priorRatings[e.itemKey] = e.rating
             when (e.type) {
                 EventType.CARD_REVIEW -> app.yejian.english.domain.stats.StatEvent(e.eventId, app.yejian.english.domain.stats.StatKind.CARD_REVIEW, e.itemKey, day, firstAttempt = e.firstIndependent, helped = e.helped,
-                    selfRating = Rating.entries.find { it.name == e.rating }?.v ?: (if (e.correct == true) 3 else 1), isDemo = e.isDemo, undone = undone || e.undoesEventId != null, due = true, articleId = e.articleId)
+                    selfRating = Rating.entries.find { it.name == e.rating }?.v ?: (if (e.correct == true) 3 else 1), isDemo = e.isDemo, undone = undone, relearn = relearn, due = !e.firstIndependent && !relearn, articleId = e.articleId)
                 EventType.TRANSLATION_SUBMIT -> app.yejian.english.domain.stats.StatEvent(e.eventId, app.yejian.english.domain.stats.StatKind.FIRST_DRAFT, e.itemKey, day, correct = e.correct, granularity = "SENTENCE", isDemo = e.isDemo, articleId = e.articleId)
                 else -> null
             } }.filterNotNull()
@@ -794,12 +797,28 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
 
     val articles = MutableStateFlow<List<Article>>(emptyList())
     val cardsVersion = MutableStateFlow(0)
+    val reviewClock = MutableStateFlow(System.currentTimeMillis())
+    fun refreshReviewTime() { reviewClock.value = System.currentTimeMillis() }
     val loaded = MutableStateFlow(false)
     val dark = MutableStateFlow<Boolean?>(null)
     val prefs = MutableStateFlow(ReadingPrefs())
     val retention = MutableStateFlow(0.9)
 
-    init { viewModelScope.launch { loadAll() }; viewModelScope.launch { loadBundledDict() }
+    val loadError = MutableStateFlow<String?>(null)
+    private var loading = false
+    fun startLoading() {
+        if (loading || loaded.value) return
+        loading = true
+        loadError.value = null
+        viewModelScope.launch {
+            try { loadAll() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { loadError.value = "读取学习数据失败，请检查设备存储空间后重试。" }
+            finally { loading = false }
+        }
+    }
+
+    init { startLoading(); viewModelScope.launch { loadBundledDict() }
         // 后台预热 Keystore：提前解密已保存的密钥，点词 / 一键语境义时不再在主线程跨进程解密
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { (vault as? app.yejian.english.data.KeystoreVault)?.warm() } } }
 
@@ -827,9 +846,9 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         repo.loadEvents().forEach { events.record(it) }
         val kv = repo.kv()
         study.restore(kv)
-        kv["retention"]?.toDoubleOrNull()?.let { setRetention(it, persist = false) }
+        setRetention(kv["retention"]?.toDoubleOrNull()?.takeIf { it in 0.7..0.99 } ?: 0.9, persist = false)
         prefs.value = ReadingPrefs(kv["serif"]?.toBoolean() ?: true, kv["size"]?.toIntOrNull() ?: 21, kv["lh"]?.toFloatOrNull() ?: 1.65f)
-        kv["ui:space"]?.let { selectedSpace.value = it }
+        selectedSpace.value = kv["ui:space"] ?: app.yejian.english.domain.space.ALL_SPACES
         kv["auto_sense"]?.toBooleanStrictOrNull()?.let { autoSense.value = it }
         translations.value = kv.filterKeys { it.startsWith("trans:") }.mapNotNull { (k, v) -> runCatching { k.removePrefix("trans:") to kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v).map { it.ifBlank { null } } }.getOrNull() }.toMap()
         focusCache.preload(kv.filterKeys { it.startsWith(FOCUS_PREFIX) }.mapNotNull { (k, v) -> if (v.isBlank()) null else runCatching { k.removePrefix(FOCUS_PREFIX) to kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v) }.getOrNull() }.toMap())
@@ -838,7 +857,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         lookup.preload(kv.filterKeys { it.startsWith(SenseCache.PREFIX) }.mapNotNull { (k, v) -> val key = SenseCache.parse(k) ?: return@mapNotNull null
             runCatching { key to kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.domain.ai.AiSenseResult.serializer(), v) }.getOrNull() }.toMap())
         refreshSpaces()
-        kv["dark"]?.let { dark.value = it.toBooleanStrictOrNull() }
+        dark.value = kv["dark"]?.toBooleanStrictOrNull()
         lastExport.value = kv["lastExport"]
         studyMinutes.value = kv["pos:minutes"]?.toIntOrNull()?.takeIf { it in listOf(5,15,30) } ?: 15
         overview.value = kv["pos:overview"].toBoolean()
@@ -853,6 +872,10 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         kv["ui:readfilter"]?.let { f -> runCatching { readFilter.value = app.yejian.english.domain.vocab.ReadFilter.valueOf(f) } }
         // v3 升级：一次性按旧阅读进度推断阅读状态
         if (kv["migr:status3"] == null) { writeArticles(app.yejian.english.domain.space.Shelf.inferLegacyStatus(articles.value, readProgress.value)); repo.putKv("migr:status3", "1") }
+        aiCenter.all().forEach { aiCenter.remove(it.id) }
+        aiBook.data = app.yejian.english.ai.config.AiBook().data
+        taskThinking.clear()
+        taskEffort.clear()
         kv.filterKeys { it.startsWith("ai:cfg:") }.values.filter { it.isNotBlank() }.forEach { v -> runCatching { aiCenter.upsert(kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.ai.config.ServiceConfig.serializer(), v)) } }
         kv["prompt:center"]?.let { v -> runCatching { prompts.import(kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v)) } }
         kv["strategy:policy"]?.let { v -> runCatching { policy.import(v.lines().filter { it.isNotBlank() }) } }
@@ -874,18 +897,29 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         kv.filterKeys { it.startsWith("ai:taskeffort:") }.forEach { (k, v) -> if (v.isNotBlank()) taskEffort[k.removePrefix("ai:taskeffort:")] = v }
         kv.filterKeys { it.startsWith("ai:taskthink:") }.forEach { (k, m) -> runCatching { taskThinking[k.removePrefix("ai:taskthink:")] = app.yejian.english.ai.config.ThinkingMode.valueOf(m) } }
         aiVersion.value++
+        banks.banks.entries.removeAll { it.value.status == app.yejian.english.domain.vocab.BankStatus.PERSONAL }
         kv.filterKeys { it.startsWith("bank:") }.forEach { (k, v) -> runCatching {
             val entries = kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(app.yejian.english.domain.vocab.BankEntry.serializer()), v)
             val id = k.removePrefix("bank:")
             banks.banks[id] = app.yejian.english.domain.vocab.WordBank(id, if (id == "mine") "我的词库" else id, "用户导入", "1", app.yejian.english.domain.vocab.BankStatus.PERSONAL, entries.toMutableList())
         } }
-        kv.filterKeys { it.startsWith("strategy:bank:") }.forEach { (k, v) -> policy.setSource(app.yejian.english.domain.strategy.LearnSource.BankSrc(k.removePrefix("strategy:bank:")), app.yejian.english.domain.strategy.SourcePolicy(v.split(",").filter { it.isNotEmpty() }.map { CardMode.valueOf(it) }.toSet())) }
+        kv.filterKeys { it.startsWith("strategy:bank:") }.forEach { (k, v) -> policy.setSource(app.yejian.english.domain.strategy.LearnSource.BankSrc(k.removePrefix("strategy:bank:")), app.yejian.english.domain.strategy.SourcePolicy(v.split(",").filter { it.isNotEmpty() }.mapNotNull { name -> CardMode.entries.find { it.name == name } }.toSet())) }
         banksVersion.value++
         game.preload(kv.filterKeys { it.startsWith(app.yejian.english.domain.game.GameKv.PREFIX) })
         kv["tts:prefs"]?.let { s -> runCatching { kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.ai.TtsPrefs.serializer(), s) }.getOrNull()?.let { ttsPrefs.value = it } }
         runCatching { migrateVoiceServices() }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { gameImageCache.load() } }
+        wordsVersion.value++
+        cardsVersion.value++
         loaded.value = true
+    }
+
+    fun retryGameSave() {
+        viewModelScope.launch {
+            try { game.flushNow() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { game.writeFailed.value = true }
+        }
     }
 
     fun savePersonalBank(id: String) { val b = banks.banks[id] ?: return; viewModelScope.launch {
@@ -934,7 +968,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun commitCards(batchId: String, plan: DedupPlan, mode: CardMode, isDemo: Boolean): BatchResult {
         val r = book.commit(batchId, plan, mode, isDemo=isDemo)
         persistCards(r.created + r.reusedLinks.map { it.first })
-        r.created.forEach { record(EventType.CARD_CREATED, it, null, isDemo, correct = null, idKey = "create:$it") }
+        r.created.forEach { record(EventType.CARD_CREATED, it, book.cards[it]?.occurrences?.firstOrNull { o -> article(o.articleId) != null }?.articleId, isDemo, correct = null, idKey = "create:$it") }
         cardsVersion.value++
         return r
     }
@@ -947,6 +981,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         articleLock.withLock { ids.distinct().forEach { id -> book.cards[id]?.let { repo.saveCard(it, scheduler.state(id)) } } }
     }
 
+    internal fun reviewId(rec: ReviewRecord) = reviewEvents[rec]?.eventId
+    internal fun reviewById(id: String) = reviewEvents.entries.firstOrNull { it.value.eventId == id }?.key
     private val reviewEvents = java.util.IdentityHashMap<ReviewRecord, LearningEvent>()
 
     private suspend fun persistReview(event: LearningEvent, snapshot: SrsState): Boolean {

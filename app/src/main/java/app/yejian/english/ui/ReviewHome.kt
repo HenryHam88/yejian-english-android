@@ -33,6 +33,18 @@ internal fun LearningEvent.reviewLabel(): String {
 }
 
 @Composable
+internal fun reviewNow(state: AppState): Long {
+    val time by state.reviewClock.collectAsState()
+    LaunchedEffect(state) {
+        while (true) {
+            state.refreshReviewTime()
+            kotlinx.coroutines.delay(15000)
+        }
+    }
+    return time
+}
+
+@Composable
 internal fun ReviewEntry(state: AppState, summary: String = "新卡、到期和学习日志") {
     var open by rememberSaveable { mutableStateOf(false) }
     YCard(onClick={ open=true },padding=14.dp) {
@@ -58,9 +70,10 @@ internal fun ReviewHome(state: AppState, only: String? = null, close: () -> Unit
         SpaceScope.cardsIn(state.book.cards.values.filterNot { it.isDemo || it.excluded },scope)
             .filter { only == null || it.id == only }.associateBy { it.id }
     }
-    val events = remember(cards,version) { state.events.cardHistory(cards.keys) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(15000); now=System.currentTimeMillis() } }
+    val events = remember(cards,version,scope) {
+        state.events.cardHistory(cards.keys).filter { scope == null || it.articleId in scope }
+    }
+    val now = reviewNow(state)
     val start = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
         .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
     val today = remember(events,start) { events.filter { it.type == EventType.CARD_REVIEW && it.epochMillis >= start } }
@@ -83,7 +96,7 @@ internal fun ReviewHome(state: AppState, only: String? = null, close: () -> Unit
             Column(Modifier.fillMaxSize().padding(horizontal=16.dp)) {
                 val queue = list
                 if (queue != null) {
-                    StudyView(state,null,emptySet(),0.dp,queue,scope,false) { list=null; now=System.currentTimeMillis() }
+                    StudyView(state,null,emptySet(),0.dp,queue,scope,false) { list=null; state.refreshReviewTime() }
                 } else {
                     Row(verticalAlignment=Alignment.CenterVertically) {
                         Text(if (only == null) "闪卡复习" else "单卡日志",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
@@ -101,7 +114,11 @@ internal fun ReviewHome(state: AppState, only: String? = null, close: () -> Unit
                                 if (next != null) Caption("下次复习 " + reviewTime(next))
                                 if (fresh.isNotEmpty()) TextButton({ list=fresh }) { Text("学习新卡 · ${fresh.size} 张") }
                                 if (cards.isEmpty()) Caption("在文章的「闪卡」里选择单词并制卡，或从词库添加。")
-                                if (only == null && cards.isNotEmpty()) TextButton({ browse=true }) { Text("查卡片和原句") }
+                                if (only == null && scope != null) {
+                            Caption("日志只统计当前空间的评分。游戏错词和词库卡可在全部空间查看。")
+                            TextButton({ state.selectSpace(app.yejian.english.domain.space.ALL_SPACES) }) { Text("切换到全部空间") }
+                        }
+                        if (only == null && cards.isNotEmpty()) TextButton({ browse=true }) { Text("查卡片和原句") }
                             }
                         }
                         item {

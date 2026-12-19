@@ -549,14 +549,17 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
     }
     val kind = if (freeOnly) QueueKind.FREE_PRACTICE else QueueKind.entries[kindIdx]
     val now = System.currentTimeMillis()
-    val queue = rememberSaveable(kindIdx) { supplied ?: if (kind == QueueKind.DUE_TODAY) state.dueQueue(state.scopeArticleIds(), now) else state.scheduler.queue(kind, articleCardIds, articleCardIds, now, state.endOfToday(now)) }
+    val queue = rememberSaveable(kindIdx) { supplied ?: if (kind == QueueKind.DUE_TODAY && article?.isDemo != true) state.dueQueue(state.scopeArticleIds(), now) else state.scheduler.queue(if (kind == QueueKind.DUE_TODAY) QueueKind.ARTICLE_DUE else kind, articleCardIds, articleCardIds, now, state.endOfToday(now)) }
     var idx by rememberSaveable(kindIdx) { mutableIntStateOf(0) }
     var flipped by rememberSaveable(kindIdx, idx) { mutableStateOf(false) }
     var done by rememberSaveable(kindIdx) { mutableIntStateOf(0) }
     val reviewScope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
     var writeError by remember(kindIdx) { mutableStateOf("") }
-    val history = remember(kindIdx) { mutableStateListOf<ReviewRecord>() }
+    var undoIds by rememberSaveable(kindIdx) { mutableStateOf(listOf<String>()) }
+    val history = remember(kindIdx) {
+        mutableStateListOf<ReviewRecord>().apply { addAll(undoIds.mapNotNull(state::reviewById)) }
+    }
     var showLog by rememberSaveable { mutableStateOf(false) }
     if (showLog) ReviewHome(state) { showLog=false }
     var missed by rememberSaveable(kindIdx) { mutableStateOf(listOf<String>()) }
@@ -582,7 +585,7 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
                         writeError = "撤销失败，排期未改变。请检查存储空间后重试。"
                         return@launch
                     }
-                    if (!free) history.removeAt(history.lastIndex)
+                    if (!free) { history.removeAt(history.lastIndex); undoIds = history.mapNotNull(state::reviewId) }
                     idx--; done = (done - 1).coerceAtLeast(0); flipped = false
                     missed = missed - queue[idx]
                     if (!free) state.suggestions.dismiss("again:" + queue[idx])
@@ -592,7 +595,7 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
     }
     Column(Modifier.fillMaxSize().padding(horizontal = edge)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 8.dp).horizontalScroll(rememberScrollState())) {
-            if (supplied != null) QuietButton(if (freeOnly) "返回" else if (article != null) "返回候选" else "返回") { onExit() } else listOf("今天到期", "本文新卡", "本文到期", "自由练习").forEachIndexed { i, l -> YChip(l, kindIdx == i) { if (!saving) kindIdx = i } }
+            if (supplied != null) QuietButton(if (freeOnly) "返回" else if (article != null) "返回候选" else "返回") { onExit() } else listOf("今天到期", "本文新卡", "本文到期", "自由练习").forEachIndexed { i, l -> if (i != 0 || article?.isDemo != true) YChip(l, kindIdx == i) { if (!saving) kindIdx = i } }
         }
         if (writeError.isNotBlank()) Warn(writeError)
         if (kind == QueueKind.FREE_PRACTICE) Caption("自由练习不改变排期")
@@ -706,6 +709,7 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
                                         }
                                         if (history.size >= app.yejian.english.domain.srs.ReviewScheduler.UNDO_LIMIT) history.removeAt(0)
                                         history.add(rec)
+                                undoIds = history.mapNotNull(state::reviewId)
                                     }
                                     if (r == Rating.AGAIN) missed = missed + card.id
                                     if (!card.isDemo && kind != QueueKind.FREE_PRACTICE && r == Rating.AGAIN) state.suggestions.offer(PracticeSuggestion("again:${card.id}", "「${card.point.headword}」本次忘了", 1, 1, 0))

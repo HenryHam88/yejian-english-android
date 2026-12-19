@@ -93,9 +93,8 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         SpaceScope.cardsIn(state.book.cards.values.filter { !it.isDemo && !it.excluded },scopeIds)
             .filter { state.scheduler.state(it.id).isNew }.map { it.id }
     }
-    var today by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30000); today = System.currentTimeMillis() } }
-    val dueIds = remember(v, scopeIds, today) { state.dueQueue(scopeIds, System.currentTimeMillis()) }
+    val today = reviewNow(state)
+    val dueIds = remember(v, scopeIds, today) { state.dueQueue(scopeIds, today) }
     reviewing?.let { queue ->
         StudyView(state, null, emptySet(), 0.dp, queue, scopeIds, free) { reviewing = null; free = false }
         return
@@ -226,7 +225,7 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
             }
         }
         Spacer(Modifier.height(12.dp))
-        val week = remember(v, selSp) { val t = LocalDate.now(); StatsEngine(SpaceScope.statsIn(state.statEvents(), scopeIds)).firstRecall(t.minusDays(6), t) }
+        val week = remember(v, scopeIds, LocalDate.now()) { val t = LocalDate.now(); StatsEngine(SpaceScope.statsIn(state.statEvents(), scopeIds)).firstRecall(t.minusDays(6), t) }
         YCard(onClick = { stats = true }, padding = 18.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconBadge(Icons.Default.DateRange, "本周学习小结", size = 52.dp); Spacer(Modifier.width(16.dp))

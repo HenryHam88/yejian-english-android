@@ -60,9 +60,24 @@ fun DashedPickCard(icon: ImageVector, label: String, modifier: Modifier = Modifi
 @Composable
 fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, initialMode: ImportMode = ImportMode.PASTE, initialUrl: String = "", onDone: (String) -> Unit) {
     val c = LocalYejian.current
-    androidx.activity.compose.BackHandler(onBack = onCancel)
+    val saveScope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    androidx.activity.compose.BackHandler { if (!saving) onCancel() }
     // 从空间内进入 → 预选该空间；从书架/今天进入 → 默认书架
     var target by rememberSaveable { mutableStateOf(state.spaceBook.resolve(initialTarget)) }
+    fun saveNew(d: app.yejian.english.domain.text.ImportDraft) {
+        if (saving) return
+        saving = true
+        saveError = null
+        saveScope.launch {
+            val saved = try { state.importDocument(d, target) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { saveError = "未能保存文章，内容已保留。请检查存储空间后重试。"; return@launch }
+            finally { saving = false }
+            onDone(saved.id)
+        }
+    }
     var mode by rememberSaveable { mutableStateOf(initialMode) }
     var raw by rememberSaveable { mutableStateOf("") }
     var title by rememberSaveable { mutableStateOf("") }
@@ -75,7 +90,7 @@ fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, i
     val fill: (String, List<String>) -> Unit = { t, paras -> if (title.isBlank()) title = t; raw = paras.joinToString("\n\n") }
     Column(Modifier.fillMaxSize().background(c.bg).systemBarsPadding().imePadding().padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconActionButton(Icons.Default.Close, "取消导入", onClick = onCancel)
+            IconActionButton(Icons.Default.Close, "取消导入", onClick = { if (!saving) onCancel() })
             Spacer(Modifier.width(4.dp))
             Text("导入文章", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
@@ -114,17 +129,18 @@ fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, i
         } else if (raw.isNotEmpty()) Warn("内容为空白，不会入库")
         Spacer(Modifier.height(16.dp))
         var dup by remember { mutableStateOf<String?>(null) }
-        PrimaryButton("导入并开始阅读", Modifier.fillMaxWidth(), enabled = draft != null) { draft?.let { d ->
+        saveError?.let { Warn(it) }
+        PrimaryButton(if (saving) "正在保存…" else "导入并开始阅读", Modifier.fillMaxWidth(), enabled = draft != null && !saving) { draft?.let { d ->
             val existing = (state.articles.value + state.trash.value).filterNot { it.isDemo }.associate { it.id to DuplicateDetector.fingerprint(it.current.paragraphs.map { p -> p.segments.joinToString(" ") { s -> s.text } }) }
             val hit = DuplicateDetector.find(existing, PasteImporter.splitParagraphs(d.paragraphs.joinToString("\n\n")).flatMap { listOf(it) })
-            if (hit != null) dup = hit else onDone(state.importArticle(d, spaceId = target).id) } }
+            if (hit != null) dup = hit else saveNew(d) } }
         Spacer(Modifier.height(40.dp))
         dup?.let { id -> val trashed = state.trash.value.any { it.id == id }; AlertDialog({ dup = null }, containerColor = c.surface, shape = RoundedCornerShape(28.dp), titleContentColor = c.text, textContentColor = c.text2, title = { Text("这篇文章已导入过") }, text = { Text(if (trashed) "这篇文章在回收站。恢复会保留原有的学习记录。" else "继续阅读已有文章、更新为其新版本，或另存为新文章？") },
             confirmButton = { Column {
                 TextButton({ dup = null; if (trashed) state.recover(setOf(id)); onDone(id) }, Modifier.heightIn(min = 48.dp)) { Text(if (trashed) "恢复并阅读" else "继续已有", color = c.sage, fontWeight = FontWeight.SemiBold) }
                 if (!trashed) TextButton({ dup = null; val a = state.article(id) ?: return@TextButton; val nv = ArticleFactory.create(a.id, a.title, draft!!.paragraphs, a.isDemo, a.createdAt).current.copy(versionNo = a.current.versionNo + 1)
                     state.updateArticle(a.copy(versions = a.versions + nv)); onDone(id) }, Modifier.heightIn(min = 48.dp)) { Text("更新为新版本", color = c.sage, fontWeight = FontWeight.SemiBold) }
-                TextButton({ dup = null; onDone(state.importArticle(draft!!, spaceId = target).id) }, Modifier.heightIn(min = 48.dp)) { Text("另存为新文章", color = c.sage, fontWeight = FontWeight.SemiBold) } } },
+                TextButton({ dup = null; draft?.let { saveNew(it) } }, Modifier.heightIn(min = 48.dp)) { Text("另存为新文章", color = c.sage, fontWeight = FontWeight.SemiBold) } } },
             dismissButton = { TextButton({ dup = null }, Modifier.heightIn(min = 48.dp)) { Text("取消", color = c.text2) } }) }
     }
     if (creating) AlertDialog({ creating = false }, containerColor = c.surface, shape = RoundedCornerShape(28.dp), titleContentColor = c.text, textContentColor = c.text2, title = { Text("新建空间") },

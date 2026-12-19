@@ -372,7 +372,7 @@ internal fun CampaignResults(state: AppState, req: PlayRequest, r: GameResult, e
                     WordLine(state, w, images[w.key], label, bad > 0, detail, { picture = it }) { study = j }
                 }
                 if (wrong.isNotEmpty()) item {
-                    SecondaryButton(added?.let { "已加入闪卡（$it 张）" } ?: "错词加入闪卡", Modifier.fillMaxWidth(), enabled = added == null) {
+                    SecondaryButton(added?.let { "已加入全部空间的闪卡（$it 张）" } ?: "错词加入闪卡", Modifier.fillMaxWidth(), enabled = added == null) {
                         added = state.addGameWordsToCards(wrong)
                     }
                 }

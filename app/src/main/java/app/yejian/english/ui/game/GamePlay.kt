@@ -489,7 +489,7 @@ fun GameResultsScreen(state: AppState, req: PlayRequest, r: GameResult, onExit: 
             // v1.0.19：错词连同中文释义一起列出（和卡片上显示的释义一致）
             WrongWordList(r.wrongWords)
             Spacer(Modifier.height(8.dp))
-            SecondaryButton(added?.let { "已加入闪卡（" + it + " 张）" } ?: "错词加入闪卡", Modifier.fillMaxWidth(), enabled = added == null) { added = state.addGameWordsToCards(r.wrongWords) }
+            SecondaryButton(added?.let { "已加入全部空间的闪卡（" + it + " 张）" } ?: "错词加入闪卡", Modifier.fillMaxWidth(), enabled = added == null) { added = state.addGameWordsToCards(r.wrongWords) }
         }
         Spacer(Modifier.height(22.dp))
         val nextCampaign = meta.mode == SessionMeta.MODE_CAMPAIGN && list != null && r.cleared && r.stars > 0 && meta.levelIndex + 1 < list.levelCount

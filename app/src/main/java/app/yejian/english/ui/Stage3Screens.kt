@@ -178,7 +178,9 @@ fun StatsScreen(state: AppState, onBack: () -> Unit) {
     val (from, to) = Ranges.of(range, today, custom)
     val selSp by state.selectedSpace.collectAsState()
     val arts by state.articles.collectAsState()
-    val eng = remember(range, custom, selSp, arts) { StatsEngine(app.yejian.english.domain.space.SpaceScope.statsIn(state.statEvents(), app.yejian.english.domain.space.SpaceScope.articleIds(arts, selSp))) }
+    val cardVersion by state.cardsVersion.collectAsState()
+    val attempts by state.practiceAttempts.collectAsState()
+    val eng = remember(range, custom, selSp, arts, cardVersion, attempts) { StatsEngine(app.yejian.english.domain.space.SpaceScope.statsIn(state.statEvents(), app.yejian.english.domain.space.SpaceScope.articleIds(arts, selSp))) }
     if (picking) CustomRangeDialog(custom, { custom = it; range = StatRange.CUSTOM; picking = false }) { picking = false }   // 只读：不建卡、不发起付费任务
     val c = LocalYejian.current
     Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -190,8 +192,8 @@ fun StatsScreen(state: AppState, onBack: () -> Unit) {
         val due = eng.due(from, to)
         SectionHeader("复习")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatTile(due.dueCards.toString(), "到期", Modifier.weight(1f), dot = c.sage)
-            StatTile(due.completedCards.toString(), "完成", Modifier.weight(1f), dot = c.gold)
+            StatTile(due.dueCards.toString(), "到期已评", Modifier.weight(1f), dot = c.sage)
+            StatTile(due.completedCards.toString(), "初学及复习", Modifier.weight(1f), dot = c.gold)
             StatTile(due.relearnCount.toString(), "重学", Modifier.weight(1f), dot = c.clay)
         }
         val metrics = listOf(eng.firstRecall(from, to), eng.newSentence(from, to), eng.errorRetest(from, to), eng.firstDraft(from, to, "SENTENCE"), eng.revisionFix(from, to, "SENTENCE"),

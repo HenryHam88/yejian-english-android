@@ -70,6 +70,64 @@ class Review26Screens {
     }
 
     private fun article(s: AppState, title: String) = s.importArticle(app.yejian.english.domain.text.PasteImporter.prepare("The river bank is green. We are happy.", title)!!)
+    @Test fun firstLaunchNavigationAndPaste() {
+        val s = state()
+        s.online = false
+        render(false) { AppRoot(s) }
+        for (tab in listOf("文章","词库","游戏","设置","今天")) {
+            rule.onNode(hasText(tab) and hasClickAction() and androidx.compose.ui.test.SemanticsMatcher.expectValue(
+                androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab
+            )).performClick()
+            settle(180)
+        }
+        rule.onNodeWithText("导入第一篇").performScrollTo().performClick()
+        rule.onNodeWithText("英文正文").performScrollTo().performTextInput("The river bank is green.")
+        rule.onNodeWithText("导入并开始阅读").performScrollTo().performClick()
+        settle(900)
+        val id = s.articles.value.single { !it.isDemo }.id
+        assertNotNull(state().article(id))
+    }
+
+    @Test fun demoDoesNotOfferFormalQueue() {
+        val s = state()
+        val demo = s.openDemo()
+        val o = Occurrence(demo.id, SpanAnchor(demo.current.segments.first().id,0,1,demo.current.versionNo),"A")
+        val card = StoredCard("sample", TestPoint("river","n","river"), CardMode.RECOGNIZE,"河流",listOf(o),"b",isDemo=true)
+        s.book.cards[card.id] = card
+        render(false) { StudyView(s,demo,setOf(card.id),0.dp) {} }
+        rule.onNodeWithText("今天到期").assertDoesNotExist()
+        rule.onNodeWithText("查看答案").performClick()
+        rule.onNodeWithText("良好").performClick()
+        settle()
+        assertEquals(0,s.events.formalReviewCount())
+    }
+
+    @Test fun gameToCardsAndReviewKindsSurviveReload() {
+        val s = state()
+        s.game.setDrawPrefs(DrawPrefs(lastCount=17))
+        kotlinx.coroutines.runBlocking { s.game.flushNow() }
+        assertEquals(1,s.addGameWordsToCards(words.take(1)))
+        settle()
+        val card = s.book.cards.values.single { it.mode == CardMode.SPELL }
+        fun rate(r: Rating) = kotlinx.coroutines.runBlocking {
+            requireNotNull(s.rate(card.id,r,QueueKind.DUE_TODAY,null,false,false))
+        }
+        val first = rate(Rating.AGAIN)
+        assertSame(first,s.reviewById(requireNotNull(s.reviewId(first))))
+        val retry = rate(Rating.GOOD)
+        assertTrue(kotlinx.coroutines.runBlocking { s.undoRate(retry) })
+        rate(Rating.GOOD)
+        rate(Rating.HARD)
+        val restored = state()
+        assertEquals(17,restored.game.drawPrefs.value.lastCount)
+        val rows = restored.statEvents().filter { !it.undone && it.itemId == card.id }
+        assertEquals(3,rows.size)
+        assertEquals(1,rows.count { it.due })
+        assertEquals(1,rows.count { it.relearn })
+        assertEquals(1,rows.count { it.firstAttempt && !it.due })
+        assertEquals(s.scheduler.state(card.id),restored.scheduler.state(card.id))
+    }
+
     @Test fun helpOffline() {
         val s = state()
         render(false) { TodayScreen(s, {}, {}) }

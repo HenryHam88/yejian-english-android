@@ -42,11 +42,29 @@ enum class Top(val zh: String) { TODAY("今天"), ARTICLES("文章"), VOCAB("词
 
 @Composable
 fun AppRoot(state: AppState) {
+    val ready by state.loaded.collectAsState()
+    val error by state.loadError.collectAsState()
+    if (!ready) {
+        Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (error == null) CircularProgressIndicator()
+                else {
+                    Text(error.orEmpty())
+                    TextButton({ state.startLoading() }) { Text("重新读取") }
+                }
+            }
+        }
+        return
+    }
     val gp by state.game.prefs.collectAsState()
     Box(Modifier.fillMaxSize()) {
         var question by remember { mutableStateOf<String?>(null) }
         CompositionLocalProvider(LocalAsk provides { text: String -> question = text }) { AppRootContent(state) }
         question?.let { HelpDialog(state, it) { question = null } }
+        val failed by state.game.writeFailed.collectAsState()
+        if (failed) Surface(Modifier.align(Alignment.TopCenter).statusBarsPadding()) {
+            TextButton({ state.retryGameSave() }) { Text("游戏进度未保存，检查存储后点此重试") }
+        }
         if (gp.fpsOverlay) app.yejian.english.ui.game.FpsOverlay(Modifier.align(androidx.compose.ui.Alignment.TopEnd).statusBarsPadding().padding(top = 4.dp, end = 8.dp))
     }
 }
