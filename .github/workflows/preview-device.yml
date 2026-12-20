@@ -5,19 +5,24 @@ on:
     paths: ['.github/workflows/preview-device.yml']
 permissions:
   contents: read
+  actions: read
 jobs:
   device:
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: 9f766d23958e50ca6f95099edaf0de158c1988c6
+          github-token: ${{ github.token }}
+          run-id: 50603656914
+          name: yejian-level-review-debug
           path: baseline
-          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50604932239
+          name: yejian-level-review-debug
+          path: candidate
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -27,20 +32,33 @@ jobs:
           packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools emulator system-images;android-33;google_apis;x86_64'
       - name: Same debug key for clean install and upgrade
         run: |
-          (cd baseline && bash gradlew -PlevelReviewPreview=true :app:assembleDebug)
-          bash gradlew -PlevelReviewPreview=true :app:assembleDebug
-          bash gradlew --stop
+          echo "f2335ca3d80b92b1aa5f675a8d735fe3bc4da8e28cc42bdf5b8d472ef8ed4dfc  candidate/app-debug.apk" | sha256sum -c -
+          keytool -genkeypair -alias local -keystore "$RUNNER_TEMP/qa.jks" -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 1 -dname CN=DeviceTest
+          for p in baseline candidate; do
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign --ks "$RUNNER_TEMP/qa.jks" --ks-pass pass:android --out "$p.apk" "$p/app-debug.apk"
+          done
       - name: Run on a fresh Android 13 virtual device
         run: |
           if [ ! -w /dev/kvm ]; then sudo setfacl -m u:"$(whoami)":rw /dev/kvm; fi
-          echo no | avdmanager create avd -n preview -k 'system-images;android-33;google_apis;x86_64' -d pixel_4
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          export ANDROID_USER_HOME="$HOME/.android"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -f -n preview -p "$ANDROID_AVD_HOME/preview.avd" -k 'system-images;android-33;google_apis;x86_64' -d pixel_4
+          if [ ! -f "$ANDROID_AVD_HOME/preview.ini" ]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s/preview.avd\ntarget=android-33\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/preview.ini"
+          fi
+          test -s "$ANDROID_AVD_HOME/preview.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
           "$ANDROID_HOME/emulator/emulator" -avd preview -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim -memory 2048 > emulator.log 2>&1 &
-          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          pid=$!
+          sleep 6
+          kill -0 "$pid" || { cat emulator.log; exit 1; }
+          timeout 200 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
           adb shell input keyevent 82
           mkdir -p evidence
           python3 - <<'PY'
           import subprocess as sp,time,xml.etree.ElementTree as ET,re,glob
-          pkg='app.yejian.english.levelpreview2'
+          pkg='app.yejian.english.studychatpreview'
           def adb(*args): return sp.check_output(['adb',*args]).decode().strip()
           def shell(*args): return adb('shell',*args)
           def shot(name):
@@ -49,7 +67,7 @@ jobs:
               shell('monkey','-p',pkg,'-c','android.intent.category.LAUNCHER','1')
               time.sleep(4)
           def find(label,click=False):
-              for i in range(7):
+              for i in range(5):
                   time.sleep(1)
                   try:
                       shell('uiautomator','dump','/sdcard/window.xml')
@@ -63,10 +81,11 @@ jobs:
                           print('verified',label,flush=True)
                           return
               shot('failure')
+              open('evidence/failure.xml','w').write(shell('cat','/sdcard/window.xml'))
               raise Exception('missing '+label)
           def back(): shell('input','keyevent','4')
-          old=glob.glob('baseline/app/build/outputs/apk/debug/*.apk')[0]
-          new=glob.glob('app/build/outputs/apk/debug/*.apk')[0]
+          old='baseline.apk'
+          new='candidate.apk'
           adb('install',old)
           launch()
           find('先体验示例短文',True)
@@ -80,7 +99,7 @@ jobs:
           assert 'yejian.db' in shell('run-as',pkg,'ls','databases')
           shot('after')
           adb('uninstall',pkg)
-          adb('install',new)
+          adb('install','candidate/app-debug.apk')
           launch()
           find('任务中心',True)
           find('关闭',True)
@@ -103,5 +122,5 @@ jobs:
         with:
           name: device-evidence
           path: |
-            evidence/*.png
+            evidence/*
             emulator.log
