@@ -916,7 +916,10 @@ fun IssueRow(iss: Issue, session: TranslationSession, tick: Int, onChange: () ->
 
 @Composable
 fun PracticeTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.Dp) {
-    Column(Modifier.fillMaxSize().padding(horizontal = edge).verticalScroll(rememberScrollState())) {
+    val page=practicePage(state,article)
+    val scroll=remember(page) { androidx.compose.foundation.ScrollState(page.scroll) }
+    DisposableEffect(page,scroll) { onDispose { page.scroll=scroll.value } }
+    Column(Modifier.fillMaxSize().padding(horizontal = edge).verticalScroll(scroll)) {
         SectionTitle("练习")
         ModeHint("自由练习，不改变排期", "自由练习不改变 FSRS 排期。每种题型都由你点「练一下」开始，答题前不显示解析，避免提前看到答案。")
         PracticeHub(state, article)

@@ -355,6 +355,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         viewModelScope.launch { repo.putKv("pos:overview", on.toString()) }
     }
     var targetDraft: DraftKey? = null
+    internal val practicePages=mutableMapOf<String,app.yejian.english.ui.PracticePage>()
     var openRetry = false
     var practiceKind: String? = null
     val readProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
@@ -452,7 +453,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun deleteArticles(ids: Set<String>): Int {
         val now = System.currentTimeMillis()
         val gone = articles.value.filter { it.id in ids }.map { it.copy(trashedAt = now) }
-        gone.forEach { stopSenseBatch(it); translationJobs[translationKey(it)]?.cancel() }
+        gone.forEach { practicePages.remove(translationKey(it)); stopSenseBatch(it); translationJobs[translationKey(it)]?.cancel() }
         articles.value = articles.value.filterNot { it.id in ids }
         trash.value = gone + trash.value
         if (lastOpened.value in ids) lastOpened.value = null
@@ -900,6 +901,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         senseJobs.values.toList().forEach { it.cancel() }
         showTranslation.value = emptySet()
         translateError.value = emptyMap()
+        practicePages.clear()
         targetDraft = null; openRetry = false; practiceKind = null
         val rawArticles = repo.loadArticles()
         val priorSpaces = rawArticles.associate { it.id to it.spaceId }
@@ -1115,6 +1117,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                     }
                     created.forEach { events.record(it) }
                     cardsVersion.value++
+                    if(!isDemo) work.cards=results.flatMap { it.created }
                     tasks.finish(work,"新建 ${created.size} · 新增出处 ${results.sumOf { it.reusedLinks.size }}")
                     saved()
                 }

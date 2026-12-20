@@ -277,6 +277,9 @@ private fun TaskPanel(state: AppState, open:(app.yejian.english.WorkItem)->Unit)
                         Caption(if(valid) item.detail else "原文已删除或更新")
                         Row {
                             if(valid && (item.gallery || item.articleKey!=null || item.name.contains("词库"))) TextButton({ open(item) }) { Text("查看") }
+                            if(item.cards.any { state.book.cards[it]?.excluded==false && state.scheduler.state(it).isNew }) {
+                                TextButton({ tasks.review=item.cards; tasks.show=false }) { Text("学习新卡") }
+                            }
                             item.cancel?.let { stop -> TextButton({ stop() }) { Text("停止") } }
                             if(valid && item.retry!=null) TextButton({ retry=item }) { Text("重试失败项") }
                         }

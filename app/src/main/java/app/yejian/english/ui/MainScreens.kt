@@ -93,6 +93,14 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         SpaceScope.cardsIn(state.book.cards.values.filter { !it.isDemo && !it.excluded },scopeIds)
             .filter { state.scheduler.state(it.id).isNew }.map { it.id }
     }
+    val requested=state.tasks.review
+    LaunchedEffect(requested) {
+        if(requested.isNotEmpty()) {
+            val available=requested.filter { state.book.cards[it]?.excluded==false && state.scheduler.state(it).isNew }
+            if(available.isNotEmpty()) { free=false; reviewing=available }
+            state.tasks.review=emptyList()
+        }
+    }
     val today = reviewNow(state)
     val dueIds = remember(v, scopeIds, today) { state.dueQueue(scopeIds, today) }
     reviewing?.let { queue ->

@@ -300,6 +300,49 @@ class Review26Screens {
         }
     }
 
+    @Test fun taskCenterSeparatesStopsAndPreservesHistory() {
+        val s=state()
+        val first=s.tasks.begin("测试批次甲")
+        val second=s.tasks.begin("测试批次乙")
+        var stopped=0
+        first.cancel={ stopped++; s.tasks.finish(first,"停止",false) }
+        second.cancel={ stopped+=100 }
+        navigation { AppRoot(s) }
+        rule.onNodeWithText("任务中心 · 2 项待处理").performScrollTo().performClick()
+        rule.onAllNodesWithText("停止")[1].performClick()
+        settle()
+        assertEquals(1,stopped)
+        assertEquals("进行中",second.status)
+        rule.onNodeWithText("关闭").performClick()
+        rule.onNodeWithText("任务中心 · 1 项待处理").assertExists()
+        rule.runOnIdle { s.tasks.finish(second,"已保存") }
+        rule.onNodeWithText("任务中心").performClick()
+        rule.onNodeWithText("已保存").assertExists()
+    }
+
+    @Test fun practiceDraftSurvivesSpellingAndDoesNotLeakToOtherArticles() {
+        val s=state()
+        val a=article(s,"River")
+        settle()
+        val page=practicePage(s,a)
+        page.count.intValue=5
+        page.diff.value=app.yejian.english.domain.practice.Difficulty.HARD
+        page.answers["draft"]=AnswerState().apply { input.value="自己的答案"; picked.value=2; result.value=false }
+        navigation { AppRoot(s) }
+        rule.onNodeWithText("练习").performScrollTo().performClick()
+        rule.onNodeWithText("开始拼写游戏").performScrollTo().performClick()
+        settle()
+        systemBack()
+        rule.onNodeWithText("开始拼写游戏").assertExists()
+        val restored=practicePage(s,a)
+        assertEquals(5,restored.count.intValue)
+        assertEquals(app.yejian.english.domain.practice.Difficulty.HARD,restored.diff.value)
+        assertEquals("自己的答案",restored.answers.getValue("draft").input.value)
+        assertEquals(2,restored.answers.getValue("draft").picked.value)
+        assertEquals(false,restored.answers.getValue("draft").result.value)
+        assertTrue(practicePage(s,a.copy(id="other")).answers.isEmpty())
+    }
+
     @Test fun practicePickerReturnsToOriginalArticle() {
         val s = state()
         s.online = false
@@ -307,12 +350,16 @@ class Review26Screens {
         settle()
         navigation { AppRoot(s) }
         rule.onNodeWithText("练习").performScrollTo().performClick()
+        rule.onNodeWithText("练一下").performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("本地示例练习，不调用在线模型").assertExists()
         rule.onNodeWithText("开始拼写游戏").performScrollTo().performClick()
         settle()
         assertEquals(a.id,(s.game.screen.value as GameScreen.Picker).articleId)
         systemBack()
         rule.onNodeWithText("开始拼写游戏").assertExists()
         rule.onNodeWithText("River").assertExists()
+        rule.onNodeWithText("本地示例练习，不调用在线模型").assertExists()
         systemBack()
         rule.onNodeWithText("闪卡复习").assertExists()
     }

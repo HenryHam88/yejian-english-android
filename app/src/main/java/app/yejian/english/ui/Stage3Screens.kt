@@ -46,17 +46,44 @@ private fun practiceFieldColors() = OutlinedTextFieldDefaults.colors(
     focusedLabelColor = LocalYejian.current.sage, unfocusedLabelColor = LocalYejian.current.text2,
     cursorColor = LocalYejian.current.hero)
 
+internal class AnswerState {
+    val input=mutableStateOf("")
+    val picked=mutableStateOf<Int?>(null)
+    val result=mutableStateOf<Boolean?>(null)
+    val show=mutableStateOf(false)
+}
+
+internal class PracticePage(initial:PracticeKind) {
+    val kind=mutableStateOf(initial)
+    val count=mutableIntStateOf(3)
+    val diff=mutableStateOf(Difficulty.MEDIUM)
+    val fullText=mutableStateOf(true)
+    val session=mutableStateOf<PracticeSession<Any>?>(null)
+    val answers=mutableMapOf<Any,AnswerState>()
+    var scroll=0
+}
+
+internal fun practicePage(state: AppState,article:Article):PracticePage {
+    val id=state.translationKey(article)
+    val requested=if(state.openRetry) PracticeKind.ERROR_RETRY else PracticeKind.entries.firstOrNull { it.name==state.practiceKind }
+    state.openRetry=false
+    state.practiceKind=null
+    if(requested!=null && state.practicePages[id]?.kind?.value!=requested) state.practicePages.remove(id)
+    return state.practicePages.getOrPut(id) { PracticePage(requested ?: PracticeKind.READING) }
+}
+
 @Composable
 fun PracticeHub(state: AppState, article: Article) {
-    var kind by remember { mutableStateOf(if (state.openRetry) PracticeKind.ERROR_RETRY.also { state.openRetry = false } else PracticeKind.entries.firstOrNull { it.name == state.practiceKind }?.also { state.practiceKind = null } ?: PracticeKind.READING) }
-    var count by remember { mutableIntStateOf(3) }
-    var diff by remember { mutableStateOf(Difficulty.MEDIUM) }
-    var fullText by remember { mutableStateOf(true) }
-    var session by remember(article.id) { mutableStateOf<PracticeSession<Any>?>(null) }
+    val page=practicePage(state,article)
+    var kind by page.kind
+    var count by page.count
+    var diff by page.diff
+    var fullText by page.fullText
+    var session by page.session
     var tick by remember { mutableIntStateOf(0) }
     PracticeKind.entries.forEach { k ->
         Spacer(Modifier.height(10.dp))
-        YCard(onClick = { kind = k; session = null }, emphasized = kind == k, padding = 16.dp) {
+        YCard(onClick = { if(kind!=k) { kind = k; session = null; page.answers.clear() } }, emphasized = kind == k, padding = 16.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconBadge(when (k) { PracticeKind.PARAPHRASE -> Icons.Default.Create; PracticeKind.ERROR_RETRY -> Icons.Default.Refresh; PracticeKind.READING -> Icons.Default.Edit }, k.zh)
                 Spacer(Modifier.width(14.dp))
@@ -72,8 +99,9 @@ fun PracticeHub(state: AppState, article: Article) {
         val item = entries.firstOrNull()
         if (item == null) { Caption("可在「翻译 → 错题本」选取要再练的原句。"); return }
         key(item) {
-            var draft by remember { mutableStateOf("") }
-            var show by remember { mutableStateOf(false) }
+            val answer=page.answers.getOrPut(item.key) { AnswerState() }
+            var draft by answer.input
+            var show by answer.show
             Caption("还剩 ${entries.distinctBy { it.key }.size} 题 · 离线自查，不改变正式批改结果")
             Text(item.source)
             OutlinedTextField(draft, { draft = it }, label = { Text("重新翻译这段原文") }, modifier = Modifier.fillMaxWidth())
@@ -104,7 +132,7 @@ fun PracticeHub(state: AppState, article: Article) {
             PracticeKind.PARAPHRASE -> articleCards.mapNotNull { state.practiceAi.paraphrase(it) }.take(count).forEach(s::add)
             PracticeKind.ERROR_RETRY -> Unit
         }
-        session = s; tick++ }
+        page.answers.clear(); session = s; tick++ }
     val s = session ?: return
     val questions = remember(s,tick) { s.questions.toList() }
     key(s) {
@@ -118,9 +146,10 @@ fun PracticeHub(state: AppState, article: Article) {
 @Composable
 private fun QuestionCard(state: AppState, article: Article, s: PracticeSession<Any>, q: Any, kind: PracticeKind, onChange: () -> Unit) {
     val c = LocalYejian.current
-    var input by remember { mutableStateOf("") }
-    var picked by remember { mutableStateOf<Int?>(null) }
-    var result by remember { mutableStateOf<Boolean?>(null) }
+    val answer=practicePage(state,article).answers.getOrPut(q) { AnswerState() }
+    var input by answer.input
+    var picked by answer.picked
+    var result by answer.result
     val qid = when (q) { is ReadingQuestion -> q.id; is ParaphraseQuestion -> q.id; is ErrorRetryQuestion -> q.id; else -> "" }
     fun submit(ok: Boolean, rt: ReadingType? = null) { result = ok
         val a = s.answer(qid, when (kind) { PracticeKind.READING -> AttemptKind.READING; PracticeKind.PARAPHRASE -> AttemptKind.NEW_SENTENCE; else -> AttemptKind.ERROR_RETEST }, ok,

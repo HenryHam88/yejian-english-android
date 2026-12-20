@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 class WorkItem(val name: String, val articleKey: String? = null, val draft: DraftKey? = null, val gallery: Boolean = false) {
+    var cards by mutableStateOf<List<String>>(emptyList())
     val id = java.util.UUID.randomUUID().toString()
     var status by mutableStateOf("进行中")
     var detail by mutableStateOf("")
@@ -47,6 +48,7 @@ class StudyTasks(private val app: Application, private val scope: CoroutineScope
     var redrawStatus by mutableStateOf("")
     var pending: WorkItem? = null
     var show by mutableStateOf(false)
+    var review by mutableStateOf<List<String>>(emptyList())
     init {
         // Only persist operation categories, never user text or credentials.
         prefs.getStringSet("active",emptySet()).orEmpty().forEach { record ->
@@ -144,6 +146,7 @@ class StudyTasks(private val app: Application, private val scope: CoroutineScope
     fun reset() {
         clearComparison()
         grades.clear()
+        review=emptyList()
         items.clear()
         checkpoint()
     }
