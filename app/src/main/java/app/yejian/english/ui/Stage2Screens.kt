@@ -315,9 +315,11 @@ fun BankDetail(state: AppState, bank: WordBank, tick: Int, onBack: () -> Unit) {
     }
     if (list.size > shown) TextButton({ shown += 300 }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("显示更多（还有 " + fmtCount(list.size - shown) + " 个）", color = c.hero, fontWeight = FontWeight.SemiBold) }
     Spacer(Modifier.height(12.dp))
-    PrimaryButton("勾选制卡（${sel.size}）", Modifier.fillMaxWidth(), enabled = sel.isNotEmpty()) {
+    val savingCards by state.savingCards.collectAsState()
+    if (savingCards > 0) Caption("正在保存闪卡…")
+    PrimaryButton("勾选制卡（${sel.size}）", Modifier.fillMaxWidth(), enabled = sel.isNotEmpty() && savingCards == 0) {
         val chosen = bank.entries.filter { it.point.key in sel }
-        var created = 0; var reused = 0; val hints = mutableListOf<String>()
+        val hints = mutableListOf<String>()
         val grouped = linkedMapOf<CardMode,MutableList<Candidate>>()
         chosen.forEach { e ->
             val existing = state.book.cards.values.filter { !it.isDemo && !it.excluded && it.point == e.point }.map { it.mode }.toSet()
@@ -328,13 +330,12 @@ fun BankDetail(state: AppState, bank: WordBank, tick: Int, onBack: () -> Unit) {
                 grouped.getOrPut(m) { mutableListOf() }.add(cand)
             }
         }
-        grouped.forEach { (mode,candidates) ->
-            val plan = state.book.plan(candidates,mode)
-            val batch = state.commitCards("bank:" + java.util.UUID.randomUUID(),plan,mode,false)
-            created += batch.created.size
-            reused += plan.reuseCount
+        val submitted = sel
+        info = null
+        state.commitBankCards(grouped) { created, reused ->
+            info = "新建 $created · 复用 $reused · 可在全部空间的闪卡复习查看" + if (hints.isNotEmpty()) "\n" + hints.joinToString("\n") else ""
+            sel = sel - submitted
         }
-        info = "新建 $created · 复用 $reused · 可在全部空间的闪卡复习查看" + if (hints.isNotEmpty()) "\n" + hints.joinToString("\n") else ""; sel = emptySet()
     }
     info?.let { Spacer(Modifier.height(10.dp)); YCard(padding = 16.dp) { Caption(it) } }
     Spacer(Modifier.height(32.dp))
@@ -349,7 +350,12 @@ private fun WordListImport(state: AppState, initialText: String, onDraft: (Strin
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf(initialText) }
     var preview by remember { mutableStateOf<ParsePreview?>(null) }
-    var batch by remember { mutableStateOf<ImportBatch?>(null) }
+    val batch by state.bankBatch.collectAsState()
+    val saving by state.bankSaving.collectAsState()
+    val error by state.bankError.collectAsState()
+    LaunchedEffect(batch?.id) { if (batch != null && initialText.isEmpty()) { preview = null; text = "" } }
+    if (saving) Caption("正在保存词库…")
+    error?.let { Warn(it) }
     var msg by remember { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -367,7 +373,7 @@ private fun WordListImport(state: AppState, initialText: String, onDraft: (Strin
     BackToBanks(leave)
     PageTitle("导入词表")
     ModeHint("粘贴或选择词表文件", "支持粘贴、TXT、CSV/TSV、Excel(.xlsx)、PDF/Word。规则可解析的内容在本机处理，不发送 AI。")
-    OutlinedTextField(text, { text = it; onDraft(it); preview = null }, label = { Text("粘贴词表（每行一词）") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 140.dp), shape = RoundedCornerShape(Radii.control), colors = bankFieldColors())
+    OutlinedTextField(text, { text = it; onDraft(it); preview = null }, enabled = !saving, label = { Text("粘贴词表（每行一词）") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 140.dp), shape = RoundedCornerShape(Radii.control), colors = bankFieldColors())
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
         QuietButton("解析粘贴内容", enabled = text.isNotBlank()) { val (rows, d) = WordListParser.rowsFromText(text); preview = WordListParser.preview(rows, d, state.banks.banks["mine"]?.entries.orEmpty()) }
         QuietButton("选择文件") { picker.launch(arrayOf("*/*")) }
@@ -381,7 +387,7 @@ private fun WordListImport(state: AppState, initialText: String, onDraft: (Strin
             p.rows.take(60).forEach { r -> Caption("第 ${r.line} 行 · ${r.outcome.name} · ${r.entry?.headword ?: r.raw}" + if (r.reason.isNotEmpty()) "（${r.reason}）" else "", Modifier.padding(vertical = 2.dp)) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-            PrimaryButton("确认入库（我的词库）") { batch = state.bankImporter.commit("wl:" + System.currentTimeMillis(), "mine", p); state.banks.banks["mine"]?.let { } ; state.savePersonalBank("mine"); onDraft(""); preview = null }
+            PrimaryButton("确认入库（我的词库）", enabled = !saving) { state.saveImport(p) }
             QuietButton("取消") { preview = null }
         }
     }
@@ -390,7 +396,7 @@ private fun WordListImport(state: AppState, initialText: String, onDraft: (Strin
         YCard(padding = 16.dp) {
             Caption("已入库：新增 ${fmtCount(b.added.size)} · 合并 ${fmtCount(b.merged.size)} · 失败 ${fmtCount(b.failedLines.size)}")
             if (b.failedLines.isNotEmpty()) { Caption("失败清单（可复制后修正再导入，仅重试这些行）："); Text(state.bankImporter.errorReport(b), style = MaterialTheme.typography.bodyMedium, color = c.text) }
-            TextButton({ state.bankImporter.undo(b.id); state.savePersonalBank("mine"); batch = null }, Modifier.heightIn(min = 48.dp)) { Text("撤销本批新增", color = c.hero, fontWeight = FontWeight.SemiBold) }
+            TextButton({ state.saveImport(null) }, Modifier.heightIn(min = 48.dp)) { Text("撤销本批导入", color = c.hero, fontWeight = FontWeight.SemiBold) }
         }
     }
     Spacer(Modifier.height(32.dp))

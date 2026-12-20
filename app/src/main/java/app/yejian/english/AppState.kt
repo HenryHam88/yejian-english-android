@@ -48,8 +48,9 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val dictReady = MutableStateFlow(false)
     /** 设置的二级页面全屏显示（隐藏底部导航），与 ai-flashcards 一致。 */
     val settingsSubPage = MutableStateFlow(false)
-    val bankImporter = app.yejian.english.domain.vocab.PersonalBankImporter(banks)
-    val policy = app.yejian.english.domain.strategy.CrossSourcePolicy()
+    var bankImporter = app.yejian.english.domain.vocab.PersonalBankImporter(banks)
+    var policy = app.yejian.english.domain.strategy.CrossSourcePolicy()
+        private set
     val backupCodec = app.yejian.english.domain.backup.BackupCodec()
     val lastExport = MutableStateFlow<String?>(null)
     val banksVersion = MutableStateFlow(0)
@@ -830,8 +831,13 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
 
     // A restore belongs to the app, even if the settings page is recreated.
     fun applyRestore(staged: app.yejian.english.domain.backup.RestoreManager? = null) {
-        if (restoring.value) return
+        if (restoring.value || loading) return
         val manager = staged ?: rollback ?: return
+        if (savingCards.value > 0 || bankSaving.value || translating.value.isNotEmpty() ||
+            senseBatch.value.values.any { it.running } || game.prep.running) {
+            restoreMessage.value = "请等制卡、词库、制图和文章任务完成或停止后再试。"
+            return
+        }
         restoring.value = true
         restoreMessage.value = null
         viewModelScope.launch {
@@ -897,7 +903,15 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         setRetention(kv["retention"]?.toDoubleOrNull()?.takeIf { it in 0.7..0.99 } ?: 0.9, persist = false)
         prefs.value = ReadingPrefs(kv["serif"]?.toBoolean() ?: true, kv["size"]?.toIntOrNull() ?: 21, kv["lh"]?.toFloatOrNull() ?: 1.65f)
         selectedSpace.value = kv["ui:space"] ?: app.yejian.english.domain.space.ALL_SPACES
-        kv["auto_sense"]?.toBooleanStrictOrNull()?.let { autoSense.value = it }
+        autoSense.value = kv["auto_sense"]?.toBooleanStrictOrNull() ?: true
+        readFilter.value = app.yejian.english.domain.vocab.ReadFilter.ALL
+        ttsPrefs.value = app.yejian.english.ai.TtsPrefs()
+        policy = app.yejian.english.domain.strategy.CrossSourcePolicy()
+        prompts.reset()
+        beforeImport = null
+        bankBatch.value = null
+        bankError.value = null
+        bankImporter = app.yejian.english.domain.vocab.PersonalBankImporter(banks)
         translations.value = kv.filterKeys { it.startsWith("trans:") }.mapNotNull { (k, v) -> runCatching { k.removePrefix("trans:") to kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v).map { it.ifBlank { null } } }.getOrNull() }.toMap()
         focusCache.preload(kv.filterKeys { it.startsWith(FOCUS_PREFIX) }.mapNotNull { (k, v) -> if (v.isBlank()) null else runCatching { k.removePrefix(FOCUS_PREFIX) to kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v) }.getOrNull() }.toMap())
         if (app.yejian.english.ai.RequestStats.counters.value.isEmpty()) app.yejian.english.ai.RequestStats.load(kv[app.yejian.english.ai.RequestStats.KV])
@@ -970,8 +984,39 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         }
     }
 
-    fun savePersonalBank(id: String) { val b = banks.banks[id] ?: return; viewModelScope.launch {
-        repo.putKv("bank:$id", kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(app.yejian.english.domain.vocab.BankEntry.serializer()), b.entries)) }; banksVersion.value++ }
+    val bankSaving = MutableStateFlow(false)
+    val bankBatch = MutableStateFlow<app.yejian.english.domain.vocab.ImportBatch?>(null)
+    val bankError = MutableStateFlow<String?>(null)
+    private var beforeImport: app.yejian.english.domain.vocab.WordBank? = null
+    fun saveImport(preview: app.yejian.english.domain.vocab.ParsePreview?) {
+        if (bankSaving.value || restoring.value || (preview == null && bankBatch.value == null)) return
+        bankSaving.value = true
+        bankError.value = null
+        val originalDraft = wordImportDraft.value
+        viewModelScope.launch {
+            try {
+                articleLock.withLock {
+                    val original = banks.banks["mine"]
+                    val temp = app.yejian.english.domain.vocab.BankRegistry()
+                    original?.let { temp.banks["mine"] = it.copy(entries = it.entries.toMutableList()) }
+                    val importer = app.yejian.english.domain.vocab.PersonalBankImporter(temp)
+                    val batch = preview?.let { importer.commit("wl:" + UUID.randomUUID(), "mine", it) }
+                    val next = if (preview != null) temp.banks["mine"] else beforeImport
+                    val encoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(app.yejian.english.domain.vocab.BankEntry.serializer()), next?.entries.orEmpty())
+                    }
+                    repo.putKv("bank:mine", encoded)
+                    if (next == null) banks.banks.remove("mine") else banks.banks["mine"] = next
+                    beforeImport = if (preview != null) original else null
+                    bankBatch.value = batch
+                    if (preview != null && wordImportDraft.value == originalDraft) wordImportDraft.value = ""
+                    banksVersion.value++
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { bankError.value = "保存失败，词库未变更，请检查存储空间后重试。" }
+            finally { bankSaving.value = false }
+        }
+    }
     fun setBankModes(id: String, modes: Set<CardMode>) { policy.setSource(app.yejian.english.domain.strategy.LearnSource.BankSrc(id), app.yejian.english.domain.strategy.SourcePolicy(modes)); viewModelScope.launch { repo.putKv("strategy:bank:$id", modes.joinToString(",")) }; banksVersion.value++ }
     fun learnState(p: TestPoint): app.yejian.english.domain.vocab.LearnState {
         val ids = book.cards.values.filter { !it.isDemo && !it.excluded && it.point.headword == p.headword && it.point.pos == p.pos && (p.senseId == null || it.point.senseId == p.senseId) }.map { it.id }
@@ -1017,14 +1062,26 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val cardFailures = MutableStateFlow(0)
     val savingCards = MutableStateFlow(0)
     fun commitCards(batchId: String, plan: DedupPlan, mode: CardMode, isDemo: Boolean): BatchResult {
+        book.batch(batchId)?.let { return it }
+        val r = book.commit(batchId,plan,mode,isDemo=isDemo)
+        saveCardBatches(listOf(r), isDemo) {}
+        return r
+    }
+
+    fun commitBankCards(grouped: Map<CardMode,List<Candidate>>, saved: (Int,Int) -> Unit) {
+        if (restoring.value || savingCards.value > 0) return
+        val plans = grouped.mapValues { (mode, words) -> book.plan(words, mode) }
+        val results = plans.map { (mode, plan) -> book.commit("bank:" + UUID.randomUUID(),plan,mode) }
+        saveCardBatches(results,false) { saved(results.sumOf { it.created.size },plans.values.sumOf { it.reuseCount }) }
+    }
+
+    private fun saveCardBatches(results: List<BatchResult>, isDemo: Boolean, saved: () -> Unit) {
         val owner = book
-        owner.batch(batchId)?.let { return it }
-        val r = owner.commit(batchId,plan,mode,isDemo=isDemo)
-        val ids = (r.created + r.reusedLinks.map { it.first }).distinct()
-        if (ids.isEmpty()) return r
+        val ids = results.flatMap { r -> r.created + r.reusedLinks.map { it.first } }.distinct()
+        if (ids.isEmpty()) { saved(); return }
         val now = System.currentTimeMillis()
         val zone = ZoneId.systemDefault().id
-        val created = r.created.map { id ->
+        val created = results.flatMap { it.created }.map { id ->
             val source = owner.cards[id]?.occurrences?.firstOrNull { article(it.articleId) != null }
             LearningEvent("create:$id",EventType.CARD_CREATED,id,source?.articleId,false,false,isDemo,now,zone)
         }
@@ -1041,17 +1098,17 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                     }
                     created.forEach { events.record(it) }
                     cardsVersion.value++
+                    saved()
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) {
-                owner.undo(batchId)
+                results.asReversed().forEach { owner.undo(it.batchId) }
                 cardFailures.value++
                 cardWriteError.value = "本批制卡未保存，已撤回本批变更。请检查存储空间后重新制卡。"
                 cardsVersion.value++
             } finally { savingCards.value-- }
         }
         cardsVersion.value++
-        return r
     }
 
     fun undoBatch(batchId: String, r: BatchResult) {

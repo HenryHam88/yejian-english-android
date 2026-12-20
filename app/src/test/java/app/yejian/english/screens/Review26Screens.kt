@@ -356,6 +356,41 @@ class Review26Screens {
         rule.onNodeWithText("river").assertExists()
     }
 
+    @Test fun bankModesRollbackTogetherAndImportCanRetry() {
+        val s = state()
+        val db = AppState::class.java.getDeclaredField("db").apply { isAccessible=true }.get(s) as app.yejian.english.data.db.YejianDb
+        val sql = db.openHelper.writableDatabase
+        val c = Candidate(TestPoint("river","n","stream"),"河流",emptyList(),false)
+        val groups = CardMode.entries.associateWith { listOf(c) }
+        var committed = 0
+        sql.execSQL("CREATE TRIGGER reject_second BEFORE INSERT ON cards WHEN (SELECT count(*) FROM cards)>0 BEGIN SELECT RAISE(ABORT,'full'); END")
+        try {
+            s.commitBankCards(groups) { n,_ -> committed = n }
+            settle(800)
+            assertEquals(0,committed)
+            assertTrue(s.book.cards.isEmpty())
+            assertTrue(kotlinx.coroutines.runBlocking { db.dao().cards().isEmpty() && db.dao().events().isEmpty() })
+        } finally { sql.execSQL("DROP TRIGGER reject_second") }
+        s.commitBankCards(groups) { n,_ -> committed = n }
+        settle(800)
+        assertEquals(2,committed)
+        val preview = app.yejian.english.domain.vocab.WordListParser.preview(listOf(listOf("river","河流")),",",emptyList())
+        s.wordImportDraft.value="river,河流"
+        sql.execSQL("CREATE TRIGGER reject_bank BEFORE INSERT ON kv WHEN NEW.k='bank:mine' BEGIN SELECT RAISE(ABORT,'full'); END")
+        try {
+            s.saveImport(preview)
+            settle(800)
+            assertNotNull(s.bankError.value)
+            assertNull(s.bankBatch.value)
+            assertEquals("river,河流",s.wordImportDraft.value)
+        } finally { sql.execSQL("DROP TRIGGER reject_bank") }
+        s.saveImport(preview)
+        settle(800)
+        assertNotNull(s.bankBatch.value)
+        assertEquals("",s.wordImportDraft.value)
+        assertEquals(2,state().book.cards.size)
+    }
+
     @Test fun cardCreationLogFailureAndRetry() {
         val s = state()
         val db = AppState::class.java.getDeclaredField("db").apply { isAccessible=true }.get(s) as app.yejian.english.data.db.YejianDb

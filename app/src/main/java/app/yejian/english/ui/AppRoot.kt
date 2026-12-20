@@ -50,7 +50,20 @@ fun AppRoot(state: AppState) {
                 if (error == null) CircularProgressIndicator()
                 else {
                     Text(error.orEmpty())
-                    TextButton({ state.startLoading() }) { Text("重新读取") }
+                    val busy by state.restoring.collectAsState()
+                    val undo by state.canUndoRestore.collectAsState()
+                    if (busy) CircularProgressIndicator() else {
+                        TextButton({ state.startLoading() }) { Text("重新读取") }
+                        if (undo) {
+                            var confirm by remember { mutableStateOf(false) }
+                            TextButton({ confirm = true }) { Text("回退上一次恢复") }
+                            if (confirm) AlertDialog(onDismissRequest={ confirm=false },
+                                text={ Text("将覆盖恢复后新增的学习记录，回到恢复前？") },
+                                confirmButton={ TextButton({ confirm=false; state.applyRestore() }) { Text("确认回退") } },
+                                dismissButton={ TextButton({ confirm=false }) { Text("取消") } })
+                        }
+                        state.restoreMessage.collectAsState().value?.let { Text(it) }
+                    }
                 }
             }
         }

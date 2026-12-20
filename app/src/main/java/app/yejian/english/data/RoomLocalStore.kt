@@ -32,7 +32,43 @@ class RoomLocalStore(private val db: YejianDb, private val dataDir: File) : Loca
             game = kv.filterKeys { it.startsWith(app.yejian.english.domain.game.GameKv.PREFIX) && it != app.yejian.english.domain.game.GameKv.SESSION && kv[it].orEmpty().isNotBlank() }.map { (k, v) -> k + "\u0000" + v },
         )
     })
+    override val transactional = true
+
+    // Never serialize the private checkpoint into a portable archive.
+    override fun checkpoint(): () -> Unit = db.runInTransaction(java.util.concurrent.Callable<() -> Unit> {
+        val spaces = dao.spacesSync()
+        val words = dao.wordsSync()
+        val articles = dao.articlesSync()
+        val cards = dao.cardsSync()
+        val drafts = dao.draftsSync()
+        val events = dao.eventsSync()
+        val kv = dao.kvSync()
+        val undo: () -> Unit = {
+            db.runInTransaction {
+                dao.clearSpaces(); dao.insertSpaces(spaces)
+                dao.clearWords(); dao.insertWords(words)
+                dao.clearArticles(); dao.insertArticles(articles)
+                dao.clearCards(); dao.insertCards(cards)
+                dao.clearDrafts(); dao.insertDrafts(drafts)
+                dao.clearEvents(); dao.insertEvents(events)
+                dao.clearKv(); dao.insertKv(kv)
+            }
+        }
+        undo
+    })
+
+    override fun validate(p: BackupPayload) {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        p.articles.forEach { json.decodeFromString(app.yejian.english.domain.article.Article.serializer(), it) }
+        p.events.forEach { json.decodeFromString(app.yejian.english.domain.events.LearningEvent.serializer(), it) }
+        p.cards.forEach {
+            val card = json.decodeFromString(app.yejian.english.domain.cards.StoredCard.serializer(), it)
+            json.decodeFromString(app.yejian.english.domain.srs.SrsState.serializer(), p.srs[card.id] ?: "{}")
+        }
+    }
+
     override fun replaceAll(p: BackupPayload) = db.runInTransaction {
+        validate(p)
         dao.clearSpaces(); dao.clearWords(); dao.clearArticles(); dao.clearCards(); dao.clearDrafts(); dao.clearEvents(); dao.clearKv()
         val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
         val sp = SpaceRestore.fromBackup(p.spaces, System.currentTimeMillis())

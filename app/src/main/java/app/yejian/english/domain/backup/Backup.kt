@@ -41,7 +41,7 @@ data class BackupHeader(val format: String, val version: Int, val createdAt: Lon
                         val kdf: String, val iterations: Int, val salt: String, val iv: String, val includesAttachments: Boolean)
 
 object PrefsFilter {
-    private val allow = setOf("serif", "size", "lh", "dark", "retention", "web_search", "web_mode", "ocr_provider", "ocr_modes", "ocr_batch", "ocr_concurrency", "ai_concurrency")
+    private val allow = setOf("serif", "size", "lh", "dark", "retention", "web_search", "web_mode", "ocr_provider", "ocr_modes", "ocr_batch", "ocr_concurrency", "ai_concurrency", "migr:status3")
     private val deny = Regex("(?i)key|token|secret|auth|password|endpoint|url|cookie|bearer|^ai:|credential")
     fun safe(prefs: Map<String, String>) = prefs.filter { (k, v) -> k in allow && !deny.containsMatchIn(k) && !v.contains("sk-") }
 }
@@ -102,7 +102,7 @@ class BackupExporter(private val codec: BackupCodec) {
         if (!password.contentEquals(confirm)) return ExportReport(false, 0, null, null, null, "两次口令不一致")
         val bytes = runCatching { codec.encode(snapshot(), password, now, includeAttachments) }.getOrElse { return ExportReport(false, 0, null, null, null, it.message) }
         if (target.freeBytes < bytes.size) return ExportReport(false, 0, null, null, null, "空间不足：需要 ${bytes.size} 字节")
-        runCatching { target.write(bytes) }.onFailure { return ExportReport(false, 0, null, null, null, "写入失败：${it.message}（旧备份未改动）") }
+        runCatching { target.write(bytes) }.onFailure { return ExportReport(false, 0, null, null, null, "写入失败：${it.message}。目标文件可能不完整，请另选新文件重试。") }
         val back = runCatching { target.readBack() }.getOrNull()
         if (back == null || !back.contentEquals(bytes)) return ExportReport(false, 0, null, null, null, "回读校验失败")
         val (h, _) = runCatching { codec.decode(back, password) }.getOrElse { return ExportReport(false, 0, null, null, null, "回读解密失败") }
@@ -112,6 +112,12 @@ class BackupExporter(private val codec: BackupCodec) {
 
 /** 本机数据库抽象：整库原子替换。 */
 interface LocalStore {
+    fun validate(p: BackupPayload) {}
+    fun checkpoint(): () -> Unit {
+        val before = snapshot()
+        return { replaceAll(before) }
+    }
+    val transactional: Boolean get() = false
     fun snapshot(): BackupPayload
     fun isEmpty(): Boolean
     /** 原子替换；实现方需在异常时保证原库不变（事务）。 */
@@ -125,10 +131,12 @@ data class RestoreOutcome(val ok: Boolean, val counts: BackupCounts?, val needsA
 /** v1 整库恢复：不自动合并；先快照可回退；异常回滚；可“回退上一次恢复”。 */
 class RestoreManager(private val codec: BackupCodec, private val store: LocalStore) {
     private var staged: BackupPayload? = null
-    private var rollbackSnapshot: BackupPayload? = null
+    private var rollbackSnapshot: (() -> Unit)? = null
 
     fun stage(bytes: ByteArray, password: CharArray): RestorePreview {
+        staged = null
         val (h, p) = codec.decode(bytes, password)
+        store.validate(p)
         val warnings = mutableListOf<String>()
         val articleIds = p.articles.mapNotNull { Regex("\"id\":\"([^\"]+)\"").find(it)?.groupValues?.get(1) }.toSet()
         val broken = p.cards.count { c -> Regex("\"articleId\":\"([^\"]+)\"").findAll(c).any { it.groupValues[1] !in articleIds } }
@@ -141,14 +149,18 @@ class RestoreManager(private val codec: BackupCodec, private val store: LocalSto
 
     fun commit(confirmedOverwrite: Boolean): RestoreOutcome {
         val p = staged ?: return RestoreOutcome(false, null, false, "没有待恢复的备份")
-        if (!store.isEmpty()) {
-            if (!confirmedOverwrite) return RestoreOutcome(false, null, false, "本机已有数据，需要二次确认")
-            rollbackSnapshot = runCatching { store.snapshot() }.getOrElse { return RestoreOutcome(false, null, false, "无法生成回退快照，已停止恢复") }
-        } else rollbackSnapshot = store.snapshot()
-        val before = rollbackSnapshot!!
-        return try { store.replaceAll(p); staged = null; RestoreOutcome(true, p.counts(), needsAiReconfig = true) }
-        catch (e: Exception) { runCatching { store.replaceAll(before) }; RestoreOutcome(false, null, false, "恢复中断，已回滚原库：${e.message}") }
+        if (!confirmedOverwrite && !store.isEmpty()) return RestoreOutcome(false, null, false, "本机已有数据，需要二次确认")
+        val before = runCatching { store.checkpoint() }.getOrElse { return RestoreOutcome(false, null, false, "无法生成回退快照，已停止恢复") }
+        return try {
+            store.replaceAll(p)
+            rollbackSnapshot = before
+            staged = null
+            RestoreOutcome(true, p.counts(), needsAiReconfig = true)
+        } catch (e: Exception) {
+            val safe = store.transactional || runCatching { before() }.isSuccess
+            RestoreOutcome(false, null, false, if (safe) "恢复中断，已回滚原库" else "恢复中断，回退失败")
+        }
     }
 
-    fun undoLastRestore(): Boolean { val s = rollbackSnapshot ?: return false; store.replaceAll(s); rollbackSnapshot = null; return true }
+    fun undoLastRestore(): Boolean { val s = rollbackSnapshot ?: return false; s(); rollbackSnapshot = null; return true }
 }
