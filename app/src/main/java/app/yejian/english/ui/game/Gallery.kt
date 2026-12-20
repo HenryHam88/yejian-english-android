@@ -82,7 +82,7 @@ fun GalleryScreen(state: AppState) {
     var sel by remember { mutableStateOf<CachedImage?>(null) }
     var export by remember { mutableStateOf<Set<String>?>(null) }
     var ask by remember { mutableStateOf<String?>(null) }
-    var batch by remember { mutableStateOf<File?>(null) }
+    var compare by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
     val keys = remember(lists, list) {
@@ -102,6 +102,7 @@ fun GalleryScreen(state: AppState) {
     LaunchedEffect(query, mastery, list, order) { selected = emptySet(); grid.scrollToItem(0) }
     fun act(action: String, targets: List<CachedImage>) {
         if (job != null || targets.isEmpty()) return
+        if (action!="删除") { if (state.tasks.redraw(state,targets)) clearSelection(); return }
         job = scope.launch {
             var tmp: File? = null
             try {
@@ -117,40 +118,6 @@ fun GalleryScreen(state: AppState) {
                     }
                     status = "已移入回收站 $count 张，未删除 ${targets.size - count} 张"
                     packs.changed()
-                } else {
-                    val folder = File(dir, "review-" + System.nanoTime())
-                    tmp = folder
-                    withContext(Dispatchers.IO) { check(folder.mkdirs()) }
-                    val pairs = mutableListOf<ComparePair>()
-                    for ((index, im) in targets.withIndex()) {
-                        ensureActive()
-                        status = "正在重画 ${index + 1} / ${targets.size}"
-                        val word = withContext(Dispatchers.IO) { state.game.redrawWord(im) }
-                        try { state.game.ensureBriefs(listOf(word)) }
-                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                        catch (_: Exception) { /* 可继续使用已有释义 */ }
-                        val bytes = state.game.images.drawPreview(word).getOrNull() ?: continue
-                        val file = File(folder, index.toString())
-                        withContext(Dispatchers.IO) { file.writeBytes(bytes) }
-                        pairs += ComparePair(im, word) { if (file.exists()) file.readBytes() else null }
-                    }
-                    status = "生成 ${pairs.size} 张，未生成 ${targets.size - pairs.size} 张"
-                    if (pairs.isNotEmpty()) {
-                        packs.compare.value = CompareSession("对比配图", pairs) { choices ->
-                            val failed = pairs.withIndex().count { (index, pair) ->
-                                val decision = choices[index] ?: Decision.KEEP
-                                decision != Decision.KEEP && runCatching {
-                                    val data = pair.newBytes()
-                                    data == null || cache.get(pair.current.key)?.at != pair.current.at ||
-                                        packs.importer.applyOne(pair.current, pair.word, data, decision, "批量重画时换下") == null
-                                }.getOrDefault(true)
-                            }
-                            packs.changed()
-                            "已处理 ${pairs.size - failed} 张，失败 $failed 张。"
-                        }
-                        batch = folder
-                        tmp = null
-                    }
                 }
                 clearSelection()
             } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -164,7 +131,7 @@ fun GalleryScreen(state: AppState) {
         }
     }
     val busy = job != null
-    val canEdit = !busy && !progress.running && !prep.running
+    val canEdit = state.tasks.redrawJob==null && state.tasks.comparison==null && !busy && !progress.running && !prep.running
     val back = { if (multi) clearSelection() else state.game.go(GameScreen.Hub) }
     Box(Modifier.fillMaxSize()) {
         GameSubPage("单词配图", { if (!busy) back() }, "搜索英文或中文释义，长按图片多选。重新生成后先对比再替换。") {
@@ -176,6 +143,13 @@ fun GalleryScreen(state: AppState) {
                 TextButton({ filters = true; focus.clearFocus() }, enabled = !busy) { Text(if (list != null || mastery != 0 || order != 0) "筛选中" else "筛选排序") }
                 TextButton({ if (multi) clearSelection() else { multi = true; focus.clearFocus() } }, enabled = !busy) { Text(if (multi) "取消" else "多选") }
             }
+            if (state.tasks.redrawJob!=null) {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Caption(state.tasks.redrawStatus+" · 可离开页面", Modifier.weight(1f))
+                    TextButton({ state.tasks.redrawJob?.cancel() }) { Text("停止") }
+                }
+            }
+            if (state.tasks.comparison!=null) PrimaryButton("对比待确认配图",Modifier.fillMaxWidth()) { compare=true }
             if (busy) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Caption(status, Modifier.weight(1f))
@@ -242,12 +216,9 @@ fun GalleryScreen(state: AppState) {
         export?.let { initial ->
             Surface(Modifier.fillMaxSize(), color = c.bg) { PackExportScreen(state, initial) { export = null } }
         }
-        batch?.let { folder ->
+        if (compare && state.tasks.comparison!=null) {
             Surface(Modifier.fillMaxSize(), color = c.bg) {
-                PackCompareScreen(state) {
-                    packs.compare.value = null; batch = null
-                    scope.launch(Dispatchers.IO) { folder.deleteRecursively() }
-                }
+                PackCompareScreen(state, review=true) { compare=false }
             }
         }
     }

@@ -83,6 +83,7 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
     var result by remember(req.nonce) { mutableStateOf<GameResult?>(null) }
     var prepFails by remember(req.nonce) { mutableStateOf<List<app.yejian.english.ai.GameImageService.Failure>>(emptyList()) }
     var prepWaiting by remember(req.nonce) { mutableStateOf(false) }
+    var imageTicket by remember(req.nonce) { mutableStateOf<app.yejian.english.ImageTicket?>(null) }
     var skip by remember(req.nonce) { mutableStateOf(false) }
     // v1.0.19：这里不再收集图片进度 / 准备进度（后台一直在画图，每画一张都会让整局重组一次 → 卡顿）；准备进度只在准备页里收集
     val cardPx = with(LocalDensity.current) { 80.dp.roundToPx() }
@@ -113,10 +114,8 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
         words = withContext(Dispatchers.Default) { state.fillGameMeanings(words) }
         if (s.imagePct > 0 && state.gameImageConfigured()) {
             val force = state.game.prefs.value.forceImages
-            val prep = state.game.prep
-            // 应用级后台任务：检测每批一回来就画这一批；这里只是等它，离开页面任务继续
-            if (prep.running) prep.awaitDone()
-            prep.start(words, force, abstractOk = state.game.prefs.value.abstractImages)
+            val prep = state.tasks.enqueue(state.game.prep,words,force,state.game.prefs.value.abstractImages,"游戏开局")
+            imageTicket = prep
             while (prep.state.value.checking && prep.running && !skip) delay(80)
             var st = prep.state.value
             words = mergeMeanings(words, st.words)
@@ -139,8 +138,8 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
 
     notice?.let { (items, note) -> DepictNotice(items, note, onUseZh = { noticeAns = 1 }, onRemove = { noticeAns = 2 }, onBack = onExit, hideWords = hideWords); return }
     when (phase) {
-        "prep" -> PrepRoute(state, prepFails, hideWords, waiting = prepWaiting, onSkip = { skip = true; prepWaiting = false }, onStart = { prepWaiting = false }, onBack = onExit,
-            onStop = { state.game.prep.cancel(); skip = true; prepWaiting = false })
+        "prep" -> PrepRoute(imageTicket, prepFails, hideWords, waiting = prepWaiting, onSkip = { skip = true; prepWaiting = false }, onStart = { prepWaiting = false }, onBack = onExit,
+            onStop = { imageTicket?.cancel(); skip = true; prepWaiting = false })
         "play" -> engine?.let { e ->
             GamePlayScreen(state, e, bitmaps, req.meta, autoRun = true, onFinished = { r -> result = r; state.game.recordResult(req.meta, r); phase = "result" },
                 onQuitSave = { state.game.saveSession(e.snapshot(req.meta)); onExit() },
@@ -152,8 +151,8 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
 
 /** 只有准备页收集准备进度：进度变化只重组这一页，不会波及正在玩的那一局。 */
 @Composable
-private fun PrepRoute(state: AppState, fails: List<app.yejian.english.ai.GameImageService.Failure>, hideWords: Boolean, waiting: Boolean, onSkip: () -> Unit, onStart: () -> Unit, onBack: () -> Unit, onStop: () -> Unit) {
-    val st by state.game.prep.state.collectAsState()
+private fun PrepRoute(ticket: app.yejian.english.ImageTicket?, fails: List<app.yejian.english.ai.GameImageService.Failure>, hideWords: Boolean, waiting: Boolean, onSkip: () -> Unit, onStart: () -> Unit, onBack: () -> Unit, onStop: () -> Unit) {
+    val st = ticket?.state?.collectAsState()?.value ?: app.yejian.english.ai.GameImagePipeline.State(stage=app.yejian.english.ai.GameImagePipeline.Stage.CHECK)
     PrepScreen(st, fails, waiting, onSkip, onStart, onBack, onStop, hideWords)
 }
 

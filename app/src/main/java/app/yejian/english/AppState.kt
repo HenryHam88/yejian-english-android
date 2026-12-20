@@ -32,6 +32,7 @@ private const val FOCUS_PREFIX = "focus:"
 
 /** 应用状态容器（阶段 1）：AI 使用明确标注的本地测试替身，尚未接入真实服务。 */
 class AppState(ctx: Application) : AndroidViewModel(ctx) {
+    val tasks = StudyTasks(ctx,viewModelScope)
     private val db = Room.databaseBuilder(ctx, YejianDb::class.java, "yejian.db").addMigrations(app.yejian.english.data.db.MIGRATION_1_2, app.yejian.english.data.db.MIGRATION_2_3).build()
     private val repo = Repository(db.dao())
     val localStore = app.yejian.english.data.RoomLocalStore(db, ctx.filesDir)
@@ -632,15 +633,23 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val paras = a.current.paragraphs.map { p -> p.segments.joinToString(" ") { it.text } }
         showTranslation.value = showTranslation.value + k; translateError.value = translateError.value - k
         translating.value = translating.value + (k to (0 to paras.size))
+        val task = tasks.begin("全文翻译 · " + a.title,k)
+        task.cancel = { translationJobs[k]?.cancel() }
         translationJobs[k] = viewModelScope.launch {
             try {
             val out = app.yejian.english.ai.ArticleTranslation.run(paras, translations.value[k], tr, onParagraph = { list, done ->
-                translations.value = translations.value + (k to list); translating.value = translating.value + (k to (done to paras.size)) },
+                task.detail = "$done / ${paras.size}"
+                    translations.value = translations.value + (k to list); translating.value = translating.value + (k to (done to paras.size)) },
                 concurrency = aiBook.concurrencyFor(app.yejian.english.ai.config.AiUse.TEXT))
             if (article(a.id)?.current?.versionNo != a.current.versionNo) return@launch
             if (out.failures > 0) translateError.value = translateError.value + (k to ("有 " + out.failures + " 段没翻译成功：" + out.lastError + "。再点一次只补翻失败的段落。"))
             repo.putKv("trans:$k", kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), out.list.map { it ?: "" }))
-            } finally {
+                tasks.finish(task, "完成 ${paras.size-out.failures} / ${paras.size}",out.failures==0)
+                if(out.failures>0) task.retry={ article(a.id)?.takeIf { translationKey(it)==k }?.let { translateArticle(it) } }
+            } catch(e:kotlinx.coroutines.CancellationException) { throw e }
+            catch(_:Exception) { translateError.value=translateError.value+(k to "翻译或保存失败，请重试") }
+            finally {
+                if(task.status=="进行中") tasks.finish(task,"已停止或保存失败，请检查译文",false)
                 translating.value = translating.value - k
                 translationJobs.remove(k)
             }
@@ -667,13 +676,18 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val targets = senseTargets(a); val n = aiBook.concurrencyFor(app.yejian.english.ai.config.AiUse.TEXT)
         val cached0 = lookup.countCached(targets)
         senseBatch.value = senseBatch.value + (k to SenseBatchState(0, targets.size - cached0, n, true, cached0, targets.size))
+        val task=tasks.begin("语境义 · "+a.title,k)
+        task.cancel={ stopSenseBatch(a) }
         senseJobs[k] = viewModelScope.launch {
             var out: app.yejian.english.ai.ConcurrentRunner.Outcome? = null
             // 进度节流：高并发时每秒可能完成上百个词，界面最多约 10 次/秒刷新（最后一个一定刷新）
             var lastEmit = 0L
             try { out = lookup.runBatch(targets, n) { done, total -> val now = System.nanoTime()
-                if (done == 0 || done >= total || now - lastEmit >= 100_000_000L) { lastEmit = now; senseBatch.value = senseBatch.value + (k to SenseBatchState(done, total, n, true, cached0 + done, targets.size)) } } }
+                if (done == 0 || done >= total || now - lastEmit >= 100_000_000L) { lastEmit = now; task.detail="$done / $total"; senseBatch.value = senseBatch.value + (k to SenseBatchState(done, total, n, true, cached0 + done, targets.size)) } } }
+            catch(e:kotlinx.coroutines.CancellationException) { throw e }
+            catch(_:Exception) { tasks.finish(task,"解析中断",false) }
             finally { val cached = lookup.countCached(targets)
+                tasks.finish(task,"已缓存 $cached / ${targets.size}",out!=null && out.failed==0)
                 senseBatch.value = senseBatch.value + (k to SenseBatchState(cached - cached0, targets.size - cached0, n, false, cached, targets.size, out?.failed ?: 0,
                     out?.lastError?.let { e -> "有 " + out.failed + " 个词没解析成功：" + e + "。再点一次只补没成功的。" })) }
         }
@@ -833,9 +847,9 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun applyRestore(staged: app.yejian.english.domain.backup.RestoreManager? = null) {
         if (restoring.value || loading) return
         val manager = staged ?: rollback ?: return
-        if (savingCards.value > 0 || bankSaving.value || translating.value.isNotEmpty() ||
+        if (tasks.items.any { it.status=="进行中" || it.status=="等待确认" } || savingCards.value > 0 || bankSaving.value || translating.value.isNotEmpty() ||
             senseBatch.value.values.any { it.running } || game.prep.running) {
-            restoreMessage.value = "请等制卡、词库、制图和文章任务完成或停止后再试。"
+            restoreMessage.value = "请先处理任务中心的进行中任务和待确认配图，再重试。"
             return
         }
         restoring.value = true
@@ -857,7 +871,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                             }
                         }
                         replaced = true
-                        rollback = staged
+                        tasks.reset()
+                    rollback = staged
                         canUndoRestore.value = rollback != null
                         game.go(app.yejian.english.game.GameScreen.Hub)
                         wordImportDraft.value = ""
@@ -990,6 +1005,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     private var beforeImport: app.yejian.english.domain.vocab.WordBank? = null
     fun saveImport(preview: app.yejian.english.domain.vocab.ParsePreview?) {
         if (bankSaving.value || restoring.value || (preview == null && bankBatch.value == null)) return
+        val work=tasks.begin(if(preview==null) "撤销导入" else "个人词库导入")
         bankSaving.value = true
         bankError.value = null
         val originalDraft = wordImportDraft.value
@@ -1014,7 +1030,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { bankError.value = "保存失败，词库未变更，请检查存储空间后重试。" }
-            finally { bankSaving.value = false }
+            finally { bankSaving.value = false; tasks.finish(work,bankError.value ?: "已保存",bankError.value==null) }
         }
     }
     fun setBankModes(id: String, modes: Set<CardMode>) { policy.setSource(app.yejian.english.domain.strategy.LearnSource.BankSrc(id), app.yejian.english.domain.strategy.SourcePolicy(modes)); viewModelScope.launch { repo.putKv("strategy:bank:$id", modes.joinToString(",")) }; banksVersion.value++ }
@@ -1086,6 +1102,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             LearningEvent("create:$id",EventType.CARD_CREATED,id,source?.articleId,false,false,isDemo,now,zone)
         }
         val changes = ids.map { owner.cards.getValue(it) }
+        val work=tasks.begin("闪卡制卡")
         savingCards.value++
         viewModelScope.launch {
             try {
@@ -1098,6 +1115,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                     }
                     created.forEach { events.record(it) }
                     cardsVersion.value++
+                    tasks.finish(work,"新建 ${created.size} · 新增出处 ${results.sumOf { it.reusedLinks.size }}")
                     saved()
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -1106,7 +1124,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                 cardFailures.value++
                 cardWriteError.value = "本批制卡未保存，已撤回本批变更。请检查存储空间后重新制卡。"
                 cardsVersion.value++
-            } finally { savingCards.value-- }
+            } finally { savingCards.value--; if(work.status=="进行中") tasks.finish(work,"未保存，请重新制卡",false) }
         }
         cardsVersion.value++
     }

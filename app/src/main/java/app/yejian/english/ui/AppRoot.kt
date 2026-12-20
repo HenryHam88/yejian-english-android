@@ -123,6 +123,18 @@ private fun AppRootContent(state: AppState) {
         }
     }
     // 文章「练习」里点了拼写游戏：切到游戏页，直接进选词（这篇文章的生词）
+    if(state.tasks.show) TaskPanel(state) { item ->
+        val a=state.articles.value.firstOrNull { state.translationKey(it)==item.articleKey }
+        if(a!=null) {
+            state.targetDraft=item.draft
+            state.openTab=if(item.draft==null) 0 else 2
+            openArticle=a.id
+        } else if(item.gallery) {
+            state.game.go(app.yejian.english.game.GameScreen.Gallery)
+            top=Top.GAME
+        } else if(item.name.contains("词库") || item.name.contains("导入")) top=Top.VOCAB
+        state.tasks.show=false
+    }
     val gReq by state.game.request.collectAsState()
     var articleGame by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(gReq) { gReq?.let { r ->
@@ -244,4 +256,39 @@ fun ReadingPrefsEditor(p: ReadingPrefs, onChange: (ReadingPrefs) -> Unit) {
     Slider(p.sizeSp.toFloat(), { onChange(p.copy(sizeSp = it.toInt())) }, valueRange = 16f..32f, steps = 15, colors = ySliderColors())
     Text("行距 ${"%.2f".format(p.lineHeight)}", style = MaterialTheme.typography.bodyMedium)
     Slider(p.lineHeight, { onChange(p.copy(lineHeight = (it * 20).toInt() / 20f)) }, valueRange = 1.3f..2.0f, colors = ySliderColors())
+}
+
+
+@Composable
+private fun TaskPanel(state: AppState, open:(app.yejian.english.WorkItem)->Unit) {
+    val tasks=state.tasks
+    var retry by remember { mutableStateOf<app.yejian.english.WorkItem?>(null) }
+    AlertDialog(onDismissRequest={ tasks.show=false },title={ Text("任务中心") },
+        text={
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if(tasks.items.isEmpty()) Text("暂无任务")
+                val articles by state.articles.collectAsState()
+                listOf("进行中","等待确认","未完成","最近完成").forEach { group ->
+                    val rows=tasks.items.filter { it.status==group }
+                    if(rows.isNotEmpty()) Text(group,style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(vertical=8.dp))
+                    rows.forEach { item ->
+                        val valid=item.articleKey==null || articles.any { state.translationKey(it)==item.articleKey }
+                        Text(item.name,style=MaterialTheme.typography.bodyLarge)
+                        Caption(if(valid) item.detail else "原文已删除或更新")
+                        Row {
+                            if(valid && (item.gallery || item.articleKey!=null || item.name.contains("词库"))) TextButton({ open(item) }) { Text("查看") }
+                            item.cancel?.let { stop -> TextButton({ stop() }) { Text("停止") } }
+                            if(valid && item.retry!=null) TextButton({ retry=item }) { Text("重试失败项") }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+                Caption("离开页面可继续运行。进程结束可能中断任务，已发送的网络请求可能计费。")
+            }
+        },confirmButton={ TextButton({ tasks.show=false }) { Text("关闭") } })
+    retry?.let { item ->
+        AlertDialog(onDismissRequest={retry=null},text={Text("之前的请求可能已经计费。确认重新发送失败项？")},
+            confirmButton={TextButton({retry=null;item.retry?.invoke()}) {Text("确认重试")}},
+            dismissButton={TextButton({retry=null}) {Text("取消")}})
+    }
 }

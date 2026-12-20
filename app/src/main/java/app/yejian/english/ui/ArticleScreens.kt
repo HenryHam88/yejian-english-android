@@ -53,6 +53,7 @@ import app.yejian.english.domain.translation.*
 import app.yejian.english.ui.theme.LocalYejian
 import app.yejian.english.ui.theme.readingStyle
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 
 private val TABS = listOf("阅读", "闪卡", "翻译", "练习")
 
@@ -747,47 +748,62 @@ fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.un
     val (uid, source) = units[unit.coerceIn(0, units.size - 1)]
     val key = DraftKey(article.id, v.versionNo, if (para) Granularity.PARAGRAPH else Granularity.SENTENCE, uid)
     var text by rememberSaveable(key.toString()) { mutableStateOf(state.drafts.get(key)) }
-    val session = remember(key) { TranslationSession(source) }
-    var round by remember(key) { mutableIntStateOf(0) }
-    var cmp by remember(key) { mutableStateOf<RoundComparison?>(null) }
-    var err by remember(key) { mutableStateOf<String?>(null) }
+    val gradeState = state.tasks.grades.getOrPut(key) { app.yejian.english.GradeState(source) }
+    val session = gradeState.session
+    var round by gradeState.round
+    var cmp by gradeState.cmp
+    var err by gradeState.err
     var tick by remember { mutableIntStateOf(0) }
     val av by state.aiVersion.collectAsState()
     val configured = remember(av) { state.translateCheckConfigured() }
     val simulated = state.translateCheckSimulated()
-    var busy by remember(key) { mutableStateOf(false) }
+    var busy by gradeState.busy
     var noModel by remember(key) { mutableStateOf(false) }
     var retry by remember(key) { mutableStateOf<(() -> Unit)?>(null) }
-    var gradedBy by remember(key) { mutableStateOf<String?>(null) }
+    var gradedBy by gradeState.gradedBy
     // 上下文：前后各一句（逐段时为前后各一段），只帮模型理解，不参与批改
     val context = remember(key) { listOfNotNull(units.getOrNull(unit - 1)?.second?.let { "Before: " + it }, units.getOrNull(unit + 1)?.second?.let { "After: " + it }).joinToString("\n") }
     fun labelOf(g: app.yejian.english.ai.TranslationChecker.Graded) =
         if (g.simulated) "【模拟】本地测试替身结果，不是真实 AI 批改" else "批改模型：" + g.model + if (g.cached) " · 已缓存" else ""
     fun grade(roundNo: Int) {
         if (busy) return
-        scope.launch {
-            if (!state.online) { err = "离线：联网后再提交批改"; retry = null; return@launch }
+        if (!state.online) { err = "离线：联网后再提交批改"; retry = null; return }
+        val work=state.tasks.begin("翻译批改 · "+article.title,state.translationKey(article),key)
+        val job=state.tasks.launch {
+            var success=false
             busy = true; err = null; retry = null; noModel = false
             val draft = text
             try {
                 val g = state.translationChecker.critique(key, source, draft, roundNo, context)
+                fun valid() = state.article(key.articleId)?.current?.versionNo==key.versionNo && state.drafts.get(key)==draft
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if(!valid()) return@launch
                 val vc = CritiqueValidator.validate(g.raw, source, draft)
                 if (roundNo == 1) {
                     session.submitFirst(draft, vc); round = 1
                     if (!g.simulated) state.recordTranslation(key,false,vc.overall != Verdict.SUBSTANTIVE_ERROR)
                 } else {
                     val ref = state.translationChecker.reference(key, source, context)
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if(!valid()) return@launch
                     cmp = session.submitRevision(draft, vc, ref); state.markDone(key)
                     if (!g.simulated && session.first?.overall == Verdict.SUBSTANTIVE_ERROR)
                         state.recordTranslation(key,true,vc.overall != Verdict.SUBSTANTIVE_ERROR)
                 }
                 if (!g.simulated && !article.isDemo) state.editCorrections(key) { it.graded(key, source, draft, vc) }
                 gradedBy = labelOf(g)
+                success=true
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: app.yejian.english.ai.NoTranslateModelException) { noModel = true }
             catch (e: Throwable) { err = "批改失败：" + (e.message ?: e.javaClass.simpleName) + "（草稿已保存）"; retry = { grade(roundNo) } }
-            finally { busy = false }
+            finally {
+                busy = false
+                state.tasks.finish(work, if(success) "已完成，可查看批改" else "批改未完成，原文或草稿可能已变化",success)
+            }
         }
+        gradeState.job=job
+        work.cancel={ job.cancel() }
+        job.start()
     }
     Column(Modifier.fillMaxSize().padding(horizontal = edge).verticalScroll(rememberScrollState()).imePadding()) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {

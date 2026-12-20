@@ -491,7 +491,8 @@ fun DepictNotice(items: List<DepictVerdict>, modelNote: String?, onUseZh: () -> 
 @Composable
 fun ImagePrepPanel(state: AppState, words: List<GameWord>, hideWords: Boolean = false) {
     val c = LocalYejian.current
-    val st by state.game.prep.state.collectAsState()
+    var ticket by remember(words) { mutableStateOf(state.tasks.find("预生成",words)) }
+    val st = ticket?.state?.collectAsState()?.value ?: app.yejian.english.ai.GameImagePipeline.State()
     val imgOk = state.gameImageConfigured()
     val zhOf = remember(words, st.words) { zhLookup(words + st.words) }
     // 「已有图」按补完释义后的词算（和预生成用的同一套 key），不然会少算、让人以为还要再画
@@ -521,9 +522,9 @@ fun ImagePrepPanel(state: AppState, words: List<GameWord>, hideWords: Boolean = 
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (st.running) SecondaryButton("停止", Modifier.weight(1f)) { state.game.prep.cancel() }
+                if (st.running) SecondaryButton("停止", Modifier.weight(1f)) { ticket?.cancel() }
                 else SecondaryButton(if (missing == 0 && st.stage == app.yejian.english.ai.GameImagePipeline.Stage.DONE) "都画好了" else if (missing < 0) "预生成图片" else "预生成图片（" + missing + "）", Modifier.weight(1f), enabled = missing != 0 || st.stage == app.yejian.english.ai.GameImagePipeline.Stage.IDLE) {
-                    state.game.prep.start(words, state.game.prefs.value.forceImages, abstractOk = state.game.prefs.value.abstractImages)
+                    ticket = state.tasks.enqueue(state.game.prep,words,state.game.prefs.value.forceImages,state.game.prefs.value.abstractImages,"预生成")
                 }
             }
         }

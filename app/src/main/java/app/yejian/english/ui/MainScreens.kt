@@ -104,6 +104,10 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         Row(verticalAlignment = Alignment.CenterVertically) { Text(dateLine(), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = c.text2, modifier = Modifier.weight(1f)); IconButton({ studyHistory = true }) { StudyClock() }; HelpButton(state); SpaceFilterPill(state) }
         Spacer(Modifier.height(10.dp))
         Text(greeting(), style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.semantics { heading() })
+        TextButton({ state.tasks.show=true }) {
+            val count=state.tasks.items.count { it.status=="进行中" || it.status=="等待确认" }
+            Text(if(count>0) "任务中心 · $count 项待处理" else "任务中心")
+        }
         Text("把今天读完，就是实实在在的进步。", style = MaterialTheme.typography.bodyLarge, color = c.text2, modifier = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(20.dp))
         ReviewEntry(state,"到期 ${dueIds.size} 张 · 新卡 ${newIds.size} 张 · 学习日志")

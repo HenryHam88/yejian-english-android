@@ -340,11 +340,12 @@ fun ImportPreviewCard(p: ImportPreview, mode: ConflictMode, onMode: (ConflictMod
 // ———————————— 对比 ————————————
 
 @Composable
-fun PackCompareScreen(state: AppState, onClose: (() -> Unit)? = null) {
+fun PackCompareScreen(state: AppState, review:Boolean=false, onClose: (() -> Unit)? = null) {
     val c = LocalYejian.current
     val packs = state.imagePacks
     val scope = rememberCoroutineScope()
-    val session by packs.compare.collectAsState()
+    val session = if(review) state.tasks.comparison else packs.compare.collectAsState().value
+    fun discard() { if(review) state.tasks.clearComparison() else packs.compare.value=null }
     val back: () -> Unit = onClose ?: { state.game.go(state.game.compareBack.value) }
     val s = session
     if (s == null || s.pairs.isEmpty()) { GameSubPage("对比配图", back) { Caption("没有要对比的图。") }; return }
@@ -364,14 +365,14 @@ fun PackCompareScreen(state: AppState, onClose: (() -> Unit)? = null) {
         if (decisions.size == n) finishIfDone()
         else { val next = ((i + 1 until n) + (0 until i)).firstOrNull { it !in decisions } ?: return; scope.launch { pager.animateScrollToPage(next) } }
     }
-    val leave: () -> Unit = { if (!applying) { if (finished != null) packs.compare.value = null; back() } }
+    val leave: () -> Unit = { if (!applying) { if (finished != null) discard(); back() } }
     Box(Modifier.fillMaxSize()) {
         GameSubPage("对比配图", leave, "上面是本机现在的图，下面是新的。左右滑动切换；点图放大。换下来的旧图放进回收站，7 天内可恢复。") {
             val f = finished
             if (f != null) {
                 YCard(Modifier.fillMaxWidth()) { Text(f, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = c.text) }
                 Spacer(Modifier.height(12.dp))
-                PrimaryButton("完成", Modifier.fillMaxWidth()) { packs.compare.value = null; back() }
+                PrimaryButton("完成", Modifier.fillMaxWidth()) { discard(); back() }
                 return@GameSubPage
             }
             val i = pager.currentPage
@@ -545,14 +546,10 @@ fun ImageActionSheet(state: AppState, im: CachedImage, onDismiss: () -> Unit, on
             SecondaryButton("从相册选图", Modifier.fillMaxWidth(), enabled = busy == null, icon = Icons.Default.Add) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
             Spacer(Modifier.height(8.dp))
             SecondaryButton(if (busy?.startsWith("正在生成") == true) busy!! else "重新生成", Modifier.fillMaxWidth(), enabled = busy == null, icon = Icons.Default.Refresh) {
-                busy = "正在生成…"; err = null
-                scope.launch {
-                    val w = withContext(Dispatchers.IO) { state.game.redrawWord(im) }
-                    runCatching { state.game.ensureBriefs(listOf(w)) }
-                    val r = state.game.images.drawPreview(w)
-                    busy = null
-                    r.onSuccess { toCompare(it, w, "重新生成时换下") }.onFailure { err = "没画成，旧图保留：" + (it.message ?: "未知错误") }
-                }
+                if (state.tasks.redraw(state,listOf(im))) {
+                    onDismiss()
+                    android.widget.Toast.makeText(ctx,"已开始重画，请在单词配图或任务中心查看",android.widget.Toast.LENGTH_SHORT).show()
+                } else err="请先完成上一批重画和对比"
             }
             Spacer(Modifier.height(8.dp))
             SecondaryButton("删除（放进回收站）", Modifier.fillMaxWidth(), enabled = busy == null, icon = Icons.Default.Delete) {
