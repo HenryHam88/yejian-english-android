@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import app.yejian.english.data.RoomLocalStore
 import app.yejian.english.data.db.YejianDb
+import app.yejian.english.data.db.KvEntity
 import app.yejian.english.domain.article.*
 import app.yejian.english.domain.backup.BackupPayload
 import app.yejian.english.domain.cards.*
@@ -42,15 +43,15 @@ class Review26Backup {
             store.replaceAll(store.snapshot())
             assertTrue(runCatching { store.replaceAll(payload.copy(articles = listOf("{"))) }.isFailure)
             assertTrue(runCatching { store.replaceAll(payload.copy(srs=mapOf("c" to "{"))) }.isFailure)
-        val privateRows = listOf("ai:book", "trans:a:1", "game:session", "migr:status3")
-            .map { app.yejian.english.data.db.KvEntity(it, "1") }
-        db.dao().insertKv(privateRows)
-        val undo = store.checkpoint()
-        assertEquals(mapOf("migr:status3" to "1"),store.snapshot().prefs)
-        store.replaceAll(BackupPayload())
-        undo()
-        assertTrue(db.dao().kvSync().containsAll(privateRows))
-        val out = store.snapshot()
+            val privateRows = listOf("ai:book", "trans:a:1", "game:session", "migr:status3")
+                .map { KvEntity(it, "1") }
+            db.dao().insertKv(privateRows)
+            val undo = store.checkpoint()
+            assertEquals(mapOf("migr:status3" to "1"),store.snapshot().prefs)
+            store.replaceAll(BackupPayload())
+            undo()
+            assertTrue(db.dao().kvSync().containsAll(privateRows))
+            val out = store.snapshot()
             assertEquals(article.copy(spaceId="default"),Json.decodeFromString(Article.serializer(),out.articles.single()))
             assertEquals(payload.drafts, out.drafts)
             assertEquals(payload.readingPositions,out.readingPositions)
