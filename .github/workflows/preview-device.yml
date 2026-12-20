@@ -1,0 +1,107 @@
+name: Preview device checks
+on:
+  push:
+    branches: [feature/yejian-1.0.26]
+    paths: ['.github/workflows/preview-device.yml']
+permissions:
+  contents: read
+jobs:
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 9f766d23958e50ca6f95099edaf0de158c1988c6
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools emulator system-images;android-33;google_apis;x86_64'
+      - name: Same debug key for clean install and upgrade
+        run: |
+          (cd baseline && bash gradlew -PlevelReviewPreview=true :app:assembleDebug)
+          bash gradlew -PlevelReviewPreview=true :app:assembleDebug
+          bash gradlew --stop
+      - name: Run on a fresh Android 13 virtual device
+        run: |
+          if [ ! -w /dev/kvm ]; then sudo setfacl -m u:"$(whoami)":rw /dev/kvm; fi
+          echo no | avdmanager create avd -n preview -k 'system-images;android-33;google_apis;x86_64' -d pixel_4
+          "$ANDROID_HOME/emulator/emulator" -avd preview -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim -memory 2048 > emulator.log 2>&1 &
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          adb shell input keyevent 82
+          mkdir -p evidence
+          python3 - <<'PY'
+          import subprocess as sp,time,xml.etree.ElementTree as ET,re,glob
+          pkg='app.yejian.english.levelpreview2'
+          def adb(*args): return sp.check_output(['adb',*args]).decode().strip()
+          def shell(*args): return adb('shell',*args)
+          def shot(name):
+              open('evidence/'+name+'.png','wb').write(sp.check_output(['adb','exec-out','screencap','-p']))
+          def launch():
+              shell('monkey','-p',pkg,'-c','android.intent.category.LAUNCHER','1')
+              time.sleep(4)
+          def find(label,click=False):
+              for i in range(7):
+                  time.sleep(1)
+                  try:
+                      shell('uiautomator','dump','/sdcard/window.xml')
+                      root=ET.fromstring(shell('cat','/sdcard/window.xml'))
+                  except Exception: continue
+                  for n in root.iter('node'):
+                      if label in (n.get('text'),n.get('content-desc')):
+                          if click:
+                              x,y,r,b=map(int,re.findall('[0-9]+',n.get('bounds')))
+                              shell('input','tap',str((x+r)//2),str((y+b)//2))
+                          print('verified',label,flush=True)
+                          return
+              shot('failure')
+              raise Exception('missing '+label)
+          def back(): shell('input','keyevent','4')
+          old=glob.glob('baseline/app/build/outputs/apk/debug/*.apk')[0]
+          new=glob.glob('app/build/outputs/apk/debug/*.apk')[0]
+          adb('install',old)
+          launch()
+          find('先体验示例短文',True)
+          find('练习')
+          shot('before')
+          shell('am','force-stop',pkg)
+          adb('install','-r',new)
+          assert 'versionCode=28' in shell('dumpsys','package',pkg)
+          launch()
+          find('今天')
+          assert 'yejian.db' in shell('run-as',pkg,'ls','databases')
+          shot('after')
+          adb('uninstall',pkg)
+          adb('install',new)
+          launch()
+          find('任务中心',True)
+          find('关闭',True)
+          find('词库',True)
+          find('导入词表',True)
+          find('解析粘贴内容')
+          back()
+          find('导入词表')
+          back()
+          find('先体验示例短文',True)
+          find('练习',True)
+          find('练一下')
+          shot('practice')
+          back()
+          find('今天')
+          shot('home')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: device-evidence
+          path: |
+            evidence/*.png
+            emulator.log
