@@ -350,7 +350,7 @@ fun PackCompareScreen(state: AppState, review:Boolean=false, onClose: (() -> Uni
     val s = session
     if (s == null || s.pairs.isEmpty()) { GameSubPage("对比配图", back) { Caption("没有要对比的图。") }; return }
     val n = s.pairs.size
-    val decisions = remember(s.id) { mutableStateMapOf<Int, Decision>() }
+    val decisions = if(review) state.tasks.choices else remember(s.id) { mutableStateMapOf<Int, Decision>() }
     val pager = rememberPagerState(pageCount = { n })
     var finished by remember(s.id) { mutableStateOf<String?>(null) }
     var applying by remember(s.id) { mutableStateOf(false) }

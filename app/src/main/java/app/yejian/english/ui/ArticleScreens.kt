@@ -513,10 +513,10 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
                 Caption("含 $hidden 项隐藏选择",Modifier.weight(1f))
                 TextButton({ sel.selected.retainAll(visibleKeys); tick++ }) { Text("取消隐藏项") }
             }
-            if (selection.isNotEmpty()) PrimaryButton("制卡（已选 ${selection.size}）", Modifier.fillMaxWidth().padding(bottom = 12.dp), enabled = sel.selected.isNotEmpty()) {
+            if (state.savingCards.collectAsState().value > 0) Caption("正在保存闪卡…")
+            else if (selection.isNotEmpty()) PrimaryButton("制卡（已选 ${selection.size}）", Modifier.fillMaxWidth().padding(bottom = 12.dp), enabled = sel.selected.isNotEmpty()) {
                 confirm = state.book.plan(cands.filter { it.point.key in sel.selected }, CardMode.RECOGNIZE, article.isDemo)
             }
-            else if (state.savingCards.collectAsState().value > 0) Caption("正在保存闪卡…")
             else lastBatch?.let { (id, r) ->
                 Row(verticalAlignment = Alignment.CenterVertically) { Caption("新建 ${r.created.size} 张 · 新增 ${r.reusedLinks.size} 处出处", Modifier.weight(1f)); TextButton({ state.undoBatch(id, r); lastBatch = null }) { Text("撤销本批", color = c.text) } }
                 if (r.created.isNotEmpty()) PrimaryButton("学习本批新卡 · ${r.created.size} 张",Modifier.fillMaxWidth()) {
@@ -529,10 +529,12 @@ fun CardsTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.D
     confirm?.let { initial ->
         CardConfirmation(state,initial,article.isDemo,{ confirm = null }) { plan ->
             val id = "batch:" + java.util.UUID.randomUUID()
-            lastBatch = id to state.commitCards(id,plan,CardMode.RECOGNIZE,article.isDemo)
+            val submitted=sel.selected.toSet()
+            lastBatch = id to state.commitCards(id,plan,CardMode.RECOGNIZE,article.isDemo) {
+                sel.selected.removeAll(submitted)
+                tick++
+            }
             confirm = null
-            sel.clear()
-            tick++
         }
     }
 }
@@ -734,7 +736,6 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
 @Composable
 fun TranslateTab(state: AppState, article: Article, edge: androidx.compose.ui.unit.Dp) {
     val c = LocalYejian.current
-    val scope = rememberCoroutineScope()
     val target = remember(article.id) { state.targetDraft?.takeIf { it.articleId == article.id && it.versionNo == article.current.versionNo }.also { state.targetDraft = null } }
     var para by rememberSaveable(article.id) { mutableStateOf(target?.granularity == Granularity.PARAGRAPH) }
     var unit by rememberSaveable(article.id) { mutableIntStateOf(

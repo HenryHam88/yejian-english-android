@@ -353,7 +353,9 @@ private fun WordListImport(state: AppState, initialText: String, onDraft: (Strin
     val batch by state.bankBatch.collectAsState()
     val saving by state.bankSaving.collectAsState()
     val error by state.bankError.collectAsState()
-    LaunchedEffect(batch?.id) { if (batch != null && initialText.isEmpty()) { preview = null; text = "" } }
+    LaunchedEffect(batch?.id,initialText) {
+        if (batch != null && initialText.isEmpty()) { preview = null; text = "" }
+    }
     if (saving) Caption("正在保存词库…")
     error?.let { Warn(it) }
     var msg by remember { mutableStateOf<String?>(null) }
@@ -375,8 +377,8 @@ private fun WordListImport(state: AppState, initialText: String, onDraft: (Strin
     ModeHint("粘贴或选择词表文件", "支持粘贴、TXT、CSV/TSV、Excel(.xlsx)、PDF/Word。规则可解析的内容在本机处理，不发送 AI。")
     OutlinedTextField(text, { text = it; onDraft(it); preview = null }, enabled = !saving, label = { Text("粘贴词表（每行一词）") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 140.dp), shape = RoundedCornerShape(Radii.control), colors = bankFieldColors())
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-        QuietButton("解析粘贴内容", enabled = text.isNotBlank()) { val (rows, d) = WordListParser.rowsFromText(text); preview = WordListParser.preview(rows, d, state.banks.banks["mine"]?.entries.orEmpty()) }
-        QuietButton("选择文件") { picker.launch(arrayOf("*/*")) }
+        QuietButton("解析粘贴内容", enabled = text.isNotBlank() && !saving) { val (rows, d) = WordListParser.rowsFromText(text); preview = WordListParser.preview(rows, d, state.banks.banks["mine"]?.entries.orEmpty()) }
+        QuietButton("选择文件", enabled = !saving) { picker.launch(arrayOf("*/*")) }
     }
     msg?.let { Warn(it) }
     preview?.let { p ->

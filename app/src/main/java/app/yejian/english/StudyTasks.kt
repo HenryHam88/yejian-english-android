@@ -46,6 +46,7 @@ class StudyTasks(private val app: Application, private val scope: CoroutineScope
     var comparison by mutableStateOf<CompareSession?>(null)
     var folder by mutableStateOf<File?>(null)
     var redrawStatus by mutableStateOf("")
+    val choices = mutableStateMapOf<Int,Decision>()
     var pending: WorkItem? = null
     var show by mutableStateOf(false)
     var review by mutableStateOf<List<String>>(emptyList())
@@ -130,6 +131,7 @@ class StudyTasks(private val app: Application, private val scope: CoroutineScope
                     redrawJob=null
                 }
         }
+        redrawStatus="等待重画…"
         redrawJob=job
         work.cancel={ job.cancel() }
         job.start()
@@ -137,6 +139,7 @@ class StudyTasks(private val app: Application, private val scope: CoroutineScope
     }
     fun clearComparison() {
         val old = folder
+        choices.clear()
         folder=null
         comparison=null
         pending?.let { finish(it,"对比已结束") }

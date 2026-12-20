@@ -34,11 +34,6 @@ import kotlinx.coroutines.withContext
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import app.yejian.english.ai.pack.CompareSession
-import app.yejian.english.ai.pack.ComparePair
-import app.yejian.english.ai.pack.Decision
-import java.io.File
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 
 internal fun galleryItems(all: List<CachedImage>, query: String, keys: Set<String>?, mastery: Int,
@@ -71,7 +66,6 @@ fun GalleryScreen(state: AppState) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val grid = rememberLazyGridState()
-    val dir = LocalContext.current.cacheDir
     var query by remember { mutableStateOf("") }
     var order by remember { mutableIntStateOf(0) }
     var mastery by remember { mutableIntStateOf(0) }
@@ -104,10 +98,8 @@ fun GalleryScreen(state: AppState) {
         if (job != null || targets.isEmpty()) return
         if (action!="删除") { if (state.tasks.redraw(state,targets)) clearSelection(); return }
         job = scope.launch {
-            var tmp: File? = null
             try {
-                status = if (action == "删除") "正在移入回收站…" else "正在重画…"
-                if (action == "删除") {
+                status = "正在移入回收站…"
                     val count = withContext(Dispatchers.IO) {
                         targets.count { im ->
                             runCatching {
@@ -118,15 +110,12 @@ fun GalleryScreen(state: AppState) {
                     }
                     status = "已移入回收站 $count 张，未删除 ${targets.size - count} 张"
                     packs.changed()
-                }
                 clearSelection()
             } catch (cancel: kotlinx.coroutines.CancellationException) {
-                status = "已停止，未确认的新图不会替换原图"
                 throw cancel
             } catch (e: Exception) { status = e.message ?: "操作失败" }
             finally {
                 job = null
-                withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { tmp?.deleteRecursively() }
             }
         }
     }
@@ -153,7 +142,6 @@ fun GalleryScreen(state: AppState) {
             if (busy) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Caption(status, Modifier.weight(1f))
-                    if (status.startsWith("正在重画")) TextButton({ job?.cancel() }) { Text("停止") }
                 }
             } else {
                 var menu by remember(multi) { mutableStateOf(false) }

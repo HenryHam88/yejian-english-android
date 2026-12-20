@@ -453,7 +453,12 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun deleteArticles(ids: Set<String>): Int {
         val now = System.currentTimeMillis()
         val gone = articles.value.filter { it.id in ids }.map { it.copy(trashedAt = now) }
-        gone.forEach { practicePages.remove(translationKey(it)); stopSenseBatch(it); translationJobs[translationKey(it)]?.cancel() }
+        gone.forEach { removed ->
+            practicePages.remove(translationKey(removed))
+            stopSenseBatch(removed)
+            translationJobs[translationKey(removed)]?.cancel()
+            tasks.grades.keys.filter { it.articleId==removed.id }.forEach { tasks.grades.remove(it)?.job?.cancel() }
+        }
         articles.value = articles.value.filterNot { it.id in ids }
         trash.value = gone + trash.value
         if (lastOpened.value in ids) lastOpened.value = null
@@ -873,7 +878,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                         }
                         replaced = true
                         tasks.reset()
-                    rollback = staged
+                        rollback = staged
                         canUndoRestore.value = rollback != null
                         game.go(app.yejian.english.game.GameScreen.Hub)
                         wordImportDraft.value = ""
@@ -929,6 +934,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         bankBatch.value = null
         bankError.value = null
         bankImporter = app.yejian.english.domain.vocab.PersonalBankImporter(banks)
+        tasks.grades.clear()
         translations.value = kv.filterKeys { it.startsWith("trans:") }.mapNotNull { (k, v) -> runCatching { k.removePrefix("trans:") to kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v).map { it.ifBlank { null } } }.getOrNull() }.toMap()
         focusCache.preload(kv.filterKeys { it.startsWith(FOCUS_PREFIX) }.mapNotNull { (k, v) -> if (v.isBlank()) null else runCatching { k.removePrefix(FOCUS_PREFIX) to kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.serializer<String>()), v) }.getOrNull() }.toMap())
         if (app.yejian.english.ai.RequestStats.counters.value.isEmpty()) app.yejian.english.ai.RequestStats.load(kv[app.yejian.english.ai.RequestStats.KV])
@@ -1023,7 +1029,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                     val encoded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                         kotlinx.serialization.json.Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(app.yejian.english.domain.vocab.BankEntry.serializer()), next?.entries.orEmpty())
                     }
-                    repo.putKv("bank:mine", encoded)
+                    if(next==null) db.dao().removeEntry("bank:mine") else repo.putKv("bank:mine", encoded)
                     if (next == null) banks.banks.remove("mine") else banks.banks["mine"] = next
                     beforeImport = if (preview != null) original else null
                     bankBatch.value = batch
@@ -1068,7 +1074,14 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun updateArticle(a: Article) {
         val prior = article(a.id) ?: return
         val changed = prior.current.versionNo != a.current.versionNo
-        if (changed) readProgress.value -= a.id
+        if (changed) {
+            readProgress.value -= a.id
+            practicePages.remove(translationKey(prior))
+            translationJobs[translationKey(prior)]?.cancel()
+            stopSenseBatch(prior)
+            tasks.grades.keys.filter { it.articleId==a.id && it.versionNo!=a.current.versionNo }
+                .forEach { tasks.grades.remove(it)?.job?.cancel() }
+        }
         articles.value = articles.value.map { if (it.id == a.id) a else it }
         commitArticles {
             repo.saveArticle(a)
@@ -1079,10 +1092,10 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val cardWriteError = MutableStateFlow<String?>(null)
     val cardFailures = MutableStateFlow(0)
     val savingCards = MutableStateFlow(0)
-    fun commitCards(batchId: String, plan: DedupPlan, mode: CardMode, isDemo: Boolean): BatchResult {
+    fun commitCards(batchId: String, plan: DedupPlan, mode: CardMode, isDemo: Boolean, saved: () -> Unit = {}): BatchResult {
         book.batch(batchId)?.let { return it }
         val r = book.commit(batchId,plan,mode,isDemo=isDemo)
-        saveCardBatches(listOf(r), isDemo) {}
+        saveCardBatches(listOf(r), isDemo, saved)
         return r
     }
 
@@ -1107,6 +1120,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val work=tasks.begin("闪卡制卡")
         savingCards.value++
         viewModelScope.launch {
+            var persisted=false
             try {
                 articleLock.withLock {
                     if (owner !== book) return@withLock
@@ -1115,6 +1129,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                         rows.forEach { (card,srs) -> repo.saveCard(card,srs) }
                         created.forEach { check(repo.recordEvent(it)) }
                     }
+                    persisted=true
                     created.forEach { events.record(it) }
                     cardsVersion.value++
                     if(!isDemo) work.cards=results.flatMap { it.created }
@@ -1123,6 +1138,11 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                 }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) {
+                if(persisted) {
+                    cardWriteError.value="已保存，请重新打开闪卡查看。"
+                    tasks.finish(work,"已保存")
+                    return@launch
+                }
                 results.asReversed().forEach { owner.undo(it.batchId) }
                 cardFailures.value++
                 cardWriteError.value = "本批制卡未保存，已撤回本批变更。请检查存储空间后重新制卡。"

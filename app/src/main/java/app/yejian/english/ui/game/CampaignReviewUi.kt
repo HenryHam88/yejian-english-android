@@ -275,7 +275,7 @@ internal fun LevelPreview(state: AppState, screen: GameScreen.Preview) {
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("补齐本关缺图？") },
         text = { Text("待检查 ${missing.size} 个词，跳过已有图和不适合配图的词。生成和重试可能产生费用。") },
-        confirmButton = { TextButton({ confirm = false; state.game.prep.start(missing, prefs.forceImages, abstractOk = prefs.abstractImages) }) { Text("确认生成") } },
+        confirmButton = { TextButton({ confirm = false; state.tasks.enqueue(state.game.prep,missing,prefs.forceImages,prefs.abstractImages,"第 ${i+1} 关补图") }) { Text("确认生成") } },
         dismissButton = { TextButton({ confirm = false }) { Text("取消") } })
 }
 

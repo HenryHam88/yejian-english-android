@@ -309,7 +309,7 @@ class Review26Screens {
         second.cancel={ stopped+=100 }
         navigation { AppRoot(s) }
         rule.onNodeWithText("任务中心 · 2 项待处理").performScrollTo().performClick()
-        rule.onAllNodesWithText("停止")[1].performClick()
+        rule.onAllNodesWithText("停止")[1].performScrollTo().performClick()
         settle()
         assertEquals(1,stopped)
         assertEquals("进行中",second.status)
@@ -318,6 +318,27 @@ class Review26Screens {
         rule.runOnIdle { s.tasks.finish(second,"已保存") }
         rule.onNodeWithText("任务中心").performClick()
         rule.onNodeWithText("已保存").assertExists()
+    }
+
+    @Test fun retryInputSurvivesGameToolbarBack() {
+        val s=state()
+        val a=article(s,"River")
+        val key=app.yejian.english.domain.translation.DraftKey(a.id,a.current.versionNo,
+            app.yejian.english.domain.translation.Granularity.SENTENCE,a.current.segments.first().id)
+        val issue=app.yejian.english.domain.translation.Issue("id",app.yejian.english.domain.translation.Verdict.SUBSTANTIVE_ERROR,
+            "bank","银行",app.yejian.english.domain.translation.ErrorType.MEANING,"看上下文")
+        s.editCorrections(key) { listOf(app.yejian.english.domain.article.Correction(key,issue,"River bank.","银行",retry=true)) }
+        s.openRetry=true
+        settle()
+        navigation { AppRoot(s) }
+        rule.onNodeWithText("练习").performScrollTo().performClick()
+        rule.onNodeWithText("重新翻译这段原文").performScrollTo().performTextInput("河岸")
+        rule.onNodeWithText("开始拼写游戏").performScrollTo().performClick()
+        settle()
+        rule.onNodeWithContentDescription("返回").performClick()
+        settle()
+        rule.onNodeWithText("河岸").assertExists()
+        rule.onNodeWithText("对照上次译文").assertIsEnabled()
     }
 
     @Test fun practiceDraftSurvivesSpellingAndDoesNotLeakToOtherArticles() {
