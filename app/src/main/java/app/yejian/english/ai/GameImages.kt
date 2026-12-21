@@ -1,4 +1,5 @@
 package app.yejian.english.ai
+import app.yejian.english.atomicWrite
 
 import app.yejian.english.domain.game.GameImagePick
 import app.yejian.english.ai.config.ChatRequest
@@ -253,7 +254,7 @@ class ImageCache(val dir: File, private val transcode: (ByteArray) -> ByteArray 
         index[w.key] = n; return true
     }
     /** provisional：null = 没有释义就算临时，否则沿用这张图原来的标记。 */
-    fun put(w: GameWord, raw: ByteArray, now: Long = System.currentTimeMillis(), provisional: Boolean? = null): CachedImage {
+    @Synchronized fun put(w: GameWord, raw: ByteArray, now: Long = System.currentTimeMillis(), provisional: Boolean? = null): CachedImage {
         dir.mkdirs(); val data = transcode(raw)
         val tmp = File(dir, name(w.key) + ".tmp"); tmp.writeBytes(data); val f = file(w.key); if (f.exists()) f.delete(); tmp.renameTo(f)
         val prov = GameMeanings.missing(w.zh) || (provisional ?: index[w.key]?.provisional ?: false)
@@ -267,12 +268,18 @@ class ImageCache(val dir: File, private val transcode: (ByteArray) -> ByteArray 
     /** v1.0.20：存一张已经处理好的图（配图包导入 / 对比后换新 / 回收站恢复），原样写入不再转码；立刻算「已有图」，不会再发生图请求。 */
     fun putStored(w: GameWord, data: ByteArray, now: Long = System.currentTimeMillis()): CachedImage = synchronized(this) {
         dir.mkdirs()
-        val tmp = File(dir, name(w.key) + ".tmp"); tmp.writeBytes(data); val f = file(w.key); if (f.exists()) f.delete()
-        if (!tmp.renameTo(f)) { tmp.copyTo(f, true); tmp.delete() }
         val c = CachedImage(w.key, w.word, w.zh, w.pos, now, data.size.toLong(), w.example, GameMeanings.missing(w.zh))
-        meta(w.key).writeText(GameJson.json.encodeToString(CachedImage.serializer(), c)); index[w.key] = c; c
+        val previous = meta(w.key).takeIf { it.exists() }?.readBytes()
+        meta(w.key).atomicWrite(GameJson.json.encodeToString(CachedImage.serializer(), c).toByteArray())
+        try { file(w.key).atomicWrite(data) }
+        catch(e:Exception) {
+            if(previous==null) meta(w.key).delete() else meta(w.key).atomicWrite(previous)
+            throw e
+        }
+        index[w.key] = c
+        c
     }
-    fun delete(key: String) { file(key).delete(); meta(key).delete(); index.remove(key) }
+    @Synchronized fun delete(key: String) { file(key).delete(); meta(key).delete(); index.remove(key) }
     fun clear() { dir.listFiles()?.forEach { it.delete() }; index.clear() }
     fun all(): List<CachedImage> = index.values.sortedByDescending { it.at }
     val count: Int get() = index.size
@@ -396,11 +403,11 @@ class GameImageService(
     fun keyOf(w: GameWord) = GameText.key(w.word, w.zh)
 
     /** v1.0.20「重新生成」：画一张新图但先不存（交给对比页决定换不换）。 */
-    suspend fun drawPreview(w: GameWord): Result<ByteArray> {
-        val m = withContext(AiDispatch.io) { runCatching { imageModel() }.getOrNull() } ?: return Result.failure(IllegalStateException("还没配置生图模型"))
+    suspend fun drawPreview(w: GameWord, overrideModel: ImageModel? = null, customPrompt: String? = null): Result<ByteArray> {
+        val m = overrideModel ?: withContext(AiDispatch.io) { runCatching { imageModel() }.getOrNull() } ?: return Result.failure(IllegalStateException("还没配置生图模型"))
         val gen = generatorOf(m)
         return try {
-            val raw = ModelGates.run(m.gateKey, m.concurrency, policy) { requests.incrementAndGet(); gen.generate(prompt(w)) }
+            val raw = ModelGates.run(m.gateKey, m.concurrency, policy) { requests.incrementAndGet(); gen.generate(customPrompt ?: prompt(w)) }
             Result.success(withContext(AiDispatch.io) { cache.transcodeOnly(raw) })
         } catch (e: CancellationException) { throw e } catch (e: Throwable) { Result.failure(e) }
     }

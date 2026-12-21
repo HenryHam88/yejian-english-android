@@ -76,6 +76,11 @@ fun GalleryScreen(state: AppState) {
     var sel by remember { mutableStateOf<CachedImage?>(null) }
     var export by remember { mutableStateOf<Set<String>?>(null) }
     var ask by remember { mutableStateOf<String?>(null) }
+    val ledger by state.redraws.flow.collectAsState()
+    val grouped=remember(ledger){ledger.rows.groupBy { it.key }}
+    val undo by state.redraws.undoable.collectAsState()
+    val note by state.redraws.message.collectAsState()
+    var initial by remember { mutableStateOf<String?>(null) }
     var compare by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var job by remember { mutableStateOf<Job?>(null) }
@@ -96,14 +101,14 @@ fun GalleryScreen(state: AppState) {
     LaunchedEffect(query, mastery, list, order) { selected = emptySet(); grid.scrollToItem(0) }
     fun act(action: String, targets: List<CachedImage>) {
         if (job != null || targets.isEmpty()) return
-        if (action!="删除") { if (state.tasks.redraw(state,targets)) clearSelection(); return }
+        if (action!="删除") return
         job = scope.launch {
             try {
                 status = "正在移入回收站…"
                     val count = withContext(Dispatchers.IO) {
                         targets.count { im ->
                             runCatching {
-                                if (cache.get(im.key) != im || packs.recycle.add(im, cache.file(im.key), "配图库批量删除") == null) false
+                                if (state.redraws.flow.value.rows.any { it.key==im.key && it.active } || cache.get(im.key) != im || packs.recycle.add(im, cache.file(im.key), "配图库批量删除") == null) false
                                 else { cache.delete(im.key); true }
                             }.getOrDefault(false)
                         }
@@ -120,7 +125,7 @@ fun GalleryScreen(state: AppState) {
         }
     }
     val busy = job != null
-    val canEdit = state.tasks.redrawJob==null && state.tasks.comparison==null && !busy && !progress.running && !prep.running
+    val canEdit = !busy
     val back = { if (multi) clearSelection() else state.game.go(GameScreen.Hub) }
     Box(Modifier.fillMaxSize()) {
         GameSubPage("单词配图", { if (!busy) back() }, "搜索英文或中文释义，长按图片多选。重新生成后先对比再替换。") {
@@ -132,13 +137,14 @@ fun GalleryScreen(state: AppState) {
                 TextButton({ filters = true; focus.clearFocus() }, enabled = !busy) { Text(if (list != null || mastery != 0 || order != 0) "筛选中" else "筛选排序") }
                 TextButton({ if (multi) clearSelection() else { multi = true; focus.clearFocus() } }, enabled = !busy) { Text(if (multi) "取消" else "多选") }
             }
-            if (state.tasks.redrawJob!=null) {
+            if (ledger.rows.isNotEmpty() || undo || note.isNotBlank()) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
-                    Caption(state.tasks.redrawStatus+" · 可离开页面", Modifier.weight(1f))
-                    TextButton({ state.tasks.redrawJob?.cancel() }) { Text("停止") }
+                    val ready=ledger.rows.count { it.ready }
+                    Caption(if(ledger.rows.isEmpty()) note else
+                        (if(ledger.paused) "已暂停 · " else "")+"待生成 ${ledger.rows.count { it.active }} · 待挑选 $ready · 异常 ${ledger.rows.count { !it.active && !it.ready }}",Modifier.weight(1f))
+                    TextButton({initial=null;compare=true}){Text("查看队列 ›")}
                 }
             }
-            if (state.tasks.comparison!=null) PrimaryButton("对比待确认配图",Modifier.fillMaxWidth()) { compare=true }
             if (busy) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Caption(status, Modifier.weight(1f))
@@ -195,6 +201,11 @@ fun GalleryScreen(state: AppState) {
                                 if (!busy) { focus.clearFocus(); if (multi) toggle(im.key) else sel = im }
                             }
                         }
+                        grouped[im.key]?.let { rows ->
+                            val n=rows.count { it.ready }
+                            val label=listOfNotNull(if(n>0) "$n 张" else null,if(rows.any { it.status=="生成中" }) "生成中" else if(rows.any { it.active }) "等待" else null,if(rows.any { !it.active && !it.ready }) "!" else null)
+                            Text(label.joinToString(" "),Modifier.align(Alignment.TopStart).background(c.hero,RoundedCornerShape(10.dp)).clickable {initial=im.key;compare=true}.padding(4.dp),color=c.onHero)
+                        }
                         if (checked) Text("✓", Modifier.align(Alignment.TopEnd).background(c.hero, RoundedCornerShape(12.dp)).padding(6.dp), color = c.onHero)
                     }
                 }
@@ -204,9 +215,9 @@ fun GalleryScreen(state: AppState) {
         export?.let { initial ->
             Surface(Modifier.fillMaxSize(), color = c.bg) { PackExportScreen(state, initial) { export = null } }
         }
-        if (compare && state.tasks.comparison!=null) {
+        if (compare) {
             Surface(Modifier.fillMaxSize(), color = c.bg) {
-                PackCompareScreen(state, review=true) { compare=false }
+                RedrawBoard(state,initial) { compare=false }
             }
         }
     }
@@ -226,7 +237,8 @@ fun GalleryScreen(state: AppState) {
         dismissButton = { TextButton({ list = null; mastery = 0; order = 0 }) { Text("重置") } })
     ask?.let { action ->
         val targets = remember(action) { chosen.toList() }
-        AlertDialog(onDismissRequest = { ask = null }, containerColor = c.surface,
+        if(action=="重画") RedrawSetup(state,targets,{ask=null}){ask=null;clearSelection()}
+        else AlertDialog(onDismissRequest = { ask = null }, containerColor = c.surface,
             title = { Text("$action ${targets.size} 张配图？") },
             text = { Text(if (action == "删除") "移入回收站，7 天内可以恢复。" else if (!state.gameImageConfigured()) "请先配置生图模型。" else "预计 ${targets.size} 次生图请求，重试和提示词处理可能另计费用。生成完成后逐张对比再决定。") },
             confirmButton = { TextButton({ ask = null; act(action, targets) }, enabled = canEdit && (action == "删除" || state.gameImageConfigured())) { Text("确认$action") } },

@@ -496,6 +496,9 @@ fun ImageActionSheet(state: AppState, im: CachedImage, onDismiss: () -> Unit, on
     var busy by remember { mutableStateOf<String?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     val ver by packs.version.collectAsState()
+    var setup by remember { mutableStateOf(false) }
+    if(setup) RedrawSetup(state,listOf(im),{setup=false}){setup=false;onDismiss()}
+    val inQueue=state.redraws.flow.collectAsState().value.rows.any { it.key==im.key && it.active }
     val alts by produceState(emptyList<AltImage>(), im.key, ver) { value = withContext(Dispatchers.IO) { packs.alts.of(im.key) } }
     fun toCompare(data: ByteArray, word: GameWord, reason: String, after: () -> Unit = {}) {
         packs.compare.value = packs.singleSession(im, word, data, reason, after)
@@ -546,13 +549,10 @@ fun ImageActionSheet(state: AppState, im: CachedImage, onDismiss: () -> Unit, on
             SecondaryButton("从相册选图", Modifier.fillMaxWidth(), enabled = busy == null, icon = Icons.Default.Add) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
             Spacer(Modifier.height(8.dp))
             SecondaryButton(if (busy?.startsWith("正在生成") == true) busy!! else "重新生成", Modifier.fillMaxWidth(), enabled = busy == null, icon = Icons.Default.Refresh) {
-                if (state.tasks.redraw(state,listOf(im))) {
-                    onDismiss()
-                    android.widget.Toast.makeText(ctx,"已开始重画，请在单词配图或任务中心查看",android.widget.Toast.LENGTH_SHORT).show()
-                } else err="请先完成上一批重画和对比"
+                setup=true
             }
             Spacer(Modifier.height(8.dp))
-            SecondaryButton("删除（放进回收站）", Modifier.fillMaxWidth(), enabled = busy == null, icon = Icons.Default.Delete) {
+            SecondaryButton("删除（放进回收站）", Modifier.fillMaxWidth(), enabled = busy == null && !inQueue, icon = Icons.Default.Delete) {
                 scope.launch { withContext(Dispatchers.IO) { if (packs.recycle.add(im, state.gameImageCache.file(im.key), "在单词配图页删除") != null) {
                         state.gameImageCache.delete(im.key); true
                     } else false }.also { ok -> if (!ok) { err = "无法加入回收站，原图已保留"; return@launch } }

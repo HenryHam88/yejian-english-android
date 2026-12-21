@@ -42,10 +42,8 @@ class StudyTasks(private val app: Application, private val scope: CoroutineScope
     val grades = mutableMapOf<DraftKey,GradeState>()
     private val prefs = app.getSharedPreferences("study-work",0)
     private val queue = Mutex()
-    var redrawJob by mutableStateOf<Job?>(null)
     var comparison by mutableStateOf<CompareSession?>(null)
     var folder by mutableStateOf<File?>(null)
-    var redrawStatus by mutableStateOf("")
     val choices = mutableStateMapOf<Int,Decision>()
     var pending: WorkItem? = null
     var show by mutableStateOf(false)
@@ -79,63 +77,6 @@ class StudyTasks(private val app: Application, private val scope: CoroutineScope
         item.detail=detail
         item.status=if (pending) "等待确认" else if (ok) "最近完成" else "未完成"
         checkpoint()
-    }
-    fun redraw(state:AppState,targets:List<CachedImage>): Boolean {
-        if (redrawJob!=null || comparison!=null || targets.isEmpty() || state.restoring.value) return false
-        val work=begin("配图重画 · ${targets.size} 张",gallery=true)
-        val packs=state.imagePacks
-        val cache=state.gameImageCache
-        val dir=File(app.cacheDir,"review-"+System.nanoTime())
-        val pairs=mutableListOf<ComparePair>()
-        val job=launch {
-            val folder=dir
-            try {
-                withContext(Dispatchers.IO) { check(folder.mkdirs()) }
-                    for ((index, im) in targets.withIndex()) {
-                        ensureActive()
-                        redrawStatus = "正在重画 ${index + 1} / ${targets.size}"
-                        work.detail=redrawStatus
-                        val word = withContext(Dispatchers.IO) { state.game.redrawWord(im) }
-                        try { state.game.ensureBriefs(listOf(word)) }
-                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                        catch (_: Exception) { /* 可继续使用已有释义 */ }
-                        val bytes = state.game.images.drawPreview(word).getOrNull() ?: continue
-                        val file = File(folder, index.toString())
-                        withContext(Dispatchers.IO) { file.writeBytes(bytes) }
-                        pairs += ComparePair(im, word) { if (file.exists()) file.readBytes() else null }
-                    }
-                } catch (e:CancellationException) { throw e }
-                catch (_:Exception) { /* finished previews are retained */ }
-                finally {
-                    redrawStatus = "生成 ${pairs.size} 张，未生成 ${targets.size - pairs.size} 张"
-                    if (pairs.isNotEmpty()) {
-                        comparison = CompareSession("对比配图", pairs) { choices ->
-                            val failed = pairs.withIndex().count { (index, pair) ->
-                                val decision = choices[index] ?: Decision.KEEP
-                                decision != Decision.KEEP && runCatching {
-                                    val data = pair.newBytes()
-                                    data == null || cache.get(pair.current.key)?.at != pair.current.at ||
-                                        packs.importer.applyOne(pair.current, pair.word, data, decision, "批量重画时换下") == null
-                                }.getOrDefault(true)
-                            }
-                            packs.changed()
-                            "已处理 ${pairs.size - failed} 张，失败 $failed 张。"
-                        }
-                        this@StudyTasks.folder=dir
-                        pending=work
-                        finish(work,redrawStatus+"，请对比后确认",pending=true)
-                    } else {
-                        finish(work,"未生成，旧图保留。请求可能已扣费。",false)
-                        withContext(NonCancellable+Dispatchers.IO) { dir.deleteRecursively() }
-                    }
-                    redrawJob=null
-                }
-        }
-        redrawStatus="等待重画…"
-        redrawJob=job
-        work.cancel={ job.cancel() }
-        job.start()
-        return true
     }
     fun clearComparison() {
         val old = folder

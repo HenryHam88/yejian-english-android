@@ -714,6 +714,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                 if (lookup.prefetch(seg.id, versionNo, seg.text, local)) n++ } } }
     // ===== 单词拼写游戏 =====
     val gameImageCache = app.yejian.english.ai.ImageCache(java.io.File(ctx.filesDir, "game-images")) { app.yejian.english.data.GameImageCodec.transcode(it) }
+    val redraws by lazy { RedrawQueue(this, ctx.filesDir, viewModelScope) }
     /** v1.0.20 配图包导出 / 导入、回收站、备选图、对比换图。 */
     val imagePacks: app.yejian.english.ai.pack.ImagePacks by lazy {
         app.yejian.english.ai.pack.ImagePacks(gameImageCache, ctx.filesDir, ctx.cacheDir, BuildConfig.VERSION_NAME, styleInfo = {
@@ -853,7 +854,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun applyRestore(staged: app.yejian.english.domain.backup.RestoreManager? = null) {
         if (restoring.value || loading) return
         val manager = staged ?: rollback ?: return
-        if (tasks.items.any { it.status=="进行中" || it.status=="等待确认" } || savingCards.value > 0 || bankSaving.value || translating.value.isNotEmpty() ||
+        if (redraws.blockRestore || tasks.items.any { it.status=="进行中" || it.status=="等待确认" } || savingCards.value > 0 || bankSaving.value || translating.value.isNotEmpty() ||
             senseBatch.value.values.any { it.running } || game.prep.running) {
             restoreMessage.value = "请先处理任务中心的进行中任务和待确认配图，再重试。"
             return
@@ -993,7 +994,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         game.preload(kv.filterKeys { it.startsWith(app.yejian.english.domain.game.GameKv.PREFIX) })
         kv["tts:prefs"]?.let { s -> runCatching { kotlinx.serialization.json.Json.decodeFromString(app.yejian.english.ai.TtsPrefs.serializer(), s) }.getOrNull()?.let { ttsPrefs.value = it } }
         runCatching { migrateVoiceServices() }
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { gameImageCache.load() } }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { gameImageCache.load(); redraws.open() } }
         wordsVersion.value++
         cardsVersion.value++
         loaded.value = true
