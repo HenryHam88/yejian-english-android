@@ -1,7 +1,7 @@
 name: Reader integration
 on:
   push:
-    branches: [feature/yejian-1.0.26]
+    branches: [feature/yejian-1.0.26, feature/yejian-1.0.32]
 permissions:
   contents: read
 jobs:

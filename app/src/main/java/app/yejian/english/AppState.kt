@@ -2,6 +2,7 @@ package app.yejian.english
 
 import android.app.Application
 import androidx.room.withTransaction
+import app.yejian.english.domain.importer.*
 import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import androidx.lifecycle.AndroidViewModel
@@ -1058,6 +1059,86 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun markExported(info: String) { lastExport.value = info; viewModelScope.launch { repo.putKv("lastExport", info) } }
 
     fun article(id: String) = articles.value.firstOrNull { it.id == id }
+
+
+    val organizer by lazy { SmartOrganizer(this,getApplication(),viewModelScope) }
+
+    suspend fun saveOrganized(d:SmartDraft):List<Article> = articleLock.withLock {
+        val before=articles.value
+        val removed=trash.value
+        val prior=spaces.value
+        val shelf=app.yejian.english.domain.space.SpaceBook(prior)
+        val changed=linkedMapOf<String,Article>()
+        check((before+removed).none { it.sourceInfo?.batch==d.id }){"这批文章已保存"}
+        require(d.pages.none {it.pending || (!it.exclude && it.error.isNotBlank())}){"请处理失败页或明确跳过"}
+        val rows=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
+            SmartRules.match(d.rows,before+removed)
+        }
+        check(rows.map { it.duplicate }==d.rows.map { it.duplicate }){"书架已变化，请重新查重"}
+        val now=System.currentTimeMillis()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
+            rows.forEachIndexed { i,row->
+                if(!row.ready())return@forEachIndexed
+                require(row.title.isNotBlank() && row.space.trim().length in 1..20 && row.paragraphs().isNotEmpty()){"请补全标题、正文和空间名（最多20字）"}
+                val dest=shelf.all().firstOrNull { it.name.equals(row.space.trim(),true) } ?:
+                    (shelf.create(row.space,now) as app.yejian.english.domain.space.SpaceResult.Ok).space
+                val oldId=if(row.existing.isNotBlank())row.existing else if(row.action in listOf("新版本","关联"))row.duplicate else ""
+                val old=before.firstOrNull { it.id==oldId }
+                require(oldId.isEmpty() || old!=null && oldId !in changed){"目标文章不存在或被同时修改"}
+                val info=row.info(d.id,i)
+                val a=when {
+                    old!=null && row.existing.isNotBlank()-> {
+                        check(SmartRules.fingerprint(old.current.fullText)==SmartRules.fingerprint(row.parts.joinToString(" "){it.text})){"已有文章已更新，请重新选择"}
+                        old.copy(spaceId=dest.id,sourceInfo=(old.sourceInfo ?: info.copy(batch="",original="")).copy(group=row.group,topic=row.topic,difficulty=row.grade))
+                    }
+                    old!=null && row.action=="关联"->{
+                        require(old.spaceId==dest.id && row.group.isNotBlank()){"关联仅适用于原空间内的分组"}
+                        val meta=old.sourceInfo ?: info.copy(batch="",original="",group="")
+                        old.copy(sourceInfo=meta.copy(links=(meta.links+row.group).distinct()))
+                    }
+                    old!=null->{
+                        val v=ArticleFactory.create(old.id,old.title,row.paragraphs(),false,now).current
+                        old.copy(versions=old.versions+v.copy(versionNo=old.current.versionNo+1),sourceInfo=info.copy(batch=""),spaceId=dest.id)
+                    }
+                    else->ArticleFactory.create(UUID.randomUUID().toString(),row.title.trim(),row.paragraphs(),false,now-i,dest.id).copy(sourceInfo=info)
+                }
+                require(a.current.segments.isNotEmpty()){"正文为空"}
+                require(kotlinx.serialization.json.Json.encodeToString(Article.serializer(),a).toByteArray().size<1500000){"单篇内容太大，请在段落处分篇"}
+                changed[a.id]=a
+            }
+        }
+        check(changed.isNotEmpty()){"没有待保存文章"}
+        check(before===articles.value && removed===trash.value && prior===spaces.value){"资料已变化，请重新确认"}
+        val added=shelf.all().filter { x->prior.none { it.id==x.id } }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable){
+            db.withTransaction {
+                added.forEach { repo.saveSpace(it) }
+                changed.values.forEach { repo.saveArticle(it) }
+            }
+            spaceBook.load(spaceBook.all()+added)
+            refreshSpaces()
+            articles.value=changed.values.toList()+articles.value.filterNot { it.id in changed }
+        }
+        changed.values.toList()
+    }
+
+    suspend fun undoOrganized(batch:String):Int=articleLock.withLock {
+        require(batch.isNotEmpty())
+        val learned=events.all().mapNotNull { it.articleId }.toSet()+
+            book.cards.values.flatMap { c->c.occurrences.map { it.articleId } }+drafts.drafts.keys.map { it.articleId }
+        val gone=articles.value.filter { a->
+            a.sourceInfo?.batch==batch && a.id !in learned && a.lastOpenedAt==0L &&
+            a.id !in readProgress.value && a.versions.size==1 && a.readingStatus=="UNREAD" &&
+            !a.favorite && !a.archived && !a.isPinned && a.corrections.isEmpty() && a.tags.isEmpty()
+        }.map { it.copy(trashedAt=System.currentTimeMillis()) }
+        val ids=gone.map {it.id}.toSet()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable){
+            db.withTransaction { gone.forEach {repo.saveArticle(it)} }
+            articles.value=articles.value.filterNot {it.id in ids}
+            trash.value=gone+trash.value
+        }
+        gone.size
+    }
 
     suspend fun importDocument(d: ImportDraft, target: String): Article = articleLock.withLock {
         val a = ArticleFactory.create(UUID.randomUUID().toString(), d.title, d.paragraphs, false, System.currentTimeMillis(), spaceBook.resolve(target))

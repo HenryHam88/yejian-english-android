@@ -49,6 +49,7 @@ data class Article(
     val tags: List<String> = emptyList(),
     val trashedAt: Long? = null,
     val corrections: List<Correction> = emptyList(),
+    val sourceInfo: app.yejian.english.domain.importer.SourceInfo? = null,
 ) {
     val current: ArticleVersion get() = versions.maxBy { it.versionNo }
 }
