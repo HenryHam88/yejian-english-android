@@ -172,7 +172,8 @@ import kotlinx.coroutines.withContext
                     }
                     TextButton({s.game.clearPlanSession(p.id)}){Text("放弃暂停的对局")}
                 } else {
-                    if(current<p.levels.size) PrimaryButton("继续第 ${current+1} 关",Modifier.fillMaxWidth()){enter(current)}
+                    if(p.levels.isEmpty()) PrimaryButton("先导入单词开始闯关",Modifier.fillMaxWidth()){page="导入单词"}
+                    else if(current<p.levels.size) PrimaryButton("继续第 ${current+1} 关",Modifier.fillMaxWidth()){enter(current)}
                     else if(current>0) Caption("已完成全部关卡。可以追加单词，或继续复习。")
                 }
                 PracticeGrid(p,now,paused!=null,{page=it}){i,keys,title->launch(i,keys,title)}

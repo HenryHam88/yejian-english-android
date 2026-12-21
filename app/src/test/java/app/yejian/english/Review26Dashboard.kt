@@ -119,4 +119,56 @@ class Review26Dashboard {
         assertEquals(0,p.current())
         assertEquals(0,p.copy(rules=p.rules.copy(every=0)).stageCount())
     }
+    @Test fun reviewsCoverAllFiveLessonsAndRotateLargeHardPools(){
+        var p=plan()
+        repeat(5){p=p.round(it,noon,p.levels[it])}
+        val sample=p.stageWords(noon)
+        for(i in 0..4) assertEquals(4,p.levels[i].count { it in sample })
+        val hardest=p.levels[4].last()
+        p=p.round(-1,noon+1,listOf(hardest),false)
+        assertEquals(hardest,p.stageWords(noon+1).first())
+        val pool=p.words.keys.take(120)
+        p=p.copy(stats=pool.associateWith { PlanStat(pin=true) })
+        val used=mutableSetOf<String>()
+        repeat(3){
+            val batch=p.practiceBatch(p.hardKeys())
+            assertEquals(50,batch.size)
+            used.addAll(batch)
+            p=p.round(-1,noon+it,batch)
+        }
+        assertEquals(120,used.size)
+        assertEquals(120,p.days.getValue(day).reinforced.size)
+    }
+    @Test fun calendarSeparatesOverdueTodayLaterAndFuture(){
+        val p=plan().copy(stats=mapOf(
+            "word1" to PlanStat(last=noon-86400000L,streak=0),
+            "word2" to PlanStat(last=noon-86400000L+3600000L,streak=1),
+            "word3" to PlanStat(last=noon,streak=2),
+            "word4" to PlanStat(last=noon,streak=3),
+            "word5" to PlanStat(pin=true)))
+        assertEquals(listOf("word1"),p.due(noon))
+        assertEquals(listOf(2,0,0,1,0,0,0),p.calendar(noon))
+        assertEquals(2,p.due(noon+3600000L).size)
+    }
+    @Test fun targetAndActualUseRemainingProgressAndRestDays(){
+        var p=plan(180)
+        repeat(12){p=p.round(it,noon,p.levels[it])}
+        assertEquals(LocalDate.ofEpochDay(day+2),p.forecast(day).goal)
+        assertEquals(LocalDate.ofEpochDay(day+1),p.forecast(day).pace)
+        val afterBreak=p.forecast(day+6)
+        assertEquals(7,afterBreak.sample)
+        assertEquals(LocalDate.ofEpochDay(day+9),afterBreak.pace)
+        assertNull(p.forecast(day+7).pace)
+    }
+    @Test fun oldPlanWithStarsContinuesWithoutRecounting(){
+        var p=plan().copy(progress=ListProgress("test",stars=(0..5).associateWith {3}),
+            days=mapOf(day to PlanDay(attempts=6,passed=6,fresh=60)),lastStage=5)
+        p=PlanCodec.decode(PlanCodec.encode(p))!!
+        assertEquals(6,p.clearedOrder().size)
+        for(i in 6..9) p=p.round(i,noon,p.levels[i])
+        assertEquals(10,p.days.getValue(day).passed)
+        assertEquals(4,p.days.getValue(day).tracked)
+        assertEquals(1,p.stageCount())
+        assertEquals(10,p.nextStageEnd())
+    }
 }

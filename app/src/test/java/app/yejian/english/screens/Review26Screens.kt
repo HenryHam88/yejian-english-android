@@ -1012,6 +1012,7 @@ data: [DONE]
         rule.onNodeWithText("近 30 天").performScrollTo().performClick()
         settle()
         rule.onNodeWithText("基础难度掌握率").performScrollTo()
+        rule.onNodeWithText("易错词排行").performScrollTo()
         settle()
         save("review26-stats-grades.png")
         rule.onNodeWithContentDescription("返回").performClick()

@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
 import app.yejian.english.domain.game.*
 import app.yejian.english.ui.*
+import app.yejian.english.ui.theme.LocalYejian
 import java.time.LocalDate
 import java.util.Locale
 
@@ -37,7 +38,8 @@ private fun PlanDay.measured(value:String)=when {
         passed==p.levels.size && passed>0 -> "暂无待练"
         else -> "还差 ${every-passed%every} 关"
     }
-    var hint by remember(p.id,paused){mutableStateOf("")}
+    var hint by remember(p,paused,due.size){mutableStateOf("")}
+    fun sizeText(total:Int,limit:Int)=if(total>limit) "$total 词 · 本次 $limit" else "$total 词"
     fun runWords(i:Int,keys:List<String>,label:String,empty:String) {
         hint=when {
             paused -> "请先继续或放弃暂停的对局。"
@@ -52,16 +54,16 @@ private fun PlanDay.measured(value:String)=when {
         }
     }
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        tile("到期复习","${due.size} 词"){
+        tile("到期复习",sizeText(due.size,30)){
             runWords(-1,due.take(30),"到期复习","暂时没有到期词。答错后可立即复习，首次答对后间隔 1 天。")
         }
-        tile("难词强化","${hard.size} 词"){
-            runWords(-1,hard.take(50),"难词强化","可在全部单词里勾选并加入难词，或在计划设置中开启自动收集。")
+        tile("难词强化",sizeText(hard.size,50)){
+            runWords(-1,p.practiceBatch(hard),"难词强化","可在全部单词里勾选并加入难词，或在计划设置中开启自动收集。")
         }
     }
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        tile("错词重练","${errors.size} 词"){
-            runWords(-1,errors.take(50),"错词重练","本计划暂无答错且尚未掌握的词。")
+        tile("错词重练",sizeText(errors.size,50)){
+            runWords(-1,p.practiceBatch(errors),"错词重练","本计划暂无答错且尚未掌握的词。")
         }
         tile("阶段复习",stage){
             runWords(-2,p.stageWords(now),"阶段复习",when {
@@ -106,7 +108,7 @@ private fun PlanDay.measured(value:String)=when {
             Caption(d.goalText(p.rules.daily))
             Caption("复习 ${d.measured("${d.reviewed.size} 词")} · 难词强化 ${d.measured("${d.reinforced.size} 词")}")
             Caption("${d.attempts} 局 · 正确率 ${d.accuracyText()} · ${d.measured(duration(d.activeMs))}")
-            Caption("按结算日统计。复习、强化各自按词去重，两项可能重叠。")
+            Caption("按结算日统计。复习与强化各自按词去重，同一个词可计入两项。")
         }
         YCard {
             Text("首轮进度",style=MaterialTheme.typography.titleMedium)
@@ -115,8 +117,8 @@ private fun PlanDay.measured(value:String)=when {
             Caption("共 ${p.words.size} 词 · 已学 $seen · 未学 ${p.fresh()}")
             Caption("已掌握 $mastered · 待巩固 ${seen-mastered} · 攻克难词 ${p.stats.values.count { it.mastered && it.wrong>0 }}")
             if(passed<p.levels.size){
-                Caption("按目标每天 ${p.rules.daily} 关 · ${forecast.goal}")
-                Caption("按近 ${forecast.sample} 天实绩 · "+(forecast.pace?.toString() ?: "通过新关后预测"))
+                Caption("预计完成 · 每天 ${p.rules.daily} 关 · ${forecast.goal}")
+                Caption("按近 ${forecast.sample} 天过 ${forecast.passes} 关 · "+(forecast.pace?.toString() ?: "通过新关后预测"))
             } else Caption(if(passed>0)"已完成首轮" else "导入单词后可预测完成日期")
         }
         YCard {
@@ -130,14 +132,31 @@ private fun PlanDay.measured(value:String)=when {
         YCard {
             Text("学习趋势",style=MaterialTheme.typography.titleMedium)
             Caption("累计 ${active.size} 天 · 连续 $streak 天 · ${days.sumOf { it.attempts }} 局")
-            Caption("有效对局时间 ${duration(days.sumOf {it.activeMs})} · 阶段复习 ${days.sumOf { it.stages }} 轮")
+            if(days.isEmpty() || days.any { it.tracked>0 })
+                Caption("有效对局时间 ${duration(days.sumOf {it.activeMs})} · 阶段复习 ${days.sumOf { it.stages }} 轮")
             if(days.any { it.tracked<it.attempts }) Caption("旧版缺少的时长、复习和强化记录未计入。")
             Row { listOf(7,30).forEach { n->YChip("近 $n 天",span==n){span=n} } }
             Caption("新关 ${history.sumOf { it.passed }} · 新词 ${history.sumOf { it.fresh }} · ${history.sumOf { it.attempts }} 局")
-            val peak=history.maxOf { it.fresh }
-            history.forEachIndexed { i,a->
+            val peak=history.maxOf { it.fresh }.coerceAtLeast(1)
+            val colors=LocalYejian.current
+            val studyDays=history.indices.filter { history[it].attempts>0 }
+            var expanded by remember(span){mutableStateOf(false)}
+            Caption("每日新词 · 从左到右为过去 $span 天，含今天")
+            Row(Modifier.fillMaxWidth().height(64.dp).padding(vertical=6.dp),
+                horizontalArrangement=Arrangement.spacedBy(3.dp),verticalAlignment=Alignment.Bottom){
+                history.asReversed().forEach { a->
+                    Box(Modifier.weight(1f).height((2f+50f*a.fresh/peak).dp)
+                        .background(if(a.fresh==0) colors.track else colors.primary,MaterialTheme.shapes.extraSmall))
+                }
+            }
+            if(studyDays.isEmpty()) Caption("这段时间没有已结算的对局。")
+            for(i in if(expanded) studyDays else studyDays.take(7)){
                 val date=LocalDate.ofEpochDay(today-i)
-                bar("${date.monthValue}/${date.dayOfMonth}",a.fresh,peak,"${a.passed} 关 · ${a.fresh} 新词 · ${a.accuracyText()}")
+                val a=history[i]
+                Caption("${date.monthValue}/${date.dayOfMonth}　${a.passed} 关 · ${a.fresh} 新词 · ${a.attempts} 局 · ${a.accuracyText()}")
+            }
+            if(studyDays.size>7) TextButton({expanded=!expanded}){
+                Text(if(expanded)"收起" else "查看全部 ${studyDays.size} 个学习日")
             }
         }
         YCard {
