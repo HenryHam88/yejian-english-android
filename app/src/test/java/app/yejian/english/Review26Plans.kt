@@ -95,4 +95,25 @@ class Review26Plans {
         assertEquals(keys.distinct(),keys)
         assertEquals(1,keys.count { it=="apple" })
     }
+    @Test fun fullCetSizePlanKeepsOrderAndBounds() {
+        val words=(1..4544).map { PlanWord(GameWord("word$it","义项$it"),it,"CET-4",1+it%5) }
+        val a=StudyPlan("cet","四级",PlanRules(order="原始序号")).append(words.asReversed())
+        assertEquals(455,a.levels.size)
+        assertEquals("word1",a.levels.first().first())
+        assertEquals("word4544",a.levels.last().last())
+        assertEquals(30,a.window(36,3,0L).size)
+        assertEquals(4,a.window(454,10,0L).size)
+        val packed=PlanCodec.encode(a)
+        assertTrue(packed.length<1024*1024)
+        assertEquals(a,PlanCodec.decode(packed))
+        assertNull(PlanCodec.decode("invalid"))
+    }
+    @Test fun noWrongWordsOrReviewsCrossPlanBoundaries() {
+        val a=base("A").record(0,miss,100L)
+        val b=base("B")
+        assertTrue("apple" in a.keys(1,200L))
+        assertFalse("apple" in b.keys(1,200L))
+        assertEquals(1,a.window(0,3,200L).count { it.answer=="apple" })
+        assertEquals(a.current(),a.start(1,200L).current())
+    }
 }

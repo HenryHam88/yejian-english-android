@@ -78,7 +78,7 @@ import kotlinx.coroutines.withContext
         DropdownMenu(open,{open=false}){
             plans.values.forEach { p->
                 DropdownMenuItem({Text(p.name+if(p.hard(w.answer))" · 已加入" else "")},{
-                    val next=p.append(listOf(PlanWord(w,0,"手动",grade(w,""))))
+                    val next=p.append(listOf(PlanWord(w,0,"手动",grade(s,w,""))))
                     s.game.savePlan(next.copy(stats=next.stats+(w.answer to next.stat(w.answer).copy(pin=true))))
                     open=false
                 })
@@ -125,7 +125,8 @@ import kotlinx.coroutines.withContext
         val items=keys.distinct().mapNotNull { k->p.words[k]?.w?.copy(isNew=p.stat(k).last==0L) }
         if(items.isEmpty()) return
         if(i>=0) save(p.start(i,now))
-        val settings=s.game.prefs.value.copy(difficulty=rules.speed).levelRules(i.coerceAtLeast(0),items.size)
+        val original=s.game.prefs.value.copy(difficulty=rules.speed).levelRules(i.coerceAtLeast(0),items.size)
+        val settings=if(i>=0 && rules.order in listOf("原始序号","自定义")) original.copy(order=WordOrder.LIST) else original
         page="概览"
         s.game.playing.value=PlayRequest(items,settings,SessionMeta("plan",p.name+" · "+title,id,i,now))
     }
@@ -241,7 +242,8 @@ private val orders=listOf("由易到难","由难到易","原始序号","个人�
         confirmButton={ TextButton(remove){Text("确认删除")} },dismissButton={TextButton({deleting=false}){Text("取消")}})
 }
 
-private fun grade(w:GameWord,source:String):Int {
+private val spellingClusters=Regex("(.)\\1|ough|eigh|tion|sc[ie]")
+private fun grade(state:AppState,w:GameWord,source:String):Int {
     val n=GameText.letterCount(w.answer)
     val base=when {
         n<=4->1
@@ -250,12 +252,20 @@ private fun grade(w:GameWord,source:String):Int {
         n<=12->4
         else->5
     }
-    val bump=when {
+    val dict=state.dict.full
+    val stars=dict?.collins(w.word) ?: 0
+    val core=dict?.oxford(w.word)==true
+    val frequency=when {
+        stars>=4 -> -2
+        stars>=2 || core -> -1
+        else -> 0
+    }
+    val band=when {
         source.contains("初中")-> -1
-        source.contains("GRE",true) || source.contains("专八")->1
+        source in setOf("GRE","TEM-8","托福","SAT") && !core && stars<2 -> 1
         else->0
     }
-    return (base+bump+if(Regex("(.)\\1|ough|eigh|tion|sc[ie]").containsMatchIn(w.answer)) 1 else 0).coerceIn(1,5)
+    return (base+band+frequency+if(spellingClusters.containsMatchIn(w.answer)) 1 else 0).coerceIn(1,5)
 }
 
 @Composable private fun ColumnScope.PlanImport(s:AppState,p:StudyPlan,done:(StudyPlan)->Unit) {
@@ -278,7 +288,7 @@ private fun grade(w:GameWord,source:String):Int {
     var wrong by remember(source){mutableIntStateOf(0)}
     var unknown by remember(source){mutableStateOf(false)}
     var pending by remember { mutableStateOf<List<PlanWord>?>(null) }
-    val pool by produceState<List<PlanWord>?>(null,source,manual) {
+    val pool by key(source,manual) { produceState<List<PlanWord>?>(null,source,manual) {
         value=null
         val sel=source
         val src=title
@@ -296,9 +306,10 @@ private fun grade(w:GameWord,source:String):Int {
             }
         }
         value=withContext(Dispatchers.Default) {
-            val ordered=poolWords.mapIndexed { i,w->PlanWord(w.copy(isNew=true),i+1,src,grade(w,src)) }
+            val ordered=poolWords.mapIndexed { i,w->PlanWord(w.copy(isNew=true),i+1,src,grade(s,w,src)) }
             ordered
         }
+    }
     }
     val indices=remember(filter,pool){planIndices(filter,pool?.size ?: 0)}
     val errors=remember(pool,wrong) {
@@ -327,7 +338,7 @@ private fun grade(w:GameWord,source:String):Int {
             Input(query,"英文或中文"){query=it;pick=emptySet()}
             NumberControl("最低难度",low,1..high){low=it;pick=emptySet()}
             NumberControl("最高难度",high,low..5){high=it;pick=emptySet()}
-            Caption("难度依据词长、拼写和词库估算，导入后可手动调整。下方全局条件仅筛选来源，不带入成绩。")
+            Caption("难度参考柯林斯星级、牛津核心词、词长、拼写和词库估算，导入后可手动调整。下方全局条件仅筛选来源，不带入成绩。")
             NumberControl("全局错误至少",wrong,0..20){wrong=it;pick=emptySet()}
             Row(verticalAlignment=Alignment.CenterVertically){Checkbox(unknown,{unknown=it;pick=emptySet()});Text("只看全局未掌握")}
             Input(random,"随机抽取数量，留空选全部匹配"){random=it.filter(Char::isDigit).take(6)}
@@ -423,8 +434,8 @@ private fun grade(w:GameWord,source:String):Int {
     Input(query,if(preview)"第 ${i+1} 关 · 搜索" else "搜索单词或释义"){query=it}
     Choices(listOf("默认","错得多","错误率","难度","近期易错","到期","未掌握"),sort){sort=it}
     Row(Modifier.horizontalScroll(rememberScrollState())){
-        TextButton({pick=if(selected.size==visible.size) emptySet() else visible.toSet()}){Text("选中 ${selected.size}/${visible.size}")}
-        TextButton({train(selected.ifEmpty { visible }.take(50))},enabled=visible.isNotEmpty()){Text("练习前 50 词")}
+        TextButton({pick=if(selected.size==visible.size) emptySet() else visible.toSet()}){Text(if(selected.size==visible.size && selected.isNotEmpty()) "清空选择" else "全选 · ${selected.size}/${visible.size}")}
+        TextButton({train(selected.ifEmpty { visible }.take(50))},enabled=visible.isNotEmpty()){Text("练习 ${minOf(50,selected.ifEmpty {visible}.size)} 词")}
         if(selected.isNotEmpty()) {
             TextButton({save(p.copy(stats=p.stats+selected.associateWith { p.stat(it).copy(pin=true) }));pick=emptySet()}){Text("加入难词")}
             TextButton({note="已加入 ${s.addGameWordsToCards(selected.mapNotNull {p.words[it]?.w})} 张闪卡"}){Text("制卡")}
