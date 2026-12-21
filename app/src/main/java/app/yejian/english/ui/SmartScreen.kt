@@ -150,7 +150,11 @@ import kotlinx.coroutines.*
                     PrimaryButton("确认并继续",Modifier.fillMaxWidth()){w.process(trial,only)}
                     TextButton({back()}){Text("取消")}
                 }
-                "预览"->SmartPreview(s,d,rowsList,{idx=it;go("段落")},{go("确认入库")},{process(false,it)},{w.suggestion.value=null;go("调整建议")})
+                "预览"->SmartPreview(s,d,rowsList,{idx=it;go("段落")},{
+                    if(d.rows.all {it.ready() && it.existing.isBlank() && it.duplicate.isBlank() && it.similar.isBlank() && it.issues.isEmpty()} &&
+                        d.warnings.isEmpty() && d.pages.none {it.exclude} && d.rows.map {it.space}.distinct().size==1)w.save()
+                    else go("确认入库")
+                },{process(false,it)},{w.suggestion.value=null;go("调整建议")})
                 "调整建议"->SmartScroll {
                     val proposal by w.suggestion.collectAsState()
                     var input by rememberSaveable {mutableStateOf("")}
@@ -189,9 +193,14 @@ import kotlinx.coroutines.*
                     TextButton({back()}){Text("返回校对")}
                 }
                 "历史"->{
-                    if(d.saved) Caption(d.message+" · 点新批次可继续导入")
+                    if(d.saved) {
+                        Caption(d.message)
+                        d.rows.filter {it.ready() && it.existing.isNotBlank()}.forEach {row->
+                            TextButton({open(row.existing)}){Text("查看已整理文章 · "+row.title)}
+                        }
+                    }
                     val batches=articles.filter { !it.sourceInfo?.batch.isNullOrBlank() }.groupBy {it.sourceInfo!!.batch}
-                    if(batches.isEmpty())Caption("还没有智能导入的新文章")
+                    if(batches.isEmpty() && !d.saved)Caption("还没有智能导入的新文章")
                     LazyColumn(Modifier.weight(1f)){
                         batches.forEach { (id,items)->
                             item { Row(verticalAlignment=Alignment.CenterVertically){
@@ -627,6 +636,10 @@ import kotlinx.coroutines.*
                     }
                     SmartChoices(SmartRules.types,b.kind){replace(j,b.copy(kind=it))}
                     if(j>0 && b.kind=="正文")SmartChoices(listOf("自动","接上段","分段"),b.boundary){replace(j,b.copy(boundary=it))}
+                    ReadingFlow.suspect(b.text)?.let { suspect->
+                        Warn("疑似识别错误 · "+suspect.value+"，请先对照原文")
+                        TextButton({replace(j,b.copy(text=b.text.replaceRange(suspect.range,suspect.groupValues[1])))}){Text("改为 "+suspect.groupValues[1])}
+                    }
                     SmartInput(b.text,"原文块 "+(j+1),8){replace(j,b.copy(text=it))}
                     SmartStrip {
                         TextButton({split(j)},enabled=j>0){Text("从此拆分")}
@@ -641,7 +654,8 @@ import kotlinx.coroutines.*
             }
         }
         PrimaryButton("应用修改",Modifier.fillMaxWidth(),enabled=row.title.isNotBlank() && row.space.isNotBlank()){
-            finish(d.rows.toMutableList().apply {set(i,row)})
+            val refreshed=row.issues.filterNot {it.startsWith("有单词混入") || it.startsWith("有段落可能") || it.startsWith("引号或括号")}+ReadingFlow.warnings(row.paragraphs())
+            finish(d.rows.toMutableList().apply {set(i,row.copy(issues=refreshed.distinct()))})
         }
     }
 }

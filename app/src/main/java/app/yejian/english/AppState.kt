@@ -373,7 +373,12 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun endOfToday(now: Long) = java.time.Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
         .plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() - 1
     fun resolveOccurrence(o: Occurrence): String? {
-        val v = article(o.articleId)?.versions?.firstOrNull { it.versionNo == o.anchor.versionNo } ?: return null
+        val source=article(o.articleId) ?: return null
+        if(source.sourceInfo?.repairedVersion==source.current.versionNo && source.current.versionNo>o.anchor.versionNo && source.current.lineage.isNotEmpty()){
+            val mapped=app.yejian.english.domain.article.ArticleEditor.remap(source,o.anchor,o.surface)
+            if(mapped!=null)source.current.segment(mapped.segmentId)?.let {return it.text}
+        }
+        val v = source.versions.firstOrNull { it.versionNo == o.anchor.versionNo } ?: return null
         val sentence = v.segment(o.anchor.segmentId)?.text ?: return null
         val (start, end) = o.anchor.start to o.anchor.end
         return sentence.takeIf { start >= 0 && end in (start + 1)..it.length && it.substring(start, end).equals(o.surface, true) }
@@ -1093,7 +1098,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                     old!=null && row.existing.isNotBlank()-> {
                         check(SmartRules.fingerprint(old.current.fullText)==SmartRules.fingerprint(row.parts.joinToString(" "){it.text})){"已有文章已更新，请重新选择"}
                         val base=if(row.repair)app.yejian.english.domain.importer.ReadingFlow.repaired(old,row.paragraphs()) else old
-                        base.copy(spaceId=dest.id,sourceInfo=(old.sourceInfo ?: info.copy(batch="",original="")).copy(group=row.group,topic=row.topic,difficulty=row.grade))
+                        base.copy(spaceId=dest.id,sourceInfo=(old.sourceInfo ?: info.copy(batch="",original="")).copy(group=row.group,topic=row.topic,difficulty=row.grade,repairedVersion=if(base!==old)base.current.versionNo else old.sourceInfo?.repairedVersion ?: 0))
                     }
                     old!=null && row.action=="关联"->{
                         require(old.spaceId==dest.id && row.group.isNotBlank()){"关联仅适用于原空间内的分组"}

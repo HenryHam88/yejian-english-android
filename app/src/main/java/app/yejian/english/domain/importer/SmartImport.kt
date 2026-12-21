@@ -9,7 +9,7 @@ import java.util.UUID
     val batch:String="", val group:String="", val topic:String="", val difficulty:Int=3,
     val pages:List<String> = emptyList(), val attachments:Map<String,String> = emptyMap(),
     val order:Int=0, val original:String="", val links:List<String> = emptyList(),
-    val savedSpace:String="",val savedTitle:String="",val savedGroup:String=""
+    val savedSpace:String="",val savedTitle:String="",val savedGroup:String="",val repairedVersion:Int=0
 )
 @Serializable data class SmartPage(
     val file:String,val name:String,val number:Int,val text:String="",val scan:Boolean=false,
@@ -122,6 +122,8 @@ object SmartRules {
     fun local(c:Chunk):List<Mark>{
         val m=mutableListOf<Mark>()
         var questions=false
+        val longRead=c.parts.any {it.text.startsWith("E)") || it.text.startsWith("E）")} ||
+            c.parts.count {ReadingFlow.numbered(it.text) && it.text.length>=50}>=2
         for((i,b) in c.parts.withIndex()){
             val t=b.text
             val role=when {
@@ -130,7 +132,7 @@ object SmartRules {
                 t.length<130 && heading.containsMatchIn(t) -> "标题"
                 Regex("""^(?:answer key|answers?\b|参考答案|答案)""",RegexOption.IGNORE_CASE).containsMatchIn(t) -> "答案"
                 Regex("""^(?:解析|详解|explanation\b)""",RegexOption.IGNORE_CASE).containsMatchIn(t) -> "解析"
-                ReadingFlow.numbered(t) && !questions -> "正文"
+                ReadingFlow.numbered(t) && (!questions || longRead && t.length>=50) -> "正文"
                 Regex("""^(?:questions?\b|阅读题|练习题|\d+[.)]\s+.*\?|[A-D][.)]\s+)""",RegexOption.IGNORE_CASE).containsMatchIn(t) -> "题目"
                 t.startsWith("译文") || t.startsWith("翻译") || t.count { it in '\u4e00'..'\u9fff' }>t.length/2 -> "原文翻译"
                 Regex("""^(?:page\s*)?\d{1,4}$""",RegexOption.IGNORE_CASE).matches(t) -> "目录与页眉"

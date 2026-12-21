@@ -1172,7 +1172,6 @@ data: [DONE]
         settle()
         rule.onNodeWithText("确认导入 2 篇").performClick()
         settle()
-        rule.onNodeWithText("确认保存到书架").performScrollTo().performClick()
         smartIdle(s)
         val result=s.articles.value.filter {it.sourceInfo?.batch==s.organizer.draft.value.id}
         assertEquals(s.organizer.notice.value,2,result.size)
@@ -1308,5 +1307,40 @@ data: [DONE]
         smartIdle(s)
         assertEquals(2,w.draft.value.rows.size)
         assertEquals(0,w.draft.value.calls)
+    }
+    @Test fun repairKeepsReadingProgressAndCardContextAfterReload(){
+        val s=state()
+        render(false){androidx.compose.material3.Text("修复断句")}
+        val w=s.organizer
+        smartIdle(s)
+        rule.runOnIdle {w.paste("Birds","Birds fly over\nlarge rivers.")}
+        smartIdle(s)
+        rule.runOnIdle {w.process()}
+        smartIdle(s)
+        val row=w.draft.value.rows.single()
+        rule.runOnIdle {
+            w.changeRows(listOf(row.copy(parts=row.parts.map {it.copy(boundary="分段")})))
+            w.save()
+        }
+        smartIdle(s)
+        val a=s.articles.value.single {it.title=="Birds"}
+        assertEquals(2,a.current.segments.size)
+        val o=Occurrence(a.id,SpanAnchor(a.current.segments.last().id,0,5,1),"large")
+        rule.runOnIdle {s.setReadProgress(a.id,.5f);w.reset()}
+        smartIdle(s)
+        rule.runOnIdle {w.existing(setOf(a.id))}
+        smartIdle(s)
+        rule.runOnIdle {w.process()}
+        smartIdle(s)
+        val old=w.draft.value.rows.single()
+        assertFalse(old.repair)
+        rule.runOnIdle {w.changeRows(listOf(old.copy(repair=true)));w.save()}
+        smartIdle(s)
+        assertTrue(w.notice.value,w.draft.value.saved)
+        val loaded=state()
+        assertEquals(2,loaded.article(a.id)!!.versions.size)
+        assertEquals(a.current,loaded.article(a.id)!!.versions.first())
+        assertEquals("Birds fly over large rivers.",loaded.resolveOccurrence(o))
+        assertEquals(.5f,loaded.readProgress.value.getValue(a.id),.001f)
     }
 }

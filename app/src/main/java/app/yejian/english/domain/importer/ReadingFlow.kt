@@ -30,9 +30,10 @@ object ReadingFlow {
                 line.isEmpty() || hard || p.boundary=="分段"->true
                 p.boundary=="接上段"->false
                 numbered(t) || item.containsMatchIn(t)->true
-                p.blankBefore && (!old || end)->true
+                p.blankBefore && !old && (end || !lettered && t.first().isUpperCase() && !dangling.containsMatchIn(tail))->true
                 p.boundary=="续行"->false
                 !end->false
+                old && !lettered->true
                 lettered->false
                 else->true
             }
@@ -54,6 +55,8 @@ object ReadingFlow {
         flush()
         return out
     }
+    private val noise=Regex("""\b([a-zA-Z]{5,})([0-9]{2,})\b""")
+    fun suspect(t:String)=noise.find(t)
     fun warnings(lines:List<String>)=buildList {
         if(lines.any {corrupt.containsMatchIn(it)})add("有单词混入数字或异常字符，请对照原文")
         if(lines.any {dangling.containsMatchIn(it.takeLast(20)) || it.endsWith(",")})add("有段落可能在句中断开")
