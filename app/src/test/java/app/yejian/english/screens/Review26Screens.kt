@@ -1133,7 +1133,8 @@ data: [DONE]
     private fun smartIdle(s:AppState){
         val start=System.currentTimeMillis()
         do {
-            settle(80)
+            shadowOf(Looper.getMainLooper()).idleFor(40,java.util.concurrent.TimeUnit.MILLISECONDS)
+            Thread.sleep(20)
             if(System.currentTimeMillis()-start>25000)fail(s.organizer.busy.value)
         }while(s.organizer.busy.value.isNotEmpty())
         settle(140)
@@ -1180,6 +1181,7 @@ data: [DONE]
     }
     @Test fun smartImageBudgetRetryAndRestart(){
         val s=state()
+        render(false) { androidx.compose.material3.Text("智能导入流程测试") }
         val w=s.organizer
         smartIdle(s)
         val files=(1..3).map { k->
@@ -1205,6 +1207,7 @@ data: [DONE]
     }
     @Test fun smartModelValidationAndCache(){
         val s=state()
+        render(false) { androidx.compose.material3.Text("智能导入流程测试") }
         val w=s.organizer
         smartIdle(s)
         var n=0
@@ -1222,6 +1225,7 @@ data: [DONE]
     }
     @Test fun smartTransactionRollsBackThenCanRetry(){
         val s=state()
+        render(false) { androidx.compose.material3.Text("智能导入流程测试") }
         val w=s.organizer
         smartIdle(s)
         rule.runOnIdle { w.paste("事务验证","Passage One\nFirst.\nPassage Two\nSecond.") }
@@ -1245,6 +1249,7 @@ data: [DONE]
     }
     @Test fun smartTrialRespectsConsentAndPause(){
         val s=state()
+        render(false) { androidx.compose.material3.Text("智能导入流程测试") }
         val w=s.organizer
         smartIdle(s)
         val name=Hashing.sha256("demo")
@@ -1276,6 +1281,7 @@ data: [DONE]
     }
     @Test fun smartFileSelectionAndDedup(){
         val s=state()
+        render(false) { androidx.compose.material3.Text("智能导入流程测试") }
         val w=s.organizer
         smartIdle(s)
         val ctx=ApplicationProvider.getApplicationContext<Application>()
