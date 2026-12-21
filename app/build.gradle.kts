@@ -16,16 +16,16 @@ android {
         manifestPlaceholders["yejianLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 36
-        versionCode = 32
-        versionName = "1.0.32"
+        versionCode = 33
+        versionName = "1.0.33"
     }
 
     val wordDrawPreview = providers.gradleProperty("wordDrawPreview").orNull == "true"
     buildTypes {
         if (providers.gradleProperty("levelReviewPreview").orNull == "true") {
             getByName("debug") {
-                applicationIdSuffix = ".smartimport32"
-                manifestPlaceholders["yejianLabel"] = "页间·智能导入体验"
+                applicationIdSuffix = ".smartimport33"
+                manifestPlaceholders["yejianLabel"] = "页间·阅读整理体验"
                 versionNameSuffix = "-import-preview"
             }
         }

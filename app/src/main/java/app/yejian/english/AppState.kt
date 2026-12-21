@@ -1092,7 +1092,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                 val a=when {
                     old!=null && row.existing.isNotBlank()-> {
                         check(SmartRules.fingerprint(old.current.fullText)==SmartRules.fingerprint(row.parts.joinToString(" "){it.text})){"已有文章已更新，请重新选择"}
-                        old.copy(spaceId=dest.id,sourceInfo=(old.sourceInfo ?: info.copy(batch="",original="")).copy(group=row.group,topic=row.topic,difficulty=row.grade))
+                        val base=if(row.repair)app.yejian.english.domain.importer.ReadingFlow.repaired(old,row.paragraphs()) else old
+                        base.copy(spaceId=dest.id,sourceInfo=(old.sourceInfo ?: info.copy(batch="",original="")).copy(group=row.group,topic=row.topic,difficulty=row.grade))
                     }
                     old!=null && row.action=="关联"->{
                         require(old.spaceId==dest.id && row.group.isNotBlank()){"关联仅适用于原空间内的分组"}

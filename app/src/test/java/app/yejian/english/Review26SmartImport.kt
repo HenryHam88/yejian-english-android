@@ -103,4 +103,37 @@ class Review26SmartImport {
         assertTrue(x.issues.any {it.contains("页码不连续")})
         assertTrue(x.info("batch",1).original.contains("English Weekly"))
     }
+    @Test fun wrappedExamWithLetteredBodyAndOptions(){
+        val a=plan(page(1,"A) The author wanted to know\nwhy birds travel. Naturally,\nthey follow the seasons.\nB) The team took pictures of\nseveral birds.\nQuestions\n1. Which bird?\nA) Finch\nB) Crow")).single()
+        assertEquals(listOf("A) The author wanted to know why birds travel. Naturally, they follow the seasons.","B) The team took pictures of several birds."),a.paragraphs())
+        assertTrue(a.info("k",0).attachments.getValue("题目").contains("B) Crow"))
+        assertEquals(3,ArticleFactory.create("a","Birds",a.paragraphs(),false,0).current.segments.size)
+    }
+    @Test fun pageBreakAndAbbreviations(){
+        val a=plan(page(1,"Dr.\nTaylor works in the U.S.\nresearch center. A well-"),page(2,"known team works here.\n\nNext paragraph.")).single()
+        assertEquals(listOf("Dr. Taylor works in the U.S. research center. A well-known team works here.","Next paragraph."),a.paragraphs())
+    }
+    @Test fun fixWordBoundaryButDoNotInventCorrection(){
+        val x=plan(page(1,"An inter-\nnational project55 was announced.")).single()
+        assertEquals("An international project55 was announced.",x.paragraphs().single())
+        assertTrue(x.issues.any {it.contains("数字")})
+    }
+    @Test fun preserveSourceCardWhenRepairing(){
+        val a=ArticleFactory.create("a","Test",listOf("The museum displays works of","modern artists."),false,0)
+        val anchor=SpanAnchor(a.current.segments.last().id,0,6,1)
+        val result=ReadingFlow.repaired(a,listOf("The museum displays works of modern artists."))
+        assertEquals(2,result.versions.size)
+        assertEquals(a.current,result.versions.first())
+        val mapped=ArticleEditor.remap(result,anchor,"modern")!!
+        assertEquals("modern",result.current.segment(mapped.segmentId)!!.text.substring(mapped.start,mapped.end))
+        assertTrue(runCatching {ReadingFlow.repaired(a,listOf("The museum displays works."))}.isFailure)
+    }
+    @Test fun aiMayLinkButNeverReplaceWords(){
+        val d=SmartDraft(pages=listOf(page(1,"First.\nNext.")))
+        val c=SmartRules.chunks(d).single()
+        val marks=SmartRules.parseMarks(c,"""{"blocks":[[0,"正文"],[1,"正文","","","","",2,"续行"]]}""")
+        val x=SmartRules.assemble(d,listOf(c),listOf(marks)).single()
+        assertEquals("First. Next.",x.paragraphs().single())
+        assertEquals("First.\nNext.",x.info("test",0).original)
+    }
 }

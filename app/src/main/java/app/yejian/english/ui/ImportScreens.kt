@@ -61,7 +61,7 @@ fun DashedPickCard(icon: ImageVector, label: String, modifier: Modifier = Modifi
 fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, initialMode: ImportMode = ImportMode.PASTE, initialUrl: String = "", onDone: (String) -> Unit) {
     val c = LocalYejian.current
     val saveScope = rememberCoroutineScope()
-    var smart by rememberSaveable {mutableStateOf(false)}
+    var smart by rememberSaveable {mutableStateOf(initialMode==ImportMode.PASTE && initialUrl.isBlank())}
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
     androidx.activity.compose.BackHandler { if (!saving) onCancel() }
@@ -89,7 +89,7 @@ fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, i
     var createErr by remember { mutableStateOf<String?>(null) }
     val draft = remember(raw, title, undoClean) { PasteImporter.prepare(raw, title)?.let { if (undoClean) it.undoCleaning() else it } }
     val fill: (String, List<String>) -> Unit = { t, paras -> if (title.isBlank()) title = t; raw = paras.joinToString("\n\n") }
-    if(smart){SmartScreen(state,{smart=false},onDone);return}
+    if(smart){SmartScreen(state,onCancel,onDone,target){smart=false};return}
     Column(Modifier.fillMaxSize().background(c.bg).systemBarsPadding().imePadding().padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconActionButton(Icons.Default.Close, "取消导入", onClick = { if (!saving) onCancel() })

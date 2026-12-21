@@ -22,25 +22,13 @@ import java.util.UUID
     val raw get()=if(selected) result.orEmpty() else text
     val pending get()=!exclude && selected && result.isNullOrBlank()
 }
-@Serializable data class Part(val id:String,val page:String,val text:String,val kind:String="正文",val original:String=text)
+@Serializable data class Part(val id:String,val page:String,val text:String,val kind:String="正文",val original:String=text,val blankBefore:Boolean=false,val boundary:String="自动")
 @Serializable data class Outline(
     val title:String,val space:String,val group:String,val parts:List<Part>,
     val topic:String="",val grade:Int=3,val issues:List<String> = emptyList(),val include:Boolean=true,
-    val existing:String="",val duplicate:String="",val action:String="跳过",val similar:String="",val abstractText:String=""
+    val existing:String="",val duplicate:String="",val action:String="跳过",val similar:String="",val abstractText:String="",val repair:Boolean=false
 ) {
-    fun paragraphs():List<String>{
-        val lines=mutableListOf<String>()
-        var page=""
-        for(b in parts.filter { it.kind=="正文" && it.text.isNotBlank() }){
-            val last=lines.lastOrNull().orEmpty()
-            val t=b.text.trim()
-            if(last.isNotEmpty() && page!=b.page && !last.last().let { it in ".!?。！？”’" } && t.first().isLowerCase())
-                lines[lines.lastIndex]=if(last.endsWith("-")) last.dropLast(1)+t else "$last $t"
-            else lines.add(t)
-            page=b.page
-        }
-        return lines
-    }
+    fun paragraphs()=ReadingFlow.build(parts,existing.isNotBlank())
     fun ready()=include && (duplicate.isEmpty() || action!="跳过")
     fun info(batch:String,n:Int)=SourceInfo(batch,group.trim(),topic,grade,parts.map {it.page}.distinct(),
         parts.filter { it.kind!="正文" }.groupBy { it.kind }.mapValues { e->e.value.joinToString("\n"){ it.text } } + (if(abstractText.isBlank())emptyMap() else mapOf("AI 摘要" to abstractText)),n,
@@ -60,7 +48,7 @@ import java.util.UUID
     val message:String="",val saved:Boolean=false,val warnings:List<String> = emptyList()
 )
 data class Chunk(val file:String,val name:String,val articleId:String,val parts:List<Part>)
-data class Mark(val at:Int,val kind:String,val title:String="",val group:String="",val space:String="",val topic:String="",val grade:Int=0)
+data class Mark(val at:Int,val kind:String,val title:String="",val group:String="",val space:String="",val topic:String="",val grade:Int=0,val boundary:String="自动")
 object SmartRules {
     val types=listOf("正文","标题","原文翻译","题目","答案","解析","注释","插图","目录与页眉","重叠内容","待检查")
     val modes=listOf("智能整理","原书结构","按主题","按难度","每份文件","自定义","仅提取文字")
@@ -73,14 +61,22 @@ object SmartRules {
     private fun parts(p:SmartPage):List<Part> {
         fun split(t:String)=t.lines().map {it.trim()}.filter {it.isNotEmpty()}.flatMap {it.chunked(2500)}
         val prior=p.beforeEdit?.let {split(it)}
-        val lines=split(p.raw)
+        val blanks=mutableSetOf<Int>()
+        val lines=mutableListOf<String>()
+        var gap=false
+        for(line in p.raw.lines()){
+            if(line.isBlank()){gap=true;continue}
+            if(gap)blanks.add(lines.size)
+            gap=false
+            lines.addAll(line.trim().chunked(2500))
+        }
         return lines.mapIndexed { i,t->
             val original=when {
                 prior==null->t
                 i==lines.lastIndex->prior.drop(i).joinToString("\n")
                 else->prior.getOrNull(i).orEmpty()
             }
-            Part(p.id+"-"+i,p.source,t,original=original)
+            Part(p.id+"-"+i,p.source,t,original=original,blankBefore=i in blanks)
         }
     }
     fun chunks(d:SmartDraft):List<Chunk>{
@@ -125,6 +121,7 @@ object SmartRules {
     }
     fun local(c:Chunk):List<Mark>{
         val m=mutableListOf<Mark>()
+        var questions=false
         for((i,b) in c.parts.withIndex()){
             val t=b.text
             val role=when {
@@ -133,6 +130,7 @@ object SmartRules {
                 t.length<130 && heading.containsMatchIn(t) -> "标题"
                 Regex("""^(?:answer key|answers?\b|参考答案|答案)""",RegexOption.IGNORE_CASE).containsMatchIn(t) -> "答案"
                 Regex("""^(?:解析|详解|explanation\b)""",RegexOption.IGNORE_CASE).containsMatchIn(t) -> "解析"
+                ReadingFlow.numbered(t) && !questions -> "正文"
                 Regex("""^(?:questions?\b|阅读题|练习题|\d+[.)]\s+.*\?|[A-D][.)]\s+)""",RegexOption.IGNORE_CASE).containsMatchIn(t) -> "题目"
                 t.startsWith("译文") || t.startsWith("翻译") || t.count { it in '\u4e00'..'\u9fff' }>t.length/2 -> "原文翻译"
                 Regex("""^(?:page\s*)?\d{1,4}$""",RegexOption.IGNORE_CASE).matches(t) -> "目录与页眉"
@@ -140,6 +138,8 @@ object SmartRules {
                 t.startsWith("注释") -> "注释"
                 else -> "正文"
             }
+            if(role=="题目")questions=true
+            if(role=="标题" || section.matches(t))questions=false
             m.add(Mark(i,role,if(role=="标题")t.trimStart('#',' ') else "",if(section.matches(t)) t else ""))
         }
         return m
@@ -149,7 +149,7 @@ object SmartRules {
         val rows=jsonObject(text).getValue("blocks").jsonArray.map { item->
             val a=item.jsonArray
             fun field(i:Int)=a.getOrNull(i)?.jsonPrimitive?.contentOrNull.orEmpty().trim().take(120)
-            Mark(field(0).toInt(),field(1),field(2),field(3),field(4),field(5),field(6).toIntOrNull() ?: 0)
+            Mark(field(0).toInt(),field(1),field(2),field(3),field(4),field(5),field(6).toIntOrNull() ?: 0,field(7).takeIf {it in listOf("续行","分段")} ?: "自动")
         }
         require(rows.map { it.at }==c.parts.indices.toList() && rows.all {it.kind in types && it.grade in 0..5})
         return rows
@@ -181,6 +181,8 @@ object SmartRules {
             val pageIds=current.map {it.id.substringBeforeLast('-')}.distinct()
             if(pageIds.zipWithNext().any { (a,b)->a.substringBeforeLast('-')==b.substringBeforeLast('-') &&
                 b.substringAfterLast('-').toInt()!=a.substringAfterLast('-').toInt()+1 })issue+="页码不连续，请检查缺页或顺序"
+            val restored=ReadingFlow.build(current,existing.isNotEmpty())
+            issue.addAll(ReadingFlow.warnings(restored))
             val level=rank.takeIf {it in 1..5} ?: grade(body)
             val category=topic.ifBlank { when {
                 Regex("technology|science|computer|robot",RegexOption.IGNORE_CASE).containsMatchIn(body)->"科技"
@@ -194,7 +196,17 @@ object SmartRules {
                 "每份文件","原书结构"->file
                 else->space.ifBlank { if(file.isBlank())"英语阅读" else file }
             } }
-            out+=Outline(title.ifBlank { file.ifBlank { "未命名文章" } }.take(160),dest.take(20),group.take(60),current,category,level,issue,existing=existing)
+            val source="$file $title $space $group"
+            val exam=Regex("([四六])级").find(source)?.groupValues?.get(1)
+            val standard=exam!=null && pref.mode=="智能整理" && existing.isEmpty()
+            val date=Regex("""20\d{2}年\s*\d{1,2}月""").find(source)?.value
+            val longRead=source.contains("长篇阅读") || source.contains("信息匹配")
+            val folder=if(standard && pref.space.isBlank())"大学英语"+exam+"级" else dest
+            val tag=if(standard && longRead)listOfNotNull(date,"长篇阅读").joinToString(" · ") else group
+            val base=title.ifBlank { file.ifBlank { "未命名文章" } }
+            val name=if(standard && longRead && (title.isBlank() || base.endsWith("长篇阅读") || base.endsWith("信息匹配")))
+                category.takeUnless {it=="综合阅读"} ?: restored.firstOrNull()?.removePrefix("A)")?.trim()?.take(55).orEmpty().ifBlank {base} else base
+            out+=Outline(name.take(160),folder.take(20),tag.take(60),current,category,level,issue,existing=existing)
             current=mutableListOf();title="";topic="";rank=0
         }
         for((i,c) in chunks.withIndex()){
@@ -213,7 +225,7 @@ object SmartRules {
                 if(m.title.isNotBlank())title=m.title
                 if(m.topic.isNotBlank())topic=m.topic
                 if(m.grade>0)rank=m.grade
-                current.add(b.copy(kind=if(existing.isNotBlank())"正文" else if(b.kind=="重叠内容") b.kind else m.kind))
+                current.add(b.copy(boundary=if(existing.isNotBlank())"自动" else m.boundary,kind=if(existing.isNotBlank())"正文" else if(b.kind=="重叠内容") b.kind else m.kind))
             }
         }
         flush()

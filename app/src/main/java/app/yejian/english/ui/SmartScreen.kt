@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -41,7 +42,7 @@ import kotlinx.coroutines.*
         verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
 }
 
-@Composable internal fun SmartScreen(s:AppState,close:()->Unit,open:(String)->Unit){
+@Composable internal fun SmartScreen(s:AppState,close:()->Unit,open:(String)->Unit,target:String,classic:()->Unit){
     val c=LocalYejian.current
     val w=s.organizer
     val d by w.draft.collectAsState()
@@ -49,6 +50,13 @@ import kotlinx.coroutines.*
     val message by w.notice.collectAsState()
     val articles by s.articles.collectAsState()
     var tab by rememberSaveable {mutableStateOf("资料")}
+    var applied by rememberSaveable(d.id){mutableStateOf(false)}
+    LaunchedEffect(d.id,busy){
+        if(!applied && busy.isBlank()){
+            if(d.pages.isEmpty() && target!="default")w.edit(d.copy(prefs=d.prefs.copy(space=s.spaceName(target))))
+            applied=true
+        }
+    }
     var idx by remember {mutableIntStateOf(0)}
     var trial by remember {mutableStateOf(false)}
     var only by remember {mutableStateOf<Int?>(null)}
@@ -59,7 +67,9 @@ import kotlinx.coroutines.*
     fun go(to:String){tab=to;w.notice.value=""}
     fun back(){
         when(tab){
-            "资料","预览","历史"->close()
+            "资料"->close()
+            "历史"->if(d.saved)close() else go("资料")
+            "预览"->go("资料")
             "调整建议","段落","确认入库"->go("预览")
             "校对页面"->go("页面")
             "清空","发送确认","撤销批次"->go(from)
@@ -83,14 +93,16 @@ import kotlinx.coroutines.*
     Surface(Modifier.fillMaxSize(),color=c.bg,contentColor=c.text){
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal=18.dp)){
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                TextButton({back()}){Text("返回")}
-                Text(if(tab=="资料")"AI 智能导入" else tab,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                if(busy.isBlank()) TextButton({from=tab;go("清空")}){Text("新批次")}
+                TextButton({back()},Modifier.semantics {contentDescription="取消导入"}){Text("返回")}
+                Text(when(tab){"资料"->"导入学习资料";"预览"->"阅读预览";"历史"->"导入记录";"设置"->"更多设置";else->tab},Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                if(busy.isBlank() && d.pages.isNotEmpty() && tab in listOf("资料","历史")) TextButton({from=tab;go("清空")}){Text(if(d.saved)"继续导入" else "清空")}
             }
             if(busy.isNotEmpty()){
                 YCard(emphasized=true){
                     Text(busy,style=MaterialTheme.typography.titleMedium)
-                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical=14.dp))
+                    val numbers=Regex("""(\d+) / (\d+)""").find(busy)?.groupValues
+                    if(numbers!=null)LinearProgressIndicator(progress={numbers[1].toFloat()/numbers[2].toFloat().coerceAtLeast(1f)},modifier=Modifier.fillMaxWidth().padding(vertical=14.dp))
+                    else LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical=14.dp))
                     Caption("已识别 "+d.pages.count {it.result!=null}+" 页 · 已请求 "+d.calls+" 次")
                     Caption("离开页面可继续。进程终止后，请回到这里确认续跑。")
                     if(!busy.contains("入库") && !busy.contains("清理") && !busy.contains("草稿"))
@@ -102,10 +114,6 @@ import kotlinx.coroutines.*
                 Text(message,Modifier.weight(1f),color=c.primary,maxLines=4)
                 TextButton({w.notice.value=""}){Text("收起")}
             }
-            if(tab in listOf("资料","页面","设置","预览","历史")){
-                val tabs=if(d.saved) listOf("历史") else listOf("资料","页面","设置","预览","历史")
-                SmartChoices(tabs,tab){tab=it;w.notice.value=""}
-            }
             when(tab){
                 "清空"->SmartScroll {
                     Text("开始新的导入批次？",style=MaterialTheme.typography.titleLarge)
@@ -113,7 +121,7 @@ import kotlinx.coroutines.*
                     PrimaryButton("清理草稿并新建"){tab="资料";w.reset()}
                     SecondaryButton("取消",Modifier.fillMaxWidth()){back()}
                 }
-                "资料"->SmartSources(s,d,{go(it)},{process(it)})
+                "资料"->SmartSources(s,d,{go(it)},{process(it)},classic)
                 "书架"->SmartLibrary(articles){ids->go("资料");w.existing(ids)}
                 "设置"->SmartScroll {SmartOptions(s,d)}
                 "页面"->SmartPages(w,d,pageList){idx=it;go("校对页面")}
@@ -174,6 +182,7 @@ import kotlinx.coroutines.*
                     Caption("未选或跳过 "+(d.rows.size-rows.size)+" 篇 · 排除 "+d.pages.count { it.exclude }+" 页")
                     if(d.warnings.isNotEmpty())Warn(d.warnings.joinToString("\n"))
                     if(rows.any {it.issues.isNotEmpty() || it.similar.isNotBlank()})Warn("存在待检查的内容，请核实后保存。")
+                    if(rows.any {it.repair})Warn("将为选中的旧文章修复排版，保留原版本。旧版翻译及批改仍在原版本。")
                     if(rows.any {it.existing.isNotBlank() || it.action in listOf("新版本","关联")})
                         Warn("本批包含已有文章调整。保留文章 ID，撤销批次仅处理新建文章。")
                     PrimaryButton("确认保存到书架",Modifier.fillMaxWidth(),enabled=rows.isNotEmpty()){w.save()}
@@ -205,10 +214,11 @@ import kotlinx.coroutines.*
     }
 }
 
-@Composable private fun SmartSources(s:AppState,d:SmartDraft,go:(String)->Unit,run:(Boolean)->Unit){
+@Composable private fun SmartSources(s:AppState,d:SmartDraft,go:(String)->Unit,run:(Boolean)->Unit,classic:()->Unit){
     val w=s.organizer
     val ctx=LocalContext.current
     val docs=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){ if(it.isNotEmpty())w.importUris(it) }
+    val gallery=rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()){if(it.isNotEmpty())w.importUris(it)}
     val tree=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){if(it!=null)w.importUris(listOf(it),true)}
     var photo by rememberSaveable {mutableStateOf("")}
     val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){if(it)w.importUris(listOf(Uri.parse(photo)))}
@@ -221,53 +231,97 @@ import kotlinx.coroutines.*
     val chars=selected.sumOf {it.raw.length}
     val count=remember(d.pages,p.cloud,p.mode,p.joinPhotos){if(p.cloud && p.mode!="仅提取文字")SmartRules.chunks(d).size+pending else 0}
     val used=remember(d.pages){d.pages.distinctBy {it.file}.sumOf {runCatching {w.files.file(it.file).length()}.getOrDefault(0L)}}
+    var extra by rememberSaveable {mutableStateOf(false)}
+    var adding by rememberSaveable {mutableStateOf(false)}
+    var instruct by rememberSaveable {mutableStateOf(false)}
     SmartScroll {
-        YCard(emphasized=true){
-            Text(if(d.pages.isEmpty())"添加学习资料" else ""+d.pages.distinctBy {it.file}.size+" 份资料 · "+d.pages.size+" 页",style=MaterialTheme.typography.titleLarge)
-            Caption("图片、扫描件、PDF、DOCX、TXT 可混选，先在本机检查。")
-            Spacer(Modifier.height(10.dp))
-            PrimaryButton("选择文件或图片",Modifier.fillMaxWidth()){docs.launch(arrayOf("*/*"))}
-            SmartStrip {
-                TextButton({tree.launch(null)}){Text("文件夹")}
-                TextButton({
+        if(d.pages.isEmpty() || adding){
+            YCard(emphasized=true){
+                Text("选择资料",style=MaterialTheme.typography.titleLarge)
+                Caption("可多选。先在手机上读取，确认后才会发送给识别服务。")
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    SecondaryButton("拍照导入",Modifier.weight(1f)){
                     runCatching {
                         val dir=java.io.File(ctx.cacheDir,"smart-camera").apply {mkdirs()}
                         val uri=androidx.core.content.FileProvider.getUriForFile(ctx,ctx.packageName+".smartcamera",java.io.File.createTempFile("page",".jpg",dir))
                         photo=uri.toString();camera.launch(uri)
                     }.onFailure {w.notice.value="无法打开相机，请从相册多选"}
-                }){Text("拍照")}
-                TextButton({go("书架")}){Text("已有文章")}
+                    }
+                    SecondaryButton("从相册选",Modifier.weight(1f)){gallery.launch("image/*")}
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    SecondaryButton("选择文件",Modifier.weight(1f)){docs.launch(arrayOf("*/*"))}
+                    SecondaryButton("粘贴文字",Modifier.weight(1f)){mode=if(mode=="粘贴文字")"" else "粘贴文字"}
+                }
+                Caption("支持照片、PDF、Word（DOCX）和纯文本")
             }
-            SmartStrip {
-                listOf("粘贴文本","网页链接").forEach {label->TextButton({mode=if(mode==label)"" else label;input=""}){Text(label)}}
-            }
-            if(mode.isNotEmpty()){
-                if(mode=="粘贴文本")SmartInput(title,"资料名称"){title=it}
-                SmartInput(input,mode,5){input=it}
-                if(mode=="网页链接")Caption("读取链接会使用现有网页抓取设置，可能向配置的服务发送网址。")
-                TextButton({if(mode=="网页链接")w.web(input) else w.paste(title,input)},enabled=input.isNotBlank()){Text("加入本批")}
+        }
+        if(mode.isNotEmpty()){
+            if(mode=="粘贴文字")SmartInput(title,"资料名称"){title=it}
+            SmartInput(input,if(mode=="网页链接")"网页链接" else "英文正文",6){input=it}
+            if(mode=="网页链接")Caption("会向配置的网页服务发送网址")
+            PrimaryButton("添加资料",Modifier.fillMaxWidth(),enabled=input.isNotBlank()){
+                if(mode=="网页链接")w.web(input) else w.paste(title,input)
+                adding=false
             }
         }
         if(d.pages.isNotEmpty()){
+            YCard(emphasized=true){
+                val names=selected.distinctBy {it.file}.map {it.name}
+                Text(names.take(2).joinToString("、"),style=MaterialTheme.typography.titleMedium,maxLines=3)
+                Caption(""+names.size+" 份 · 已选 "+selected.size+" 页")
+                val kind=remember(d.pages){
+                    val sample=selected.take(4).joinToString(" "){it.name+" "+it.raw.take(900)}
+                    when {
+                        Regex("四级|六级|真题|试卷|Passage (One|Two)|Questions? [0-9]",RegexOption.IGNORE_CASE).containsMatchIn(sample)->"英语试卷"
+                        Regex("Unit [0-9]|Lesson [0-9]",RegexOption.IGNORE_CASE).containsMatchIn(sample)->"教材"
+                        pending>0->"图片或扫描件"
+                        else->"阅读资料"
+                    }
+                }
+                Text("初步判断为"+kind)
+                Caption(if(pending>0)"需识别 $pending 页图片，再合并断句、整理文章。" else "自动合并断行、整理文章，先预览再保存。")
+                Caption("存入位置 · "+p.space.ifBlank {"自动匹配或新建空间"})
+                if(d.pages.any {it.error.isNotBlank()})Warn("有页面识别失败，可重试或查看原页。")
+                Row {
+                    TextButton({go("页面")}){Text("查看原页")}
+                    TextButton({adding=!adding;mode=""}){Text(if(adding)"收起" else "继续添加")}
+                }
+            }
+            if(instruct || p.prompt.isNotBlank())SmartInput(p.prompt,"告诉 AI 怎么整理",4){
+                w.edit(d.copy(prefs=p.copy(prompt=it.take(2500),cloud=true,mode="自定义")))}
+            else TextButton({instruct=true}){Text("＋ 写下整理要求（可选）")}
+            Caption(if(p.cloud && p.mode!="仅提取文字")"使用 AI 整理，发送前会请你确认。" else "使用本地规则整理文字")
+            if(d.rows.isNotEmpty())PrimaryButton("返回预览",Modifier.fillMaxWidth()){go("预览")}
+            PrimaryButton(if(d.rows.isEmpty())"开始整理" else "重新整理",Modifier.fillMaxWidth(),enabled=selected.isNotEmpty()){run(false)}
+        }
+        d.warnings.forEach {Warn(it)}
+        Row {
+            TextButton({extra=!extra}){Text(if(extra)"收起设置" else "更多设置")}
+            TextButton({go("历史")}){Text("导入记录")}
+        }
+        if(extra){
             YCard {
-                Text("本机预检",style=MaterialTheme.typography.titleMedium)
-                Caption("待识别 $pending 页 · 已有 $chars 字符 · 失败 "+d.pages.count {it.error.isNotBlank()}+" 页")
-                Caption("原文件 "+(used/1048576)+" MB · 设备可用 "+w.free+" MB · OCR 约 $pending 次，结构分析约 $count 批")
-                Caption("已请求 "+d.calls+" 次 · 按填写单价估算 "+("%.3f".format(d.cost))+" 元")
-                if(p.cloud)Caption("现有文本约 "+(chars/4)+"～$chars Token，未含 OCR 新增文本、提示与返回。附加模型按篇另计。")
-                d.warnings.forEach {Warn(it)}
-                TextButton({go("页面")}){Text("检查页面与识别范围")}
+                Text("其他来源",style=MaterialTheme.typography.titleMedium)
+                SmartStrip {
+                    TextButton({tree.launch(null)}){Text("文件夹")}
+                    TextButton({mode="网页链接";input=""}){Text("网页链接")}
+                    TextButton({go("书架")}){Text("整理已有文章")}
+                }
+                TextButton(classic){Text("使用旧版导入")}
+                Text("整理方式",style=MaterialTheme.typography.titleMedium)
+                SmartChoices(SmartRules.modes,p.mode){w.edit(d.copy(prefs=p.copy(mode=it)))}
+                if(p.mode!="仅提取文字")SmartToggle("使用 AI 分析文章结构",p.cloud){w.edit(d.copy(prefs=p.copy(cloud=it)))}
+                TextButton({go("设置")}){Text("空间、模板、AI 与费用")}
+                if(d.pages.isNotEmpty()){
+                    Caption("原文件 "+(used/1048576)+" MB · 可用 "+w.free+" MB · $chars 字符")
+                    Caption("预计识别 $pending 页，分析约 $count 批，附加模型按篇另计")
+                    Caption("已请求 "+d.calls+" 次 · 估算 "+("%.3f".format(d.cost))+" 元")
+                    SecondaryButton("先试少量内容",Modifier.fillMaxWidth()){run(true)}
+                }
             }
-        }
-        Text("整理方式",style=MaterialTheme.typography.titleMedium)
-        SmartChoices(SmartRules.modes,p.mode){w.edit(d.copy(prefs=p.copy(mode=it)))}
-        if(p.mode!="仅提取文字")SmartToggle("使用 AI 分析文章结构",p.cloud){w.edit(d.copy(prefs=p.copy(cloud=it)))}
-        Caption(if(p.cloud && p.mode!="仅提取文字")"发送前将展示服务和范围。" else "使用本地规则识别章节。图片 OCR 仍需单独确认。")
-        if(p.mode=="自定义")SmartInput(p.prompt,"整理要求（开启 AI 生效）",4){w.edit(d.copy(prefs=p.copy(prompt=it)))}
-        TextButton({go("设置")}){Text("模板、空间与模型设置")}
-        if(d.pages.isNotEmpty()){
-            PrimaryButton(if(d.rows.isEmpty())"开始整理" else "重新生成预览",Modifier.fillMaxWidth(),enabled=selected.isNotEmpty()){run(false)}
-            SecondaryButton("试运行",Modifier.fillMaxWidth()){run(true)}
         }
     }
 }
@@ -277,7 +331,7 @@ import kotlinx.coroutines.*
     var query by remember {mutableStateOf("")}
     val options=articles.filterNot {it.isDemo}.filter {it.title.contains(query,true)}
     Column(Modifier.fillMaxSize()){
-        Caption("只调整已有文章的空间和分组，保留正文及学习记录。")
+        Caption("默认只整理分类。在预览中可选择修复旧文章断句，保留原版本。")
         SmartInput(query,"搜索已有文章"){query=it}
         TextButton({picked=options.map {it.id}.toSet()}){Text("全选搜索结果")}
         LazyColumn(Modifier.weight(1f)){
@@ -384,7 +438,7 @@ import kotlinx.coroutines.*
                 if(x.warning.isNotBlank())Caption(x.warning)
                 if(x.error.isNotBlank())Warn(x.error)
                 if(x.raw.isNotBlank())Text(x.raw.take(130),maxLines=2)
-                SmartStrip {
+                if(adjusting)SmartStrip {
                     TextButton({edit(i)}){Text("校对")}
                     TextButton({move(i,i-1)},enabled=i>0){Text("上移")}
                     TextButton({move(i,i+1)},enabled=i<pages.lastIndex){Text("下移")}
@@ -438,6 +492,8 @@ import kotlinx.coroutines.*
     val errors=rows.count {it.issues.isNotEmpty()}
     val dup=rows.count {it.duplicate.isNotEmpty() || it.similar.isNotEmpty()}
     Caption("共 "+rows.size+" 篇 · 待检查 $errors · 重复或相似 $dup")
+    var adjusting by rememberSaveable {mutableStateOf(false)}
+    if(adjusting){
     SmartChoices(listOf("全部","待检查","重复","按空间"),filter){filter=it}
     SmartStrip {
         if(d.prefs.cloud)TextButton(adjust){Text("AI 调整")}
@@ -447,7 +503,8 @@ import kotlinx.coroutines.*
         TextButton({w.changeRows(rows.map {it.copy(include=true)})}){Text("全选")}
         TextButton({w.changeRows(rows.map {it.copy(include=false)})}){Text("清空选择")}
     }
-    val indices=when(filter){
+    }
+    val indices=when(if(adjusting)filter else "全部"){
         "待检查"->rows.indices.filter {rows[it].issues.isNotEmpty()}
         "重复"->rows.indices.filter {rows[it].duplicate.isNotEmpty() || rows[it].similar.isNotEmpty()}
         "按空间"->rows.indices.sortedWith(compareBy<Int>{rows[it].space}.thenBy { rows[it].group })
@@ -458,13 +515,29 @@ import kotlinx.coroutines.*
             val x=rows[i]
             YCard(padding=14.dp){
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    Checkbox(x.include,{update(i,x.copy(include=it))})
+                    if(adjusting)Checkbox(x.include,{update(i,x.copy(include=it))})
                     Text(""+(i+1)+" · "+x.title,Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                 }
                 Caption(listOf(x.space,x.group,x.topic,"Lv."+x.grade).filter {it.isNotBlank()}.joinToString(" / "))
                 Caption(x.parts.map {it.page}.distinct().take(3).joinToString("、"))
-                Text(x.paragraphs().joinToString(" ").take(200),maxLines=3)
-                if(x.existing.isNotBlank())Caption("保留原文和记录，仅调整分类")
+                if(!x.include)Caption("这篇不会导入")
+                if(x.existing.isNotBlank())SmartToggle("修复旧文章断句并保留原版本",x.repair){update(i,x.copy(repair=it))}
+                val paragraphs=remember(x){if(x.existing.isNotBlank() && !x.repair)x.parts.map {it.text} else x.paragraphs()}
+                var full by rememberSaveable {mutableStateOf(false)}
+                val excerpt=remember(paragraphs){paragraphs.take(2).joinToString("\n\n").take(450)}
+                Text(excerpt,style=MaterialTheme.typography.bodyLarge,modifier=Modifier.padding(vertical=10.dp))
+                TextButton({full=true}){Text("阅读全文 · "+paragraphs.size+" 段")}
+                if(full)androidx.compose.ui.window.Dialog(onDismissRequest={full=false}){
+                    Surface(color=LocalYejian.current.bg,contentColor=LocalYejian.current.text,shape=MaterialTheme.shapes.large){
+                        Column(Modifier.fillMaxWidth().fillMaxHeight(.88f).padding(16.dp)){
+                            Text(x.title,style=MaterialTheme.typography.titleMedium)
+                            LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(14.dp)){
+                                items(paragraphs){paragraph->Text(paragraph,style=MaterialTheme.typography.bodyLarge)}
+                            }
+                            TextButton({full=false}){Text("返回预览")}
+                        }
+                    }
+                }
                 x.issues.forEach {Warn(it)}
                 val id=x.duplicate.ifBlank {x.similar}
                 if(id.isNotBlank()){
@@ -487,7 +560,7 @@ import kotlinx.coroutines.*
                         if(x.action=="关联")Caption("在编辑中填写同空间分组名，复用已有文章。")
                     }
                 }
-                SmartStrip {
+                if(adjusting)SmartStrip {
                     TextButton({edit(i)}){Text("编辑分篇")}
                     if(x.existing.isBlank()){
                         if(i>0 && rows[i-1].existing.isBlank())TextButton({merge(i-1)}){Text("并入上篇")}
@@ -498,7 +571,10 @@ import kotlinx.coroutines.*
             }
         }
     }
-    PrimaryButton("核对入库 · $n 篇",Modifier.fillMaxWidth(),enabled=n>0){save()}
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        SecondaryButton(if(adjusting)"完成调整" else "调整内容",Modifier.weight(1f)){adjusting=!adjusting}
+        PrimaryButton("确认导入 $n 篇",Modifier.weight(1.35f),enabled=n>0){save()}
+    }
 }
 
 @Composable private fun SmartEdit(s:AppState,d:SmartDraft,i:Int,done:()->Unit){
@@ -550,7 +626,8 @@ import kotlinx.coroutines.*
                         TextButton({replace(j,b.copy(text=b.original))}){Text("还原原文")}
                     }
                     SmartChoices(SmartRules.types,b.kind){replace(j,b.copy(kind=it))}
-                    SmartInput(b.text,"段落 "+(j+1),8){replace(j,b.copy(text=it))}
+                    if(j>0 && b.kind=="正文")SmartChoices(listOf("自动","接上段","分段"),b.boundary){replace(j,b.copy(boundary=it))}
+                    SmartInput(b.text,"原文块 "+(j+1),8){replace(j,b.copy(text=it))}
                     SmartStrip {
                         TextButton({split(j)},enabled=j>0){Text("从此拆分")}
                         TextButton({shift(j,-1)},enabled=j>0){Text("上移")}

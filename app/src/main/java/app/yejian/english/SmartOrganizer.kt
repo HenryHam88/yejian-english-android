@@ -247,7 +247,7 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
                 val prev=chunks.getOrNull(i-1)?.takeIf {it.file==c.file}?.parts?.takeLast(2)?.joinToString(" "){it.text}?.takeLast(400)
                 val data=buildJsonArray {c.parts.forEachIndexed { n,b->addJsonArray {add(n);add(b.text)} }}
                 val prompt="按"+p.mode+"整理，要求："+p.prompt+"。判断教材、真题、论文、原著、杂志、双语或截图的边界。仅允许类型 "+SmartRules.types+
-                    """。返回 {"blocks":[[0,"正文","新篇标题","分组","空间","主题",3]]}。每块一行编号从0连续，不遗漏、不重复。只有新文章第一块填新篇标题，其余包括跨页续文填空字符串。第一块是正文时保留正文类型。标题类型仅用于独立标题。分组仅在变更时填写，空间最多20字。难度1到5。题解归前文，不确定标待检查。上一批末尾仅作参考："""+prev.orEmpty()+"\n文档块："+data
+                    """。按语义识别自然段，最后一项填分段、续行或自动。排版换行与未完句填续行。长篇阅读 A) B) 标号属于正文并分段，不是选项或新文章。试卷统一考试空间、年月分组，标题用具体文章主题。返回 {"blocks":[[0,"正文","新篇标题","分组","空间","主题",3,"分段"]]}。每块一行编号从0连续，不遗漏、不重复。只有新文章第一块填新篇标题，其余包括跨页续文填空字符串。第一块是正文时保留正文类型。标题类型仅用于独立标题。分组仅在变更时填写，空间最多20字。难度1到5。题解归前文，不确定标待检查。上一批末尾仅作参考："""+prev.orEmpty()+"\n文档块："+data
                 val result=chat(p.model,prompt)
                 try{ SmartRules.parseMarks(c,result) }catch(_:Exception){
                     draft.value=draft.value.copy(cache=draft.value.cache.filterValues {it!=result})
@@ -290,6 +290,7 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
         val subset=if(only==null)d else d.copy(pages=listOf(SmartPage("revision",d.rows[only].title,1,d.rows[only].parts.joinToString("\n"){it.text})))
         val chunks=withContext(Dispatchers.Default){SmartRules.chunks(subset)}
         require(chunks.isNotEmpty()){"没有可处理的正文"}
+        busy.value="还原段落和句子"
         val result=analyze(if(trial)chunks.take(2) else chunks,if(trial)d.prefs.copy(classify="",difficulty="",correct="",summary="") else d.prefs)
         if(trial){notice.value="试运行 · "+result.joinToString("、"){it.title}.take(250)+"，未入库";return@task}
         val rows=if(only==null)result else {
@@ -297,9 +298,19 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
             val parts=result.flatMap { it.parts }
             require(parts.size==original.parts.size && original.existing.isBlank()){"请保留原始段落后再分析"}
             var index=0
-            d.rows.take(only)+result.map {x->x.copy(parts=x.parts.map { part->original.parts[index++].copy(kind=part.kind) })}+d.rows.drop(only+1)
+            d.rows.take(only)+result.map {x->x.copy(parts=x.parts.map { part->original.parts[index++].copy(kind=part.kind,boundary=part.boundary) })}+d.rows.drop(only+1)
         }
-        val matched=withContext(Dispatchers.Default){SmartRules.match(rows,app.articles.value+app.trash.value)}
+        busy.value="检查文章完整性与重复内容"
+        val catalog=app.articles.value
+        val spaces=app.spaces.value
+        val matched=withContext(Dispatchers.Default){
+            val organized=rows.map {x->
+                val old=catalog.find {it.id==x.existing}
+                if(old==null)x else x.copy(title=old.title,space=d.prefs.space.ifBlank {spaces.find {it.id==old.spaceId}?.name ?: x.space},
+                    group=old.sourceInfo?.group ?: x.group,topic=old.sourceInfo?.topic ?: x.topic,grade=old.sourceInfo?.difficulty ?: x.grade)
+            }
+            SmartRules.match(organized,catalog+app.trash.value)
+        }
         if(only!=null){undo.addLast(d.rows);redo.clear()} else {undo.clear();redo.clear()}
         draft.value=draft.value.copy(rows=matched)
         notice.value="已生成预览，请检查分篇和归属后保存"
