@@ -1,0 +1,120 @@
+name: Smart APK install check
+on:
+  push:
+    branches: [feature/yejian-1.0.32]
+    paths: ['.github/workflows/smart-device.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50780497451
+          name: yejian-level-review-debug
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50815879181
+          name: yejian-level-review-debug
+          path: candidate
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools emulator system-images;android-33;google_apis;x86_64'
+      - name: Verify both original APKs
+        run: |
+          echo "6275317d72a6455b78c350cf9f8c6e8773d3a9a9f238fc9c8cb45c7836e78d50  candidate/app-debug.apk" | sha256sum -c -
+          for p in baseline candidate; do
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$p/app-debug.apk"
+          done
+      - name: Run on a fresh Android 13 virtual device
+        run: |
+          if [ ! -w /dev/kvm ]; then sudo setfacl -m u:"$(whoami)":rw /dev/kvm; fi
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          export ANDROID_USER_HOME="$HOME/.android"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -f -n preview -p "$ANDROID_AVD_HOME/preview.avd" -k 'system-images;android-33;google_apis;x86_64' -d pixel_4
+          if [ ! -f "$ANDROID_AVD_HOME/preview.ini" ]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s/preview.avd\ntarget=android-33\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/preview.ini"
+          fi
+          test -s "$ANDROID_AVD_HOME/preview.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+          "$ANDROID_HOME/emulator/emulator" -avd preview -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim -memory 2048 > emulator.log 2>&1 &
+          pid=$!
+          sleep 6
+          kill -0 "$pid" || { cat emulator.log; exit 1; }
+          timeout 200 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          adb shell input keyevent 82
+          mkdir -p evidence
+          python3 - <<'PY'
+          import subprocess as sp,time,xml.etree.ElementTree as ET,re,glob
+          pkg='app.yejian.english.smartimport32'
+          def adb(*args): return sp.check_output(['adb',*args]).decode().strip()
+          def shell(*args): return adb('shell',*args)
+          def shot(name):
+              open('evidence/'+name+'.png','wb').write(sp.check_output(['adb','exec-out','screencap','-p']))
+          def launch():
+              shell('monkey','-p',pkg,'-c','android.intent.category.LAUNCHER','1')
+              time.sleep(4)
+          def find(label,click=False):
+              for i in range(5):
+                  time.sleep(1)
+                  try:
+                      shell('uiautomator','dump','/sdcard/window.xml')
+                      root=ET.fromstring(shell('cat','/sdcard/window.xml'))
+                  except Exception: continue
+                  for n in root.iter('node'):
+                      if label in (n.get('text'),n.get('content-desc')):
+                          if click:
+                              x,y,r,b=map(int,re.findall('[0-9]+',n.get('bounds')))
+                              shell('input','tap',str((x+r)//2),str((y+b)//2))
+                          print('verified',label,flush=True)
+                          return
+              shot('failure')
+              open('evidence/failure.xml','w').write(shell('cat','/sdcard/window.xml'))
+              raise Exception('missing '+label)
+          def back(): shell('input','keyevent','4')
+          adb('install','baseline/app-debug.apk')
+          adb('install','candidate/app-debug.apk')
+          old='app.yejian.english.planpreview31route'
+          assert 'package:' in shell('pm','path',old)
+          assert 'versionCode=32' in shell('dumpsys','package',pkg)
+          launch()
+          find('导入第一篇',True)
+          find('AI 智能导入',True)
+          find('选择文件或图片')
+          shot('import')
+          find('设置',True)
+          find('连续图片按一份资料分析')
+          shot('settings')
+          shell('am','force-stop',pkg)
+          adb('install','-r','candidate/app-debug.apk')
+          launch()
+          find('先体验示例短文',True)
+          find('练习')
+          shot('sample')
+          shell('am','force-stop',pkg)
+          launch()
+          find('今天')
+          files=shell('run-as',pkg,'ls','databases').split()
+          assert 'yejian.db' in files
+          assert any(b'Pay Talks' in sp.check_output(['adb','exec-out','run-as',pkg,'cat','databases/'+f]) for f in files if f in ('yejian.db','yejian.db-wal'))
+          assert 'package:' in shell('pm','path',old)
+          shot('restart')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: device-evidence
+          path: |
+            evidence/*
+            emulator.log
