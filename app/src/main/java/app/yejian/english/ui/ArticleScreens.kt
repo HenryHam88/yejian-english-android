@@ -206,6 +206,7 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
                     TextButton(immerse) { Text("沉浸阅读") }
                     HelpButton(state)
                 }
+                SourcePanel(article)
                 TranslateBar(state, article)
             } }
             itemsIndexed(v.paragraphs, key = { _, p -> p.id }, contentType = { _, _ -> "paragraph" }) { pi, p ->

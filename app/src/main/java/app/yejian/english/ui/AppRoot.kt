@@ -266,7 +266,14 @@ private fun TaskPanel(state: AppState, open:(app.yejian.english.WorkItem)->Unit)
     AlertDialog(onDismissRequest={ tasks.show=false },title={ Text("任务中心") },
         text={
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if(tasks.items.isEmpty()) Text("暂无任务")
+                val organizer=state.organizer
+                val draft by organizer.draft.collectAsState()
+                val status by organizer.busy.collectAsState()
+                if(draft.pages.isNotEmpty() || status.isNotBlank()){
+                    Text("智能导入 · "+status.ifBlank {if(draft.saved)"已保存" else "草稿已保留"})
+                    Caption("共 "+draft.pages.size+" 页 · 进入导入文章 → AI 智能导入继续")
+                    if(status.isNotBlank())TextButton({organizer.pause()}){Text("暂停识别")}
+                }else if(tasks.items.isEmpty()) Text("暂无任务")
                 val articles by state.articles.collectAsState()
                 listOf("进行中","等待确认","未完成","最近完成").forEach { group ->
                     val rows=tasks.items.filter { it.status==group }

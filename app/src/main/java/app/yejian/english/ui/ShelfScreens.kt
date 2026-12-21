@@ -232,7 +232,14 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
             hits
         }
     }
-    val shown = remember(searched, status, sort) { Shelf.sort(Shelf.filter(searched, status), sort) }
+    var group by remember(spaceId,mode){mutableStateOf("")}
+    val groups=remember(inSpace){inSpace.flatMap {a->a.sourceInfo?.let {listOf(it.group)+it.links}.orEmpty()}.filter {it.isNotBlank()}.distinct()}
+    val shown = remember(searched,status,sort,group,groups) {
+        val filtered=if(group !in groups)searched else searched.filter {a->
+            a.sourceInfo?.let {it.group==group || group in it.links}==true
+        }
+        Shelf.sort(Shelf.filter(filtered,status),sort)
+    }
     val visibleIds = shown.mapTo(hashSetOf()) { it.id }
     val actionIds = selected.intersect(visibleIds)
     fun clearHidden() { if (selected.isNotEmpty()) { selected = emptySet(); toast = "筛选已变化，已清空选择" } }
@@ -292,6 +299,10 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
                                 if (mode != option) { mode = option; exitSelect(); statusName = null; q = ""; toast = null }
                             }
                         }
+                    }
+                    if(groups.isNotEmpty()) SmartChoices(listOf("全部分组")+groups,group.ifBlank {"全部分组"}){
+                        group=if(it=="全部分组")"" else it
+                        clearHidden()
                     }
                     if (inBin) Caption("可随时恢复。保留满 30 天后提示清理，不自动删除。")
                     if (!inBin && !selecting) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -418,6 +429,7 @@ fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting:
                 if (showSpace) Pill(state.spaceName(a.spaceId), Tone.OUTLINE)
             }
             if (!snippet.isNullOrBlank()) Text(snippet, style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if(!compact)a.sourceInfo?.let {info-> Caption(listOf(info.group,info.topic,"Lv."+info.difficulty).filter {it.isNotBlank()}.joinToString(" · ")) }
             if (!compact && a.tags.isNotEmpty()) Caption(a.tags.joinToString("  ") { "#" + it })
             if (compact) Caption(statusLabel(a.status) + " · 已读 " + percent + "%") else
             Text("已读 " + percent + "% · " + a.current.segments.size.toString() + " 句 · " + cards + " 张卡 · " + (if (a.lastOpenedAt > 0) "学习于 " + Shelf.relative(a.lastOpenedAt, now) else "导入于 " + Shelf.relative(a.createdAt, now)),

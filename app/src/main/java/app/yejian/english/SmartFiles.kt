@@ -67,8 +67,8 @@ internal class SmartFiles(val ctx:Context) {
         val f=file(key)
         val ext=name.substringAfterLast('.').lowercase()
         val type=resolver.getType(uri).orEmpty()
-        val time=resolver.query(uri,arrayOf("last_modified"),null,null,null)?.use {
-            if(it.moveToFirst() && it.columnCount>0)it.getLong(0) else 0L } ?: 0L
+        val time=runCatching {resolver.query(uri,arrayOf("last_modified"),null,null,null)?.use {
+            if(it.moveToFirst() && it.columnCount>0)it.getLong(0) else 0L }}.getOrNull() ?: 0L
         fun text(t:String):List<SmartPage>{
             require(t.isNotBlank()){"正文为空"}
             return listOf(SmartPage(key,name,1,t,stamp=time))
@@ -78,7 +78,7 @@ internal class SmartFiles(val ctx:Context) {
                 val o=BitmapFactory.Options().apply {inJustDecodeBounds=true}
                 BitmapFactory.decodeFile(f.path,o)
                 require(o.outWidth>0){"图片无法解码"}
-                val rotated=runCatching { android.media.ExifInterface(f.path).rotationDegrees }.getOrDefault(0)
+                val rotated=runCatching { when(android.media.ExifInterface(f.path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,1)){6->90;3->180;8->270;else->0} }.getOrDefault(0)
                 listOf(SmartPage(key,name,1,scan=true,image=true,stamp=time,rotation=rotated,
                     warning=if(o.outWidth>o.outHeight && rotated==0)"横向图片，请核对方向" else ""))
             }

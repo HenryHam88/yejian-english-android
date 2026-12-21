@@ -15,7 +15,7 @@ import app.yejian.english.ui.*
 import app.yejian.english.ui.theme.LocalYejian
 import kotlinx.coroutines.*
 
-private data class WordSourceOption(val id:String,val name:String,val count:Int?=null)
+private data class WordSourceOption(val id:String,val name:String,val count:Int?=null,val articleIds:List<String> = emptyList())
 @Composable private fun SourcePicker(options:List<WordSourceOption>,current:Set<String>,close:()->Unit,apply:(Set<String>)->Unit) {
     var choice by remember { mutableStateOf(current) }
     var search by remember { mutableStateOf("") }
@@ -69,6 +69,7 @@ private suspend fun buildPool(s:AppState,sources:List<WordSourceOption>,manual:S
         val code=o.id.substringAfter(':')
         val entries=if(o.id.startsWith("b:")) s.banks.banks[code]?.entries?.toList() else null
         val list=when{
+            o.articleIds.isNotEmpty()->o.articleIds.flatMap { s.gameWordsFromArticle(it) }
             o.id.startsWith("a:")->s.gameWordsFromArticle(code)
             o.id.startsWith("l:")->s.game.list(code)?.words.orEmpty()
             o.id=="n"->s.gameWordsNotebook()
@@ -110,11 +111,19 @@ internal class ImportOverlay {
     val articles by s.articles.collectAsState()
     val lists by s.game.lists.collectAsState()
     val version by s.banksVersion.collectAsState()
-    val options=remember(version,articles,lists) {
+    val spaces by s.spaces.collectAsState()
+    val options=remember(version,articles,lists,spaces) {
+        val collections=spaces.flatMap { space->
+            val batch=articles.filter { it.spaceId==space.id && !it.isDemo && !it.archived }.sortedBy {it.sourceInfo?.order ?: Int.MAX_VALUE}
+            val groups=batch.flatMap { a->a.sourceInfo?.let { listOf(it.group)+it.links }.orEmpty() }.filter { it.isNotBlank() }.distinct()
+            if(batch.isEmpty()) emptyList() else listOf(WordSourceOption("s:"+space.id,"空间 · "+space.name,articleIds=batch.map {it.id}))+groups.map { g->
+                WordSourceOption("g:"+space.id+":"+g,"分组 · "+space.name+" / "+g,articleIds=batch.filter { a->a.sourceInfo?.let {it.group==g || g in it.links}==true }.map {it.id})
+            }
+        }
         s.gameBanks().map { WordSourceOption("b:"+it.first,it.second,s.banks.banks[it.first]?.entries?.size) }+
             lists.map { WordSourceOption("l:"+it.id,it.name,it.words.size) }+
             listOf(WordSourceOption("n","生词本"),WordSourceOption("h","游戏错词"),WordSourceOption("m","手动输入"))+
-            articles.map { WordSourceOption("a:"+it.id,"文章 · "+it.title) }
+            collections+articles.map { WordSourceOption("a:"+it.id,"文章 · "+it.title) }
     }
     var sources by remember {mutableStateOf(setOf(options.first().id))}
     val selected=options.filter { it.id in sources }
