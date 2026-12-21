@@ -1067,6 +1067,7 @@ data: [DONE]
         rule.onNodeWithText("列表").performClick()
         settle()
         rule.onNodeWithText("第 1006 关",substring=true).assertExists()
+        save("review26-route-list.png")
         rule.onNodeWithText("关号、#序号或单词").performTextInput("1362")
         settle()
         rule.onNodeWithText("第 1362 关",substring=true).assertExists()
@@ -1108,5 +1109,23 @@ data: [DONE]
         settle()
         rule.onNodeWithText("闯关难度 · ",substring=true).assertIsDisplayed()
         save("review26-classic-difficulty.png")
+    }
+
+    @Test @Config(qualifiers="w320dp-h640dp-xhdpi")
+    fun smallMapAtChapterBoundary(){
+        val s=state()
+        val p=StudyPlan("small","小屏",progress=ListProgress("small",
+            stars=(0 until 50).associateWith { 3 }),lastStage=45)
+            .append((1..620).map { PlanWord(GameWord("word$it","词$it"),it,"模拟",2) })
+        s.game.savePlan(p)
+        render(true){PlanScreen(s,p.id)}
+        rule.onNodeWithText("关卡地图").performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("51").assertIsDisplayed()
+        rule.onNodeWithText("第 2 章").assertExists()
+        save("review26-route-small.png")
+        rule.onNodeWithText("开始第 51 关").performClick()
+        settle()
+        rule.onNodeWithText("开始第 51 关").assertExists()
     }
 }

@@ -60,9 +60,11 @@ internal class PlanRouteState {
     val ready=p.nextStageEnd()
     val passed=p.clearedOrder().size
     var note by remember { mutableStateOf("") }
+    val height=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+    val contextRows=when {height<620 -> 0; height<760 -> 1; else -> 2}
     LaunchedEffect(query,filter,state.locate,next){
         if(!state.positioned && visible.isNotEmpty()){
-            scroll.scrollToItem(if(all) (current-2).coerceAtLeast(0) else 0)
+            scroll.scrollToItem(if(all) (current-contextRows).coerceAtLeast(0) else 0)
         }
         state.positioned=true
     }

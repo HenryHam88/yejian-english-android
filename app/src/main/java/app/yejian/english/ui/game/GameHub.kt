@@ -797,7 +797,7 @@ internal fun LevelNode(i:Int, wordCount:Int, p:ListProgress, cur:Int,
                 val n = node.toPx(); val h = size.height
                 fun cx(b: Float) = (b + 1f) / 2f * (wPx - n) + n / 2f
                 val x0 = cx(BIAS[(position - 1) % 4]); val x1 = cx(BIAS[position % 4])
-                val y0 = -h + n / 2f + n / 2f + 18.dp.toPx(); val y1 = n / 2f - n / 2f
+                val y0 = -h + n + 25.dp.toPx(); val y1 = 0f
                 drawLine(lineColor, Offset(x0, y0), Offset(x1, y1), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round,
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx())))
             }
