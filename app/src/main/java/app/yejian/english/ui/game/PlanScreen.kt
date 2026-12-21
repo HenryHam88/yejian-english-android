@@ -141,9 +141,10 @@ import kotlinx.coroutines.withContext
         if(rules.entry==EntryMode.ALWAYS || (rules.entry==EntryMode.FIRST && i !in p.frozen)) page="关前预习"
         else launch(i,p.keys(i,now),"第 ${i+1} 关")
     }
-    GameSubPage(if(page=="概览") p.name else page,{if(page=="概览")home() else page="概览"}) {
+    val overlay=remember(id,page){ImportOverlay()}
+    GameSubPage(if(page=="概览") p.name else page,{if(page=="概览")home() else if(!overlay.close()) page="概览"}) {
         when(page) {
-            "导入单词"->PlanImport(s,p){save(it);page="概览"}
+            "导入单词"->PlanImport(s,p,overlay){save(it);page="概览"}
             "计划设置"->PlanSettings(p,{save(it);page="概览"},{s.game.dropPlan(p.id);home()})
             "难词本","全部单词","关前预习"->PlanWords(s,p,page,index,{launch(index,p.keys(index,now),"第 ${index+1} 关")},{keys->launch(-1,keys,"专项练习")})
             "关卡地图"->PlanMap(p,{enter(it)},{index=it;page="关前预习"})
@@ -251,7 +252,7 @@ private val spellingClusters=Regex("(.)\\1|ough|eigh|tion|sc[ie]")
 internal data class GradeReason(val length:Int,val base:Int,val cluster:Boolean,val common:Boolean,val advanced:Boolean) {
     val level=(base+cluster.compareTo(false)+advanced.compareTo(false)-common.compareTo(false)).coerceIn(1,5)
     fun explain()=buildString {
-        append("有效长度 $length，基础 Lv.$base")
+        append("有效长度 ${this@GradeReason.length}，基础 Lv.$base")
         if(cluster) append("；双写或易混拼写 +1")
         if(common) append("；常用词 −1")
         if(advanced) append("；进阶词库 +1")

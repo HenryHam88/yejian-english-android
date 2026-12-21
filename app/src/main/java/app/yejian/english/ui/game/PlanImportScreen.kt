@@ -90,7 +90,22 @@ private suspend fun buildPool(s:AppState,sources:List<WordSourceOption>,manual:S
     return withContext(Dispatchers.Default){mergePlanSources(parts,stats,history)}
 }
 
-@Composable internal fun ColumnScope.PlanImport(s:AppState,p:StudyPlan,done:(StudyPlan)->Unit) {
+internal class ImportOverlay {
+    val menu=mutableStateOf(false)
+    val pending=mutableStateOf<List<PlanWord>?>(null)
+    val reason=mutableStateOf<PlanWord?>(null)
+    fun close():Boolean {
+        when {
+            menu.value -> menu.value=false
+            pending.value!=null -> pending.value=null
+            reason.value!=null -> reason.value=null
+            else -> return false
+        }
+        return true
+    }
+}
+
+@Composable internal fun ColumnScope.PlanImport(s:AppState,p:StudyPlan,overlay:ImportOverlay,done:(StudyPlan)->Unit) {
     val c=LocalYejian.current
     val articles by s.articles.collectAsState()
     val lists by s.game.lists.collectAsState()
@@ -103,15 +118,15 @@ private suspend fun buildPool(s:AppState,sources:List<WordSourceOption>,manual:S
     }
     var sources by remember {mutableStateOf(setOf(options.first().id))}
     val selected=options.filter { it.id in sources }
-    var menu by remember { mutableStateOf(false) }
+    var menu by overlay.menu
     var manual by remember {mutableStateOf("")}
     var order by remember {mutableStateOf(p.rules.order)}
     var pick by remember(sources,manual,version){mutableStateOf<Set<String>?>(null)}
     var filters by remember(sources){mutableStateOf(ImportFilter())}
     var random by remember(sources){mutableStateOf("")}
     var advanced by remember {mutableStateOf(false)}
-    var pending by remember {mutableStateOf<List<PlanWord>?>(null)}
-    var reason by remember {mutableStateOf<PlanWord?>(null)}
+    var pending by overlay.pending
+    var reason by overlay.reason
     var saving by remember {mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     val scroll=rememberLazyListState()
