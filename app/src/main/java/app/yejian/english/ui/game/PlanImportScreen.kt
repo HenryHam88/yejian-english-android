@@ -8,7 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import androidx.activity.compose.BackHandler
 import app.yejian.english.AppState
 import app.yejian.english.domain.game.*
 import app.yejian.english.ui.*
@@ -16,15 +16,16 @@ import app.yejian.english.ui.theme.LocalYejian
 import kotlinx.coroutines.*
 
 private data class WordSourceOption(val id:String,val name:String,val count:Int?=null)
-@Composable private fun SourceDialog(options:List<WordSourceOption>,current:Set<String>,close:()->Unit,apply:(Set<String>)->Unit) {
+@Composable private fun SourcePicker(options:List<WordSourceOption>,current:Set<String>,close:()->Unit,apply:(Set<String>)->Unit) {
     var choice by remember { mutableStateOf(current) }
     var search by remember { mutableStateOf("") }
     val visible=options.filter { it.name.contains(search.trim(),true) }
     val ids=visible.map { it.id }.toSet()
     val c=LocalYejian.current
-    Dialog(close) {
+    BackHandler(onBack=close)
+    Box(Modifier.fillMaxSize().imePadding()) {
         Surface(shape=MaterialTheme.shapes.extraLarge,color=c.surface,contentColor=c.text) {
-            Column(Modifier.fillMaxWidth().fillMaxHeight(.86f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxSize().padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Text("选择词汇来源",style=MaterialTheme.typography.titleLarge)
                 PlanInput(search,"搜索来源"){search=it}
                 Row(Modifier.horizontalScroll(rememberScrollState())){
@@ -114,7 +115,6 @@ private suspend fun buildPool(s:AppState,sources:List<WordSourceOption>,manual:S
     var saving by remember {mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     val scroll=rememberLazyListState()
-    if(menu) SourceDialog(options,sources,{menu=false}){sources=it;menu=false}
     val pool by key(selected,manual,version){produceState<ImportPool?>(null){
         if("m" in sources) delay(160)
         value=buildPool(s,selected,manual)
@@ -137,6 +137,47 @@ private suspend fun buildPool(s:AppState,sources:List<WordSourceOption>,manual:S
         if(chosen==null) v?.available.orEmpty() else rows.orEmpty().filter { it.key in chosen && it.key !in p.words }
     }
     val n=if(random.isEmpty()) batch.size else random.toIntOrNull() ?: 0
+    if(menu) {
+        SourcePicker(options,sources,{menu=false}){sources=it;menu=false}
+        return
+    }
+    pending?.let { words->
+        val added=(words.size+p.rules.size-1)/p.rules.size
+        BackHandler { pending=null }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            Text("新增 ${words.size} 词 · $added 关",style=MaterialTheme.typography.titleLarge,color=c.text)
+            Text("按$order 追加，保留原有关卡和成绩。前几个词为\n"+words.take(8).joinToString("、"){it.w.word},color=c.text)
+        }
+        PrimaryButton("确认导入",Modifier.fillMaxWidth()){
+            pending=null
+            saving=true
+            scope.launch {
+                val next=withContext(Dispatchers.Default){p.appendPreview(words,order)}
+                done(next)
+            }
+        }
+        TextButton({pending=null},Modifier.fillMaxWidth()){Text("返回")}
+        return
+    }
+    reason?.let { x->
+        val why=gradeReason(s,x.w,x.source)
+        val k=x.w.answer
+        BackHandler { reason=null }
+        CompositionLocalProvider(LocalContentColor provides c.text) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                Text("${x.w.word} · Lv.${x.grade}",style=MaterialTheme.typography.titleLarge)
+                Text(why.explain())
+                Caption("拼写难度估算，范围 1～5。相同拼写取各来源最低级。")
+                val dict=s.dict.full
+                if(dict!=null) Caption("柯林斯 ${dict.collins(x.w.answer)} 星 · "+if(dict.oxford(x.w.answer))"牛津核心词" else "未标记为牛津核心词")
+                if(k in p.words) Text("本计划个人难度 Lv.${p.personal(k)} · 错 ${p.stat(k).wrong} 次")
+                else Caption("当前计划未收录，暂无个人练习数据。")
+                x.origins.forEach { Text("${it.name} #${it.number}  ${it.pos}  ${it.zh}",Modifier.padding(vertical=5.dp)) }
+            }
+        }
+        PrimaryButton("知道了",Modifier.fillMaxWidth()){reason=null}
+        return
+    }
     LazyColumn(Modifier.weight(1f),state=scroll,verticalArrangement=Arrangement.spacedBy(6.dp)){
         item {
             SecondaryButton("来源 · "+(if(selected.size==1) selected.first().name else "已选 ${selected.size} 个")+" ▾",Modifier.fillMaxWidth()){menu=true}
@@ -210,31 +251,5 @@ private suspend fun buildPool(s:AppState,sources:List<WordSourceOption>,manual:S
         enabled=v?.valid==true && n in 1..batch.size && !saving){
         val sample=if(random.isEmpty()) batch else batch.shuffled().take(n).sortedBy { it.entry.mergedNumber }
         pending=sample.map { it.entry }
-    }
-    pending?.let { words->
-        val added=(words.size+p.rules.size-1)/p.rules.size
-        AlertDialog(onDismissRequest={pending=null},title={Text("新增 ${words.size} 词 · $added 关")},
-            text={Text("按$order 追加，保留原有关卡和成绩。前几个词为\n"+words.take(8).joinToString("、"){it.w.word})},
-            confirmButton={TextButton({
-                pending=null;saving=true
-                scope.launch {
-                    val next=withContext(Dispatchers.Default){p.appendPreview(words,order)}
-                    done(next)
-                }
-            }){Text("确认导入")}},dismissButton={TextButton({pending=null}){Text("返回")}})
-    }
-    reason?.let { x->
-        val why=gradeReason(s,x.w,x.source)
-        val k=x.w.answer
-        AlertDialog(onDismissRequest={reason=null},title={Text("${x.w.word} · Lv.${x.grade}")},
-            text={Column(Modifier.verticalScroll(rememberScrollState())){
-                Text(why.explain())
-                Caption("拼写难度估算，范围 1～5。相同拼写取各来源最低级。")
-                val dict=s.dict.full
-                if(dict!=null) Caption("柯林斯 ${dict.collins(x.w.answer)} 星 · "+if(dict.oxford(x.w.answer))"牛津核心词" else "未标记为牛津核心词")
-                if(k in p.words) Text("本计划个人难度 Lv.${p.personal(k)} · 错 ${p.stat(k).wrong} 次")
-                else Caption("当前计划未收录，暂无个人练习数据。")
-                x.origins.forEach { Text("${it.name} #${it.number}  ${it.pos}  ${it.zh}",Modifier.padding(vertical=5.dp)) }
-            }},confirmButton={TextButton({reason=null}){Text("知道了")}})
     }
 }
