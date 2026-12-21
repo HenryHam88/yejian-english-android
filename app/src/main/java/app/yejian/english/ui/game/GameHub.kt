@@ -70,6 +70,7 @@ fun GameTab(state: AppState) {
     val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     when (val s = screen) {
         GameScreen.Hub -> pages.SaveableStateProvider("hub") { GameHub(state) }
+        is GameScreen.Plans -> PlanScreen(state,s.id)
         is GameScreen.Picker -> WordPickerScreen(state, s)
         is GameScreen.Setup -> FreeSetupScreen(state, s.words)
         is GameScreen.Map -> LevelMapScreen(state, s.listId)
@@ -158,6 +159,8 @@ fun GameHub(state: AppState) {
                 }
             }
         }
+        SecondaryButton("长期闯关 · 我的计划",Modifier.fillMaxWidth()){ state.game.go(GameScreen.Plans()) }
+        Spacer(Modifier.height(12.dp))
         val latest = lists.firstOrNull()
         // 词单闯关 hero：深鼠尾草绿大卡 + 关卡路径（全部真实数据；关数多时以当前关为中心开 10 关窗口）
         val heroShape = RoundedCornerShape(28.dp)
@@ -489,7 +492,8 @@ fun DepictNotice(items: List<DepictVerdict>, modelNote: String?, onUseZh: () -> 
 /** 预生成图片：后台「检测 + 画图」（离开页面也继续）。检测每批一出结果就马上开始画这一批能画的词。
  * 进度分两行：「检测 x/y」「已画 x/y」，各带进度条。进行中按钮是「停止」（两段一起停）。 */
 @Composable
-fun ImagePrepPanel(state: AppState, words: List<GameWord>, hideWords: Boolean = false) {
+fun ImagePrepPanel(state: AppState, words: List<GameWord>, hideWords: Boolean = false, confirmCost:Boolean=false) {
+    var confirm by remember(words){mutableStateOf(false)}
     val c = LocalYejian.current
     var ticket by remember(words) { mutableStateOf(state.tasks.find("预生成",words)) }
     val st = ticket?.state?.collectAsState()?.value ?: app.yejian.english.ai.GameImagePipeline.State()
@@ -497,6 +501,13 @@ fun ImagePrepPanel(state: AppState, words: List<GameWord>, hideWords: Boolean = 
     val zhOf = remember(words, st.words) { zhLookup(words + st.words) }
     // 「已有图」按补完释义后的词算（和预生成用的同一套 key），不然会少算、让人以为还要再画
     val missing by produceState(-1, words, st.drawDone, st.running) { value = withContext(Dispatchers.IO) { state.game.images.missing(state.fillGameMeanings(words)).size } }
+    if(confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("生成这几关的缺图？")},
+        text={Text("共 ${words.size} 词，缺图 $missing 张。预计最多 $missing 次初始生图请求，检测、重试可能另计费。跟随当前模型及并发设置。")},
+        confirmButton={TextButton({
+            confirm=false
+            ticket=state.tasks.enqueue(state.game.prep,words,state.game.prefs.value.forceImages,state.game.prefs.value.abstractImages,"预生成")
+        },enabled=missing>0 && !st.running){Text("确认生成")}},
+        dismissButton={TextButton({confirm=false}){Text("取消")}})
     SettingsGroup("图片卡", "提前把这批词的图画好，开局就不用等。") {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
             if (!imgOk) { Caption("还没配置生图模型，这一批只出中文卡。"); Spacer(Modifier.height(8.dp))
@@ -523,8 +534,8 @@ fun ImagePrepPanel(state: AppState, words: List<GameWord>, hideWords: Boolean = 
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (st.running) SecondaryButton("停止", Modifier.weight(1f)) { ticket?.cancel() }
-                else SecondaryButton(if (missing == 0 && st.stage == app.yejian.english.ai.GameImagePipeline.Stage.DONE) "都画好了" else if (missing < 0) "预生成图片" else "预生成图片（" + missing + "）", Modifier.weight(1f), enabled = missing != 0 || st.stage == app.yejian.english.ai.GameImagePipeline.Stage.IDLE) {
-                    ticket = state.tasks.enqueue(state.game.prep,words,state.game.prefs.value.forceImages,state.game.prefs.value.abstractImages,"预生成")
+                else SecondaryButton(if (missing == 0 && st.stage == app.yejian.english.ai.GameImagePipeline.Stage.DONE) "都画好了" else if (missing < 0) "预生成图片" else "预生成图片（" + missing + "）", Modifier.weight(1f), enabled = if(confirmCost) missing>0 else missing != 0 || st.stage == app.yejian.english.ai.GameImagePipeline.Stage.IDLE) {
+                    if(confirmCost) confirm=true else ticket = state.tasks.enqueue(state.game.prep,words,state.game.prefs.value.forceImages,state.game.prefs.value.abstractImages,"预生成")
                 }
             }
         }
@@ -746,7 +757,9 @@ fun LevelMapScreen(state: AppState, listId: String) {
                     SecondaryButton("编辑词单", Modifier.weight(1f)) { state.game.go(GameScreen.Picker("list", listId = l.id)) }
                     SecondaryButton("全部词自由练", Modifier.weight(1f)) { state.game.go(GameScreen.Setup(l.words)) }
                 }
-                ImagePrepPanel(state, l.words, hideWords = state.game.prefs.collectAsState().value.entry == EntryMode.DIRECT)
+                PictureWindow(state,l.id+l.updatedAt,l.levelCount,cur,hide=state.game.prefs.collectAsState().value.entry==EntryMode.DIRECT){ a,b->
+                    (a until a+b).flatMap { Rounds.level(l.words,l.levelSize,it) }
+                }
                 Spacer(Modifier.height(24.dp))
             }
         }
@@ -898,6 +911,14 @@ fun HistoryScreen(state: AppState) {
                     .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(h.title + (if (h.mode == SessionMeta.MODE_CAMPAIGN) " · 第 " + h.level + " 关" else ""), style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if(h.wrongWords.isNotEmpty() && state.game.plans.collectAsState().value.isNotEmpty()) {
+                            var expanded by remember { mutableStateOf(false) }
+                            TextButton({expanded=!expanded}){Text(if(expanded)"收起错词" else "选择错词加入计划")}
+                            if(expanded) h.wrongWords.distinct().forEach { word->
+                                Text(word)
+                                AddHardWord(state,GameWord(word,""))
+                            }
+                        }
                         Caption(fmt.format(java.util.Date(h.at)) + " · 正确率 " + (h.accuracy * 100).toInt() + "% · " + fmtDuration(h.durationMs) + (if (h.wrongWords.isNotEmpty()) " · 错 " + h.wrongWords.size else ""))
                     }
                     Column(horizontalAlignment = Alignment.End) {

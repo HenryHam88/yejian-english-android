@@ -308,7 +308,9 @@ fun BankDetail(state: AppState, bank: WordBank, tick: Int, onBack: () -> Unit) {
             if (i > 0) GroupDivider()
             Row(Modifier.fillMaxWidth().clickable { sel = if (k in sel) sel - k else sel + k }.heightIn(min = 56.dp).padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(k in sel, { sel = if (k in sel) sel - k else sel + k }, colors = yCheckboxColors())
-                Column(Modifier.weight(1f)) { Text(e.headword + "  " + e.pos, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = c.text)
+                Column(Modifier.weight(1f)) {
+                    app.yejian.english.ui.game.AddHardWord(state,app.yejian.english.domain.game.GameWord(e.headword,e.zh,e.pos,e.example))
+                    Text(e.headword + "  " + e.pos, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = c.text)
                     Caption(e.zh + " · " + when (state.learnState(e.point)) { LearnState.NOT_IN_CARDS -> "未制卡"; LearnState.NEW -> "新卡"; LearnState.LEARNING -> "学习中"; LearnState.MASTERED -> "已掌握" } + (if (e.aiFilled.isNotEmpty()) " · AI 补全" else "") + (if (e.needsReview.isNotEmpty()) " · 待核对" else "")) }
             }
         }

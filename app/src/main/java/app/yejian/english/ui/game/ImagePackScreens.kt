@@ -555,6 +555,7 @@ fun ImageActionSheet(state: AppState, im: CachedImage, onDismiss: () -> Unit, on
                 }
             }
             Spacer(Modifier.height(14.dp))
+            AddHardWord(state,GameWord(im.word,im.zh,im.pos,im.example))
             SecondaryButton("从相册选图", Modifier.fillMaxWidth(), enabled = busy == null, icon = Icons.Default.Add) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
             Spacer(Modifier.height(8.dp))
             SecondaryButton(if (busy?.startsWith("正在生成") == true) busy!! else "重新生成", Modifier.fillMaxWidth(), enabled = busy == null, icon = Icons.Default.Refresh) {

@@ -873,4 +873,35 @@ data: [DONE]
         settle(700)
         assertTrue(state().study.threads.isEmpty())
     }
+    @Test fun longPlanPreviewAndScopedPin() {
+        val s=state()
+        val batch=words.mapIndexed { i,w->PlanWord(w,i+1,"测试",1) }
+        s.game.savePlan(StudyPlan("a","我的四级计划",rules=PlanRules(size=3)).append(batch))
+        s.game.savePlan(StudyPlan("b","独立计划").append(batch))
+        render(false){PlanScreen(s,"a")}
+        save("review26-plan.png")
+        rule.onNodeWithText("继续第 1 关").performScrollTo().performClick()
+        settle()
+        rule.onAllNodesWithText("加入难词本").onFirst().performClick()
+        settle()
+        assertEquals(1,s.game.plans.value.getValue("a").hardKeys().size)
+        assertTrue(s.game.plans.value.getValue("b").hardKeys().isEmpty())
+        rule.onNodeWithText("开始第 1 关").performClick()
+        settle()
+        assertEquals("a",s.game.playing.value?.meta?.listId)
+        assertEquals(3,s.game.playing.value?.words?.size)
+        assertEquals(0,s.game.images.requests.get())
+    }
+    @Test fun darkPlanPictureWindowClampsToLastLevel() {
+        val s=state()
+        render(true) { Column { PictureWindow(s,"scope",2,1){ start,n->
+            assertEquals(1,start);assertEquals(1,n)
+            words.take(3)
+        } } }
+        rule.onNodeWithText("分关配图 · 从第 2 关开始").performClick()
+        settle()
+        rule.onNodeWithText("第 2～2 关",substring=true).assertExists()
+        save("review26-plan-images.png")
+        assertEquals(0,s.game.images.requests.get())
+    }
 }

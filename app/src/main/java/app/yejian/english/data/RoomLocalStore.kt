@@ -59,6 +59,11 @@ class RoomLocalStore(private val db: YejianDb, private val dataDir: File) : Loca
 
     override fun validate(p: BackupPayload) {
         val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        p.game.filter { it.startsWith("game:plan:") }.forEach { row->
+            val plan=requireNotNull(app.yejian.english.domain.game.PlanCodec.decode(row.substringAfter('\u0000')))
+            require(row.substringBefore('\u0000')=="game:plan:"+plan.id)
+            require(plan.rules.daily>0 && plan.rules.size in 3..50 && plan.levels.all { level->level.all { it in plan.words } })
+        }
         p.articles.forEach { json.decodeFromString(app.yejian.english.domain.article.Article.serializer(), it) }
         p.events.forEach { json.decodeFromString(app.yejian.english.domain.events.LearningEvent.serializer(), it) }
         p.cards.forEach {

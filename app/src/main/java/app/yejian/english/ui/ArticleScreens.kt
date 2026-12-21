@@ -262,6 +262,7 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
     var picked by remember(p.requestId) { mutableStateOf<String?>(null) }
     Column(Modifier.padding(horizontal = 22.dp, vertical = 10.dp).verticalScroll(rememberScrollState())) {
         val e = p.local.entry
+        app.yejian.english.ui.game.AddHardWord(state, app.yejian.english.domain.game.GameWord(e?.headword ?: p.local.surface,e?.senses?.firstOrNull()?.zh.orEmpty()))
         val known = remember(p.requestId, state.cardsVersion.collectAsState().value) {
             state.book.cards.values.filter { !it.excluded && it.isDemo == article.isDemo && it.point.headword.equals(e?.headword ?: p.local.surface, true) }
         }

@@ -237,7 +237,7 @@ internal fun LevelPreview(state: AppState, screen: GameScreen.Preview) {
     var study by remember { mutableIntStateOf(-1) }
     var confirm by remember { mutableStateOf(false) }
     val prep by state.game.prep.state.collectAsState()
-    val mastered = words.count { state.game.spell.isMastered(it.key) }
+    val mastered = words.count { state.game.localSpell(list.id).isMastered(it.key) }
     val missing = words.filter { it.key !in images }
     fun start() {
         state.game.go(GameScreen.Map(list.id))
@@ -262,8 +262,9 @@ internal fun LevelPreview(state: AppState, screen: GameScreen.Preview) {
                     Caption("点单词预习，点图片更换配图。", Modifier.padding(top = 8.dp))
                 }
                 itemsIndexed(words) { j, w ->
-                    WordLine(state, w, images[w.key], if (state.game.spell.isMastered(w.key)) "已掌握" else "待练习",
+                    WordLine(state, w, images[w.key], if (state.game.localSpell(list.id).isMastered(w.key)) "已掌握" else "待练习",
                         false, "", { picture = it }) { study = j }
+                    AddHardWord(state,w)
                 }
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -283,6 +284,7 @@ internal fun LevelPreview(state: AppState, screen: GameScreen.Preview) {
 internal fun CampaignResults(state: AppState, req: PlayRequest, r: GameResult, exit: () -> Unit) {
     val c = LocalYejian.current
     val meta = req.meta
+    val plan=state.game.plans.collectAsState().value[meta.listId]
     val list = state.game.list(meta.listId)
     val i = meta.levelIndex
     val practice = meta.mode == SessionMeta.MODE_WRONG
@@ -315,11 +317,15 @@ internal fun CampaignResults(state: AppState, req: PlayRequest, r: GameResult, e
             SessionMeta(SessionMeta.MODE_WRONG, "错词练习", meta.listId, i, System.currentTimeMillis()))
     }
     fun mainAction() {
-        if (list == null) state.game.playing.value = req.copy(nonce = System.nanoTime(), resume = null)
+        if(plan!=null && meta.mode=="plan" && win) {
+            exit()
+            state.game.go(GameScreen.Plans(plan.id))
+        }
+        else if (list == null) state.game.playing.value = req.copy(nonce = System.nanoTime(), resume = null)
         else if (next) enterLevel(state, list, i + 1)
         else startCampaignLevel(state, list, i)
     }
-    val primary = when { next -> "下一关"; list == null -> "再练一遍"; practice -> "回原关挑战"; win -> "再玩一次"; else -> "再次挑战" }
+    val primary = when { plan!=null && win && meta.mode=="plan" -> "继续计划"; next -> "下一关"; list == null -> "再练一遍"; practice -> "回原关挑战"; win -> "再玩一次"; else -> "再次挑战" }
     Box(Modifier.fillMaxSize().background(c.bg).safeDrawingPadding().padding(horizontal = 20.dp)) {
         if (study >= 0) StudyCards(state, shown, study, images, { picture = it }, { study = -1 },
             if (tab == 1) "只练错词" else primary) { if (tab == 1) train() else mainAction() }
@@ -327,7 +333,7 @@ internal fun CampaignResults(state: AppState, req: PlayRequest, r: GameResult, e
             LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 12.dp)) {
                 item {
-                    Caption(if (practice) "错词练习 · 不计闯关星级" else "${list?.name ?: meta.title} · 第 ${i + 1} 关")
+                    Caption(if(plan!=null) meta.title else if (practice) "错词练习 · 不计闯关星级" else "${list?.name ?: meta.title} · 第 ${i + 1} 关")
                     Text(heading, fontSize = 28.sp, color = c.text, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 6.dp))
                     if (!practice && !quit) {
                         val stars = remember(r) { List(3) { androidx.compose.animation.core.Animatable(0f) } }
@@ -361,7 +367,7 @@ internal fun CampaignResults(state: AppState, req: PlayRequest, r: GameResult, e
                     val bad = outcome?.wrong ?: 0
                     val missed = bad - (typed?.count ?: 0)
                     val label = when {
-                        bad > 0 -> "错 $bad 次 · 累计 ${state.game.spell.get(w.key)?.wrong ?: bad} 次"
+                        bad > 0 -> "错 $bad 次 · 累计 ${plan?.stat(w.answer)?.wrong ?: list?.let { state.game.localSpell(it.id).get(w.key)?.wrong } ?: bad} 次"
                         w.key in r.timedOut -> "时间到，未完成"
                         outcome == null -> "未作答"
                         else -> "正确 ${outcome.correct} 次"
@@ -370,6 +376,8 @@ internal fun CampaignResults(state: AppState, req: PlayRequest, r: GameResult, e
                         "输入 ${it.typed} · " + (spellingReason(it.typed, w.answer) ?: "请核对拼写")
                     }, if (missed > 0) "漏接 $missed 次" else null).joinToString(" · ")
                     WordLine(state, w, images[w.key], label, bad > 0, detail, { picture = it }) { study = j }
+                    if(plan!=null) PlanPin(state,plan,w.answer)
+                    else AddHardWord(state,w)
                 }
                 if (wrong.isNotEmpty()) item {
                     SecondaryButton(added?.let { "已加入全部空间的闪卡（$it 张）" } ?: "错词加入闪卡", Modifier.fillMaxWidth(), enabled = added == null) {

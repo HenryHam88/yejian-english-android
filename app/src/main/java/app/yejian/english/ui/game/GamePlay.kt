@@ -112,7 +112,7 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
         var noticeItems: List<DepictVerdict> = emptyList()
         val s = req.resume?.settings ?: req.settings
         words = withContext(Dispatchers.Default) { state.fillGameMeanings(words) }
-        if (s.imagePct > 0 && state.gameImageConfigured()) {
+        if (req.meta.listId !in state.game.plans.value.keys && s.imagePct > 0 && state.gameImageConfigured()) {
             val force = state.game.prefs.value.forceImages
             val prep = state.tasks.enqueue(state.game.prep,words,force,state.game.prefs.value.abstractImages,"游戏开局")
             imageTicket = prep
@@ -143,7 +143,7 @@ fun GamePlayRoute(state: AppState, req: PlayRequest, onExit: () -> Unit) {
         "play" -> engine?.let { e ->
             GamePlayScreen(state, e, bitmaps, req.meta, autoRun = true, onFinished = { r -> result = r; state.game.recordResult(req.meta, r); phase = "result" },
                 onQuitSave = { state.game.saveSession(e.snapshot(req.meta)); onExit() },
-                onRestart = { state.game.clearSession(); state.game.playing.value = req.copy(resume = null, words = words, settings = req.resume?.settings ?: req.settings, nonce = System.nanoTime()) })
+                onRestart = { state.game.plans.value[req.meta.listId]?.let { state.game.clearPlanSession(it.id) } ?: state.game.clearSession(); state.game.playing.value = req.copy(resume = null, words = words, settings = req.resume?.settings ?: req.settings, nonce = System.nanoTime()) })
         }
         else -> result?.let { r -> GameResultsScreen(state, req.copy(words = words), r, onExit) }
     }
@@ -280,7 +280,7 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
             // 顶栏
             Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconActionButton(Icons.AutoMirrored.Filled.ArrowBack, "暂停") { pause() }
-                val title = if (meta.mode == SessionMeta.MODE_CAMPAIGN) meta.title + " · 第 " + (meta.levelIndex + 1) + " 关" else meta.title + " · 第 " + level + " 关"
+                val title = if(meta.mode=="plan") meta.title else if (meta.mode == SessionMeta.MODE_CAMPAIGN) meta.title + " · 第 " + (meta.levelIndex + 1) + " 关" else meta.title + " · 第 " + level + " 关"
                 Text(title, Modifier.weight(1f).clip(RoundedCornerShape(999.dp)).background(c.surface.copy(alpha = 0.85f))
                     .border(1.dp, c.line.copy(alpha = 0.7f), RoundedCornerShape(999.dp)).padding(horizontal = 14.dp, vertical = 7.dp),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, color = c.text)

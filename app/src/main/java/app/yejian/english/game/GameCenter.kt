@@ -35,6 +35,7 @@ sealed interface GameScreen {
     data class Setup(val words: List<GameWord>) : GameScreen
     data class Map(val listId: String) : GameScreen
     data class Preview(val listId: String, val index: Int) : GameScreen
+    data class Plans(val id:String?=null) : GameScreen
     data object Lists : GameScreen
     data object Gallery : GameScreen
     data object History : GameScreen
@@ -137,8 +138,34 @@ class GameCenter(
 
     /** preload 完成后为 true（之前的改动会被存储里的数据覆盖，界面在这之前只读）。 */
     val loaded = MutableStateFlow(false)
+    val plans=MutableStateFlow<Map<String,StudyPlan>>(emptyMap())
+    val planSessions=MutableStateFlow<Map<String,GameSnapshot>>(emptyMap())
+    private val perList=mutableMapOf<String,SpellBook>()
+    fun localSpell(id:String)=perList.getOrPut(id){SpellBook(prefs.value.masterStreak)}
+    fun savePlan(p:StudyPlan) {
+        plans.value=plans.value+(p.id to p)
+        synchronized(pending) {
+            queuedPlans[p.id]=p
+            write("game:plan:"+p.id,"pending")
+        }
+    }
+    fun dropPlan(id:String) {
+        plans.value=plans.value-id
+        clearPlanSession(id)
+        synchronized(pending) { queuedPlans.remove(id);write("game:plan:"+id,"") }
+    }
+    fun clearPlanSession(id:String){
+        planSessions.value=planSessions.value-id
+        write("game:paused:"+id,"")
+    }
     fun preload(kv: Map<String, String>) {
         prefs.value = GameKv.decPrefs(kv[GameKv.PREFS]); spell.masterStreak = prefs.value.masterStreak
+        plans.value=kv.filterKeys { it.startsWith("game:plan:") }.values.mapNotNull { PlanCodec.decode(it) }.associateBy { it.id }
+        planSessions.value=kv.filterKeys { it.startsWith("game:paused:") }.values.mapNotNull { GameKv.decSession(it) }.mapNotNull { snap->
+            snap.meta.listId?.takeIf { it in plans.value }?.let { it to snap }
+        }.toMap()
+        perList.clear()
+        kv.filterKeys { it.startsWith("game:local:") }.forEach { (k,v)->localSpell(k.removePrefix("game:local:")).load(v) }
         lists.value = kv.filterKeys { it.startsWith(GameKv.LIST) }.values.filter { it.isNotBlank() }.mapNotNull { GameKv.decList(it) }.sortedByDescending { it.updatedAt }
         progress.value = kv.filterKeys { it.startsWith(GameKv.PROG) }.values.filter { it.isNotBlank() }.mapNotNull { GameKv.decProg(it) }.associateBy { it.listId }
         history.value = GameKv.decHist(kv[GameKv.HIST])
@@ -156,6 +183,7 @@ class GameCenter(
     }
 
     // ———— 合并批写 ————
+    private val queuedPlans=mutableMapOf<String,StudyPlan>()
     private val pending = LinkedHashMap<String, String>()
     private var flushJob: Job? = null
     private val flushLock = kotlinx.coroutines.sync.Mutex()
@@ -173,8 +201,16 @@ class GameCenter(
     suspend fun flushNow() = flushLock.withLock {
         val batch = synchronized(pending) { LinkedHashMap(pending) }
         for ((k, v) in batch) {
-            put(k, v)
-            synchronized(pending) { if (pending[k] == v) pending.remove(k) }
+            val pid=k.removePrefix("game:plan:")
+            val plan=synchronized(pending){ queuedPlans[pid] }
+            if(k.startsWith("game:plan:") && v=="pending" && plan==null) continue
+            put(k,if(plan!=null) PlanCodec.encode(plan) else v)
+            synchronized(pending) {
+                if(pending[k]==v && queuedPlans[pid]===plan) {
+                    pending.remove(k)
+                    queuedPlans.remove(pid)
+                }
+            }
         }
         writeFailed.value = false
     }
@@ -222,11 +258,12 @@ class GameCenter(
         progress.value = progress.value - id
         if (session.value?.meta?.listId == id) clearSession()
         write(GameKv.LIST + id, "")
+        perList.remove(id);write("game:local:"+id,"")
         write(GameKv.PROG + id, "")
     }
     fun list(id: String?): SavedList? = id?.let { i -> lists.value.firstOrNull { it.id == i } }
     fun progressOf(id: String): ListProgress = progress.value[id] ?: ListProgress(id)
-    fun masteredIn(l: SavedList): Int = spell.masteredCount(l.words)
+    fun masteredIn(l: SavedList): Int = localSpell(l.id).masteredCount(l.words)
 
     // ———— 一局结束 ————
     /** 记结果：历史 + 每个词的拼写记录 + 闯关星星 / 最高分；清掉暂停存档。全部合并批写。 */
@@ -234,6 +271,19 @@ class GameCenter(
         val h = HistoryEntry("h" + now.toString(36) + UUID.randomUUID().toString().take(4), now, meta.mode, meta.title, r.score, r.accuracy, r.durationMs, r.stars, r.cleared,
             r.correct, r.missed, r.wrongWords.map { it.word }, if (meta.mode == SessionMeta.MODE_CAMPAIGN) meta.levelIndex + 1 else r.level)
         history.value = (history.value + h).takeLast(GameKv.HISTORY_CAP); write(GameKv.HIST, GameKv.encHist(history.value))
+        val pid=meta.listId
+        val plan=plans.value[pid]
+        if(plan!=null) {
+            savePlan(plan.record(if(meta.mode=="plan") meta.levelIndex else -1,r,now))
+            clearPlanSession(plan.id)
+            return h
+        }
+        if(pid!=null && list(pid)!=null && r.perWord.isNotEmpty()) {
+            val local=localSpell(pid)
+            local.masterStreak=prefs.value.masterStreak
+            local.apply(r.perWord,now)
+            write("game:local:"+pid,local.encode())
+        }
         if (r.perWord.isNotEmpty()) { spell.apply(r.perWord, now); spellVersion.value++; write(GameKv.SPELL, spell.encode()) }
         if (meta.mode == SessionMeta.MODE_CAMPAIGN && meta.listId != null) {
             val p = progressOf(meta.listId).record(meta.levelIndex, r); progress.value = progress.value + (meta.listId to p); write(GameKv.PROG + meta.listId, GameKv.encProg(p))
@@ -244,7 +294,14 @@ class GameCenter(
     }
 
     // ———— 暂停存档 ————
-    fun saveSession(s: GameSnapshot) { session.value = s; write(GameKv.SESSION, GameKv.encSession(s)) }
+    fun saveSession(s: GameSnapshot) {
+        val pid=s.meta.listId
+        if(pid!=null && pid in plans.value) {
+            planSessions.value=planSessions.value+(pid to s)
+            write("game:paused:"+pid,GameKv.encSession(s))
+            return
+        }
+        session.value = s; write(GameKv.SESSION, GameKv.encSession(s)) }
     fun clearSession() { if (session.value != null || synchronized(pending) { GameKv.SESSION in pending }) { session.value = null; write(GameKv.SESSION, "") } }
 
     // ———— 出图检测缓存 ————
