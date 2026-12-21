@@ -16,16 +16,16 @@ android {
         manifestPlaceholders["yejianLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 36
-        versionCode = 30
-        versionName = "1.0.30"
+        versionCode = 31
+        versionName = "1.0.31"
     }
 
     val wordDrawPreview = providers.gradleProperty("wordDrawPreview").orNull == "true"
     buildTypes {
         if (providers.gradleProperty("levelReviewPreview").orNull == "true") {
             getByName("debug") {
-                applicationIdSuffix = ".planpreview30multi"
-                manifestPlaceholders["yejianLabel"] = "页间·多词库体验"
+                applicationIdSuffix = ".planpreview31stats"
+                manifestPlaceholders["yejianLabel"] = "页间·学习统计体验"
                 versionNameSuffix = "-plan-preview"
             }
         }

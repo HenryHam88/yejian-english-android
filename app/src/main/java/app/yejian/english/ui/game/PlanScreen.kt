@@ -119,7 +119,12 @@ import kotlinx.coroutines.withContext
         }
         return
     }
-    val now=System.currentTimeMillis()
+    val now by produceState(System.currentTimeMillis(),page,p) {
+        while(true){
+            value=System.currentTimeMillis()
+            kotlinx.coroutines.delay(60000L-value%60000L)
+        }
+    }
     val today=planDay(now)
     val current=p.current()
     val rules=p.rules
@@ -144,23 +149,21 @@ import kotlinx.coroutines.withContext
     val overlay=remember(id,page){ImportOverlay()}
     GameSubPage(if(page=="概览") p.name else page,{if(page=="概览")home() else if(!overlay.close()) page="概览"}) {
         when(page) {
+            "学习数据中心"->PlanDashboard(p,now)
             "导入单词"->PlanImport(s,p,overlay){save(it);page="概览"}
             "计划设置"->PlanSettings(p,{save(it);page="概览"},{s.game.dropPlan(p.id);home()})
             "难词本","全部单词","关前预习"->PlanWords(s,p,page,index,{launch(index,p.keys(index,now),"第 ${index+1} 关")},{keys->launch(-1,keys,"专项练习")})
             "关卡地图"->PlanMap(p,{enter(it)},{index=it;page="关前预习"})
             else->Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 val d=p.days[today] ?: PlanDay()
-                val due=p.due(now)
-                val hard=p.hardKeys()
-                val passed=p.progress.stars.values.count { it>0 }
-                val stage=rules.every>0 && current>0 && current/rules.every>p.lastStage/rules.every
-                val stageKeys=(due+hard+p.levels.take(current).takeLast(rules.every.coerceAtLeast(1)).flatten()).distinct().take(20)
+                val passed=p.clearedOrder().size
                 YCard(Modifier.fillMaxWidth(),emphasized=true) {
                     Text("已通过 $passed / ${p.levels.size} 关",style=MaterialTheme.typography.headlineSmall)
                     LinearProgressIndicator(progress={passed.toFloat()/p.levels.size.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth().padding(vertical=10.dp))
                     Caption("今日新关 ${d.passed}/${rules.daily} · 新词 ${d.fresh}/${rules.newGoal}")
                     Caption("共 ${p.words.size} 词 · 未学 ${p.fresh()} · 掌握 ${p.stats.values.count { it.mastered }}")
-                    Caption("待复习 ${due.size} · 难词 ${hard.size} · ${p.progress.totalStars} 星")
+                    Caption(d.goalText(rules.daily)+" · ${p.progress.totalStars} 星")
+                    TextButton({page="学习数据中心"}){Text("学习数据中心 ›")}
                 }
                 if(paused!=null) {
                     Caption("有一局已暂停，请继续或放弃后再开新局。")
@@ -169,17 +172,15 @@ import kotlinx.coroutines.withContext
                     }
                     TextButton({s.game.clearPlanSession(p.id)}){Text("放弃暂停的对局")}
                 } else {
-                    if(stage && stageKeys.isNotEmpty()) PrimaryButton("阶段复习 · ${stageKeys.size} 词",Modifier.fillMaxWidth()){launch(-2,stageKeys,"阶段复习")}
                     if(current<p.levels.size) PrimaryButton("继续第 ${current+1} 关",Modifier.fillMaxWidth()){enter(current)}
                     else if(current>0) Caption("已完成全部关卡。可以追加单词，或继续复习。")
-                    if(due.isNotEmpty()) SecondaryButton("复习到期词 · 本次 ${minOf(30,due.size)} 个",Modifier.fillMaxWidth()){launch(-1,due.take(30),"到期复习")}
                 }
+                PracticeGrid(p,now,paused!=null,{page=it}){i,keys,title->launch(i,keys,title)}
                 listOf("导入单词" to "计划设置","关卡地图" to "难词本").forEach { pair->
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         listOf(pair.first,pair.second).forEach { v->SecondaryButton(v,Modifier.weight(1f)){page=v} }
                     }
                 }
-                SecondaryButton("全部单词 · 手动编排",Modifier.fillMaxWidth()){page="全部单词"}
                 if(p.words.isEmpty()) Caption("建议先调整每关词数和排列方式，再按序号导入。导入不会请求生图。")
                 PictureWindow(s,p.id,p.levels.size,current,rules.pictures,rules.entry==EntryMode.DIRECT){a,b->p.window(a,b,now)}
                 if(p.specials.isNotEmpty()) Text("我的专项关",style=MaterialTheme.typography.titleMedium)
@@ -189,25 +190,8 @@ import kotlinx.coroutines.withContext
                         TextButton({save(p.copy(specials=p.specials-name))}){Text("移除专项关")}
                     }
                 }
-                Statistics(p,today)
             }
         }
-    }
-}
-
-@Composable private fun Statistics(p:StudyPlan,today:Long){
-    val days=p.days
-    val last=if(today in days) today else today-1
-    val streak=generateSequence(last){ it-1 }.takeWhile { it in days }.count()
-    val remaining=p.levels.size-p.progress.stars.values.count { it>0 }
-    Text("学习统计",style=MaterialTheme.typography.titleLarge)
-    Caption("学习 ${days.size} 天 · 连续 $streak 天 · 对局 ${days.values.sumOf { it.attempts }} 次")
-    Caption("已接触 ${p.words.size-p.fresh()} · 攻克难词 ${p.stats.values.count { it.mastered && it.wrong>0 }}")
-    if(remaining>0) Caption("按每日 ${p.rules.daily} 关，预计 ${java.time.LocalDate.ofEpochDay(today+(remaining-1)/p.rules.daily)} 完成首轮")
-    val week=days.filterKeys { it in today-6..today }.values
-    Caption("近七天 · 新词 ${week.sumOf { it.fresh }} · 新关 ${week.sumOf { it.passed }}")
-    days.toSortedMap(reverseOrder()).entries.take(7).forEach { (k,d)->
-        Caption("${java.time.LocalDate.ofEpochDay(k)}　${d.attempts} 局　正确率 ${100*d.good/(d.good+d.bad).coerceAtLeast(1)}%")
     }
 }
 

@@ -991,4 +991,57 @@ data: [DONE]
         assertEquals("internationalization",result.levels.first().last())
         assertEquals(2,result.words.getValue("cat").origins.size)
     }
+    @Test fun planDashboardRepeatNavigationAndStage(){
+        val s=state()
+        val now=System.currentTimeMillis()
+        var p=StudyPlan("stats","长期英语").append((1..180).map { PlanWord(GameWord("word$it","词$it"),it,"词库",2) })
+        repeat(12){i->
+            val outcomes=p.levels[i].map { WordOutcome(it,it,1,0) }
+            p=p.record(i,GameResult(100,10,0,0,1f,75000L,3,true,"CLEARED",10,1,emptyList(),outcomes),now)
+        }
+        s.game.savePlan(p)
+        render(true){PlanScreen(s,p.id)}
+        settle()
+        rule.onNodeWithText("继续第 13 关").assertExists()
+        rule.onNodeWithText("待练 2 轮").assertExists()
+        save("review26-stats-home.png")
+        rule.onNodeWithText("学习数据中心 ›").performClick()
+        settle()
+        rule.onNodeWithText("新关目标 400%",substring=true).assertExists()
+        save("review26-stats-detail.png")
+        rule.onNodeWithText("近 30 天").performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("基础难度掌握率").performScrollTo()
+        settle()
+        save("review26-stats-grades.png")
+        rule.onNodeWithContentDescription("返回").performClick()
+        settle()
+        rule.onNodeWithText("阶段复习").performScrollTo().performClick()
+        settle()
+        assertEquals(-2,s.game.playing.value?.meta?.levelIndex)
+        assertEquals(20,s.game.playing.value?.words?.size)
+    }
+    @Test fun newPlanEmptyHintsAndWrongPractice(){
+        val s=state()
+        val p=StudyPlan("begin","从零开始").append(words.mapIndexed { i,w-> PlanWord(w,i+1,"词单",2) })
+        s.game.savePlan(p)
+        render(false){PlanScreen(s,p.id)}
+        settle()
+        rule.onNodeWithText("到期复习").performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("暂时没有到期词",substring=true).assertExists()
+        rule.onNodeWithText("阶段复习").performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("每首次通过",substring=true).assertExists()
+        val w=words.first()
+        rule.runOnIdle {
+            s.game.recordResult(SessionMeta("plan","第 1 关",p.id,0,System.currentTimeMillis()),
+                GameResult(0,0,1,0,0f,4000L,0,false,"FAILED",0,1,listOf(w),listOf(WordOutcome(w.key,w.word,0,1))))
+        }
+        settle()
+        rule.onNodeWithText("错词重练").performScrollTo().performClick()
+        settle()
+        assertEquals(listOf(w.word),s.game.playing.value?.words?.map { it.word })
+        assertEquals(-1,s.game.playing.value?.meta?.levelIndex)
+    }
 }

@@ -45,7 +45,10 @@ fun planIndices(text:String,count:Int):Set<Int>? {
     }
 }
 fun planDay(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
-@Serializable data class PlanDay(val attempts:Int=0,val passed:Int=0,val fresh:Int=0,val good:Int=0,val bad:Int=0)
+@Serializable data class PlanDay(val attempts:Int=0,val passed:Int=0,val fresh:Int=0,val good:Int=0,val bad:Int=0,
+    val activeMs:Long=0, val tracked:Int=0,
+    val reviewed:Set<String> = emptySet(), val reinforced:Set<String> = emptySet(),
+    val stages:Int=0)
 
 @Serializable data class StudyPlan(
     val id:String,val name:String,val rules:PlanRules=PlanRules(),
@@ -53,7 +56,8 @@ fun planDay(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toL
     val frozen:Map<Int,List<String>> = emptyMap(),val extras:Map<Int,List<String>> = emptyMap(),
     val stats:Map<String,PlanStat> = emptyMap(),val progress:ListProgress=ListProgress(id),
     val days:Map<Long,PlanDay> = emptyMap(),val lastStage:Int=0,
-    val specials:Map<String,List<String>> = emptyMap()
+    val specials:Map<String,List<String>> = emptyMap(),
+    val firstPassOrder:List<Int> = emptyList()
 ) {
     fun stat(k:String)=stats[k] ?: PlanStat()
     fun hard(k:String)=stat(k).let { it.pin || (it.overrideHard ?: (rules.automatic && it.trouble)) }
@@ -114,20 +118,31 @@ fun planDay(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toL
     fun start(i:Int,now:Long)=copy(frozen=frozen+(i to keys(i,now)))
     fun record(i:Int,r:GameResult,now:Long):StudyPlan {
         val updated=stats.toMutableMap()
+        // One occurrence per spelling per settled round. Repeat answers still affect accuracy.
+        val touched=mutableSetOf<String>()
+        val reviews=mutableSetOf<String>()
+        val hardWords=mutableSetOf<String>()
         var added=0
         for(o in r.perWord) {
             val k=GameText.norm(o.word)
-            if(k !in words || o.correct+o.wrong==0) continue
+            if(k !in words || o.correct+o.wrong==0 || !touched.add(k)) continue
             val prev=stat(k)
-            if(prev.last==0L) added++
+            if(prev.last==0L) added++ else reviews.add(k)
+            if(hard(k)) hardWords.add(k)
             updated[k]=prev.result(o,rules,now,(o.wrong-(r.mistakes[o.key]?.count ?: 0)).coerceAtLeast(0))
         }
         val day=planDay(now)
         val d=days[day] ?: PlanDay()
         val pass=if(i in levels.indices && r.cleared && r.stars>0 && (progress.stars[i] ?: 0)==0) 1 else 0
+        val stage=if(i == -2 && r.cleared && r.stars>0) nextStageEnd() else null
+        val summary=d.copy(attempts=d.attempts+1,passed=d.passed+pass,fresh=d.fresh+added,
+            good=d.good+r.correct,bad=d.bad+r.missed+r.wrongSubmits,
+            tracked=d.tracked+1,activeMs=d.activeMs+r.durationMs.coerceAtLeast(0L),
+            reviewed=d.reviewed+reviews,reinforced=d.reinforced+hardWords,
+            stages=d.stages+if(stage!=null) 1 else 0)
         return copy(stats=updated,progress=if(i in levels.indices) progress.record(i,r) else progress,
-            lastStage=if(i== -2 && r.cleared && r.stars>0) current() else lastStage,
-            days=days+(day to PlanDay(d.attempts+1,d.passed+pass,d.fresh+added,d.good+r.correct,d.bad+r.missed+r.wrongSubmits)))
+            firstPassOrder=if(pass==1) clearedOrder()+i else firstPassOrder,
+            lastStage=stage ?: lastStage,days=days+(day to summary))
     }
 }
 
