@@ -1,7 +1,7 @@
 name: Smart APK install check
 on:
   push:
-    branches: [feature/yejian-1.0.32]
+    branches: [feature/yejian-1.0.33]
     paths: ['.github/workflows/smart-device.yml']
 permissions:
   contents: read
@@ -14,13 +14,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50780497451
+          run-id: 50815879181
           name: yejian-level-review-debug
           path: baseline
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50815879181
+          run-id: 50831555762
           name: yejian-level-review-debug
           path: candidate
       - uses: actions/setup-java@v4
@@ -32,7 +32,7 @@ jobs:
           packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools emulator system-images;android-33;google_apis;x86_64'
       - name: Verify both original APKs
         run: |
-          echo "6275317d72a6455b78c350cf9f8c6e8773d3a9a9f238fc9c8cb45c7836e78d50  candidate/app-debug.apk" | sha256sum -c -
+          echo "71546da642fe4ad2c847fb1fddcb127bc1b0a9d0ffc0a3e3eb1acfb0c5070b08  candidate/app-debug.apk" | sha256sum -c -
           for p in baseline candidate; do
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$p/app-debug.apk"
           done
@@ -57,7 +57,7 @@ jobs:
           mkdir -p evidence
           python3 - <<'PY'
           import subprocess as sp,time,xml.etree.ElementTree as ET,re,glob
-          pkg='app.yejian.english.smartimport32'
+          pkg='app.yejian.english.smartimport33'
           def adb(*args): return sp.check_output(['adb',*args]).decode().strip()
           def shell(*args): return adb('shell',*args)
           def shot(name):
@@ -85,17 +85,24 @@ jobs:
           def back(): shell('input','keyevent','4')
           adb('install','baseline/app-debug.apk')
           adb('install','candidate/app-debug.apk')
-          old='app.yejian.english.planpreview31route'
+          old='app.yejian.english.smartimport32'
           assert 'package:' in shell('pm','path',old)
-          assert 'versionCode=32' in shell('dumpsys','package',pkg)
+          assert 'versionCode=33' in shell('dumpsys','package',pkg)
           launch()
           find('导入第一篇',True)
-          find('AI 智能导入',True)
-          find('选择文件或图片')
+          find('拍照导入')
+          find('从相册选')
+          find('选择文件')
+          find('粘贴文字')
           shot('import')
-          find('设置',True)
-          find('连续图片按一份资料分析')
-          shot('settings')
+          find('更多设置',True)
+          find('使用旧版导入')
+          shot('more')
+          back()
+          find('导入第一篇',True)
+          find('粘贴文字',True)
+          find('英文正文')
+          shot('paste')
           shell('am','force-stop',pkg)
           adb('install','-r','candidate/app-debug.apk')
           launch()
