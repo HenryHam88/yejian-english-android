@@ -85,7 +85,10 @@ class RedrawQueue(private val state:AppState, root:File, private val scope:Corou
                 saving=true
                 try { cmd(); pump() }
                 catch(e:CancellationException){ throw e }
-                catch(_:Exception){ message.value="操作未完成，请检查可用空间和图片状态" }
+                catch(_:Exception){
+                    flow.value=db.copy(paused=true,rows=db.rows.map { if(it.status=="生成中" && it.id !in jobs) it.recovered() else it })
+                    message.value="操作未完成，已暂停。请检查可用空间和图片状态"
+                }
                 finally { saving=false }
                 val list=db.rows
                 withContext(Dispatchers.Main) {
@@ -110,8 +113,8 @@ class RedrawQueue(private val state:AppState, root:File, private val scope:Corou
         message.value="新增 ${db.rows.size-n} 张"+if(db.paused) "，队列已暂停" else ""
     }
     fun pause(value:Boolean)=post { save(db.copy(paused=value)) }
-    fun cancel(ids:Set<String>)=post {
-        val list=db.rows.filter { it.id in ids && !it.ready }
+    fun cancel(ids:Set<String>,waitingOnly:Boolean=false)=post {
+        val list=db.rows.filter { it.id in ids && !it.ready && (!waitingOnly || it.status=="等待中") }
         save(db.copy(rows=db.rows-list.toSet()))
         list.forEach { jobs.remove(it.id)?.cancel() }
         message.value="已取消 ${list.size} 项，已发请求可能计费"
@@ -125,6 +128,7 @@ class RedrawQueue(private val state:AppState, root:File, private val scope:Corou
         save(db.copy(rows=rows))
     }
     fun retry(ids:Set<String>)=post {
+        if(state.restoring.value) return@post
         save(db.copy(rows=db.rows.map { if(it.id in ids && !it.ready && !it.active) it.copy(status="等待中",reason="") else it }))
     }
     private fun pump() {

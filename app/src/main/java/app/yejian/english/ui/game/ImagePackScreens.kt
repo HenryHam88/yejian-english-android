@@ -6,6 +6,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -539,10 +540,18 @@ fun ImageActionSheet(state: AppState, im: CachedImage, onDismiss: () -> Unit, on
             if (alts.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
                 Caption("备选图（点一张去对比，可以换成主图）")
-                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    alts.take(5).forEach { a -> BytesThumb(a.id, 52.dp, onClick = {
+                var remove by remember { mutableStateOf<AltImage?>(null) }
+                remove?.let { alt ->
+                    AlertDialog(onDismissRequest={remove=null}, title={Text("删除这张备选图？")},text={Text("主图不受影响，删除后无法恢复。")},
+                        confirmButton={TextButton({ scope.launch { withContext(Dispatchers.IO){ packs.alts.delete(alt) };packs.changed();remove=null } }){Text("删除")}},
+                        dismissButton={TextButton({remove=null}){Text("返回")}})
+                }
+                Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    alts.forEach { a -> Column { BytesThumb(a.id, 52.dp, onClick = {
                         scope.launch { val d = withContext(Dispatchers.IO) { packs.alts.bytes(a) } ?: return@launch
-                            toCompare(d, GameWord(a.word, a.zh, a.pos), "换成备选图") { packs.alts.delete(a) } } }) { packs.alts.bytes(a) } }
+                            toCompare(d, GameWord(a.word, a.zh, a.pos), "换成备选图") { packs.alts.delete(a) } } }) { packs.alts.bytes(a) }
+                        TextButton({remove=a}){Text("删除")}
+                    } }
                 }
             }
             Spacer(Modifier.height(14.dp))

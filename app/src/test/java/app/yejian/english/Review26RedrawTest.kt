@@ -23,4 +23,18 @@ class Review26RedrawTest {
         assertTrue(f.paused)
         assertEquals(listOf("待核对","等待中"),f.rows.map { it.status })
     }
+    @Test fun failedReplacementPreservesVisibleImage() {
+        val dir=java.nio.file.Files.createTempDirectory("replacement").toFile()
+        try {
+            val cache=app.yejian.english.ai.ImageCache(dir)
+            val w=app.yejian.english.domain.game.GameWord("apple","苹果")
+            val old=cache.putStored(w,byteArrayOf(1,2),10L)
+            val block=java.io.File(dir,cache.file(w.key).name+".part")
+            assertTrue(block.mkdir())
+            assertTrue(runCatching { cache.putStored(w,byteArrayOf(3),20L) }.isFailure)
+            cache.load()
+            assertEquals(old,cache.get(w.key))
+            assertArrayEquals(byteArrayOf(1,2),cache.bytes(w.key))
+        } finally { dir.deleteRecursively() }
+    }
 }

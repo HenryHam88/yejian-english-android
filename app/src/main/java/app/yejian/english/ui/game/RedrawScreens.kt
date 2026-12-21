@@ -69,7 +69,7 @@ import kotlinx.coroutines.withContext
                 Checkbox(again,{again=it});Text("已有 $skip 个词在队列中，仍然追加")
             }
             Caption("预计 $total 次生图请求，提示词处理和重试可能另计费。请选支持生图的模型。")
-            if(p==null || m.isBlank()) Caption("请先在设置 → AI 模型中配置生图服务")
+            if(p==null || m.isBlank()) TextButton({close();s.goAiSettings.value=true}){Text("去设置生图模型")}
             PrimaryButton("加入重画队列",Modifier.fillMaxWidth(),enabled=available && total>0 && p!=null && m.isNotBlank()) {
                 if(p!=null) {
                     q.add(images,DrawConfig(p.id,m,p.baseUrl,styles.getOrNull(style-1)?.text ?: ImagePrompt.template(),extra),count,again)
@@ -145,7 +145,7 @@ import kotlinx.coroutines.withContext
                     }
                 }
                 items(ordered,key={it.id}) { r->
-                    val pos=waiting.indexOf(r)
+                    val pos=if(r.status=="等待中") waiting.indexOf(r) else -1
                     Column(Modifier.fillMaxWidth().then(if(pos<0) Modifier else Modifier.pointerInput(waiting){
                         var dy=0f
                         detectDragGesturesAfterLongPress(onDragStart={dy=0f},onDragEnd={
@@ -178,7 +178,7 @@ import kotlinx.coroutines.withContext
                 val ids=rows.map { it.id }.toSet()
                 when(a){
                     "重试"->q.retry(ids)
-                    "取消等待"->q.cancel(rows.filter { it.status=="等待中" }.map { it.id }.toSet())
+                    "取消等待"->q.cancel(ids,waitingOnly=true)
                     "追加重画"->rows.forEach { q.add(listOf(it.image),it.config,1,true) }
                     else->q.decide(rows,a)
                 }
