@@ -15,7 +15,7 @@ class RoomLocalStore(private val db: YejianDb, private val dataDir: File) : Loca
     override fun isEmpty() = dao.articlesSync().none { !it.isDemo } && dao.cardsSync().isEmpty()
     override fun snapshot(): BackupPayload = db.runInTransaction(java.util.concurrent.Callable {
         val savedCards = dao.cardsSync()
-        val kv = dao.kvSync().associate { it.k to it.v }
+        val kv = PlanStorage.join(dao.kvSync())
         BackupPayload(
             articles = dao.articlesSync().map { it.json },
             spaces = dao.spacesSync().map { kotlinx.serialization.json.Json.encodeToString(app.yejian.english.domain.space.Space.serializer(), Space(it.id, it.name, it.description, it.sortOrder, it.createdAt, it.updatedAt, it.isDefault, it.isPinned)) },
@@ -85,6 +85,6 @@ class RoomLocalStore(private val db: YejianDb, private val dataDir: File) : Loca
         dao.insertDrafts(p.drafts.map { (k, v) -> DraftEntity(k, v.drop(1), v.startsWith("1")) })
         dao.insertEvents(p.events.map { j -> val e = json.decodeFromString(app.yejian.english.domain.events.LearningEvent.serializer(), j); EventEntity(e.eventId, j, e.isDemo, e.epochMillis) })
         val kv = p.prefs + p.readingPositions + (p.banks + p.strategies + p.templates + p.game.filter { it.startsWith(app.yejian.english.domain.game.GameKv.PREFIX) }).associate { it.substringBefore("\u0000") to it.substringAfter("\u0000") }
-        dao.insertKv(kv.map { KvEntity(it.key, it.value) })
+        dao.insertKv(kv.flatMap { PlanStorage.split(it.key,it.value) })
     }
 }

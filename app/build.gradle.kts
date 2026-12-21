@@ -24,8 +24,8 @@ android {
     buildTypes {
         if (providers.gradleProperty("levelReviewPreview").orNull == "true") {
             getByName("debug") {
-                applicationIdSuffix = ".planpreview30"
-                manifestPlaceholders["yejianLabel"] = "页间·长期闯关体验"
+                applicationIdSuffix = ".planpreview30multi"
+                manifestPlaceholders["yejianLabel"] = "页间·多词库体验"
                 versionNameSuffix = "-plan-preview"
             }
         }

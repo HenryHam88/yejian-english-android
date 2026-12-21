@@ -36,6 +36,7 @@ data class ArticleEntity(@PrimaryKey val id: String, val title: String, val isDe
     @Query("SELECT * FROM events") suspend fun events(): List<EventEntity>
     @Query("SELECT * FROM kv") suspend fun kv(): List<KvEntity>
     @Upsert suspend fun putKv(e: KvEntity)
+    @Query("DELETE FROM kv WHERE substr(k,1,length(:prefix)) = :prefix") suspend fun removePlanParts(prefix:String)
 
     // —— 整库备份/恢复（在后台线程同步调用，事务内原子替换）——
     @Query("SELECT * FROM articles") fun articlesSync(): List<ArticleEntity>

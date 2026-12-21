@@ -17,7 +17,7 @@ fun planIndices(text:String,count:Int):Set<Int>? {
     return found
 }
 
-@Serializable data class PlanWord(val w:GameWord,val number:Int,val source:String,val grade:Int)
+@Serializable data class PlanWord(val w:GameWord,val number:Int,val source:String,val grade:Int,val origins:List<WordOrigin> = emptyList(),val mergedNumber:Int=0)
 @Serializable data class PlanRules(
     val size:Int=10,val order:String="由易到难",val reviews:Int=3,val difficult:Int=2,
     val daily:Int=3,val every:Int=5,val threshold:Int=3,val consecutive:Int=2,

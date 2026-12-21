@@ -27,6 +27,6 @@ class Repository(private val dao: YejianDao) {
     suspend fun saveDraft(key: String, text: String, done: Boolean) = dao.upsertDraft(DraftEntity(key, text, done))
     suspend fun recordEvent(e: LearningEvent) = dao.insertEvent(EventEntity(e.eventId, json.encodeToString(e), e.isDemo, e.epochMillis)) != -1L
     suspend fun loadEvents() = dao.events().map { json.decodeFromString<LearningEvent>(it.json) }
-    suspend fun kv() = dao.kv().associate { it.k to it.v }
+    suspend fun kv() = PlanStorage.join(dao.kv())
     suspend fun putKv(k: String, v: String) = dao.putKv(KvEntity(k, v))
 }

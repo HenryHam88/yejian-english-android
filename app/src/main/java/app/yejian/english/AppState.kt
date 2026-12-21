@@ -722,7 +722,13 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             (if (v.builtin) "内置" else v.name.ifBlank { "我的提示词" }) to ("GAME_IMAGE_STYLE@v" + v.version + if (v.builtin) "-builtin" else "")
         }, compress = { app.yejian.english.data.GameImageCodec.compressForPack(it) }, dims = { app.yejian.english.data.GameImageCodec.dims(it) })
     }
-    val game = app.yejian.english.game.GameCenter(viewModelScope, { k, v -> repo.putKv(k, v) },
+    val game = app.yejian.english.game.GameCenter(viewModelScope, { k, v ->
+        if(k.startsWith("game:plan:")) db.withTransaction {
+            val storage=app.yejian.english.data.PlanStorage
+            db.dao().removePlanParts(storage.prefix(k))
+            storage.split(k,v).forEach { db.dao().putKv(it) }
+        } else repo.putKv(k,v)
+    },
         app.yejian.english.ai.GameImageService(gameImageCache, { gameImageModel() }, viewModelScope),
         app.yejian.english.ai.DepictabilityChecker({ kotlinx.coroutines.withContext(app.yejian.english.ai.AiDispatch.io) { gameTextModel() } }),
         imageModel = { gameImageModel() }).also { it.meaningFiller = { w -> fillGameMeanings(w) } }
