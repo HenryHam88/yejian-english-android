@@ -15,6 +15,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import app.yejian.english.AppState
+import app.yejian.english.domain.importer.*
+import app.yejian.english.ai.ocr.*
 import app.yejian.english.StudySource
 import app.yejian.english.ANALYZE
 import app.yejian.english.ai.config.*
@@ -1127,5 +1129,95 @@ data: [DONE]
         rule.onNodeWithText("开始第 51 关").performClick()
         settle()
         rule.onNodeWithText("开始第 51 关").assertExists()
+    }
+    private fun smartIdle(s:AppState){
+        val start=System.currentTimeMillis()
+        do {
+            settle(80)
+            if(System.currentTimeMillis()-start>25000)fail(s.organizer.busy.value)
+        }while(s.organizer.busy.value.isNotEmpty())
+        settle(140)
+    }
+    @Test fun smartUiPasteCorrectSaveRestartUndo(){
+        val s=state()
+        render(true){ ImportScreen(s,"default",{}){} }
+        rule.onNodeWithText("AI 智能导入").performScrollTo().performClick()
+        smartIdle(s)
+        save("review26-smart-home.png")
+        rule.onNodeWithText("粘贴文本").performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("资料名称").performTextInput("四级真题")
+        rule.onAllNodes(hasSetTextAction())[1].performTextInput("Unit 1\nPassage One\nThe green river flows.\nQuestions\n1. Why?\n答案 A\nPassage Two\nMy school is small.")
+        rule.onNodeWithText("加入本批").performScrollTo().performClick()
+        smartIdle(s)
+        rule.onNodeWithText("开始整理").performScrollTo().performClick()
+        smartIdle(s)
+        assertEquals(2,s.organizer.draft.value.rows.size)
+        save("review26-smart-preview.png")
+        rule.onAllNodesWithText("编辑分篇").onFirst().performScrollTo().performClick()
+        settle()
+        save("review26-smart-edit.png")
+        rule.onNodeWithText("应用修改").performClick()
+        settle()
+        rule.onNodeWithText("核对入库 · 2 篇").performClick()
+        settle()
+        rule.onNodeWithText("确认保存到书架").performScrollTo().performClick()
+        smartIdle(s)
+        val result=s.articles.value.filter {it.sourceInfo?.batch==s.organizer.draft.value.id}
+        assertEquals(s.organizer.notice.value,2,result.size)
+        assertTrue(result.all {it.sourceInfo?.group=="Unit 1"})
+        assertEquals("四级真题",s.spaceName(result.first().spaceId))
+        val other=state()
+        assertEquals(2,other.articles.value.count {it.sourceInfo?.group=="Unit 1"})
+        rule.runOnIdle { s.setReadProgress(result.first().id,.5f) }
+        rule.onNodeWithText("撤销本批").performClick()
+        settle()
+        rule.onNodeWithText("确认撤销").performClick()
+        smartIdle(s)
+        assertNotNull(s.article(result.first().id))
+        assertNull(s.article(result.last().id))
+        assertTrue(s.trash.value.any {it.id==result.last().id})
+    }
+    @Test fun smartImageBudgetRetryAndRestart(){
+        val s=state()
+        val w=s.organizer
+        smartIdle(s)
+        val files=(1..3).map { k->
+            val name=Hashing.sha256("file"+k)
+            w.files.file(name).writeBytes(android.util.Base64.decode(TestAssets.redTrianglePngBase64,android.util.Base64.DEFAULT))
+            SmartPage(name,"test$k.png",1,scan=true,image=true)
+        }
+        val fake=app.yejian.english.ai.fake.FakeOcrService()
+        w.testOcr=fake
+        rule.runOnIdle { w.edit(SmartDraft(pages=files,prefs=ImportPrefs(budget=1)));w.process() }
+        smartIdle(s)
+        assertEquals(1,fake.uploads.size)
+        assertEquals(2,w.draft.value.pages.count { it.pending })
+        val s2=state()
+        val w2=s2.organizer
+        smartIdle(s2)
+        assertEquals(1,w2.draft.value.calls)
+        w2.testOcr=fake
+        rule.runOnIdle {w2.edit(w2.draft.value.copy(prefs=ImportPrefs()));w2.process()}
+        smartIdle(s2)
+        assertEquals(3,fake.uploads.size)
+        assertFalse(w2.draft.value.pages.any {it.pending})
+    }
+    @Test fun smartModelValidationAndCache(){
+        val s=state()
+        val w=s.organizer
+        smartIdle(s)
+        var n=0
+        w.testChat={ n++;if(n==1)"""{"blocks":[]}""" else """{"blocks":[[0,"正文","River","Unit 1","English","环境",2]]}""" }
+        rule.runOnIdle {
+            w.edit(SmartDraft(pages=listOf(SmartPage("a","demo",1,"A river.")),prefs=ImportPrefs(cloud=true)))
+            w.process()
+        }
+        smartIdle(s)
+        assertTrue(w.draft.value.rows.isEmpty())
+        repeat(2){rule.runOnIdle { w.process() };smartIdle(s)}
+        assertEquals(2,n)
+        assertEquals("English",w.draft.value.rows.single().space)
+        assertEquals("A river.",w.draft.value.rows.single().paragraphs().single())
     }
 }

@@ -325,7 +325,7 @@ import kotlinx.coroutines.*
     SmartInput(p.costLimit,"估算金额上限（元），留空不限"){if(valid(it))set(p.copy(costLimit=it))}
 }
 
-@Composable private fun SmartPages(w:SmartOrganizer,d:SmartDraft,list:LazyListState,edit:(Int)->Unit){
+@Composable private fun ColumnScope.SmartPages(w:SmartOrganizer,d:SmartDraft,list:LazyListState,edit:(Int)->Unit){
     var failed by remember {mutableStateOf(false)}
     val pages=d.pages
     fun replace(x:List<SmartPage>){w.edit(d.copy(pages=x,rows=emptyList()))}
