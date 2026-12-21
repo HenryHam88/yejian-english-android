@@ -904,4 +904,48 @@ data: [DONE]
         save("review26-plan-images.png")
         assertEquals(0,s.game.images.requests.get())
     }
+    @Test fun candidateSelectionAndUndoWithTwoPreviews() {
+        val s=state()
+        val q=s.redraws
+        fun await(check:()->Boolean) {
+            val deadline=System.currentTimeMillis()+15000L
+            while(!check() && System.currentTimeMillis()<deadline) settle(80)
+            assertTrue(q.message.value,check())
+        }
+        await { q.available.value }
+        fun png(color:Int):ByteArray {
+            val b=Bitmap.createBitmap(120,120,Bitmap.Config.ARGB_8888)
+            b.eraseColor(color)
+            val out=java.io.ByteArrayOutputStream()
+            b.compress(Bitmap.CompressFormat.PNG,100,out)
+            return out.toByteArray()
+        }
+        val w=words.first()
+        val old=png(android.graphics.Color.RED)
+        val fresh=png(android.graphics.Color.GREEN)
+        val im=s.gameImageCache.putStored(w,old)
+        val cfg=app.yejian.english.DrawConfig("sample","local","","")
+        val dir=File(ApplicationProvider.getApplicationContext<Application>().filesDir,"redraw-v1").apply {mkdirs()}
+        val rows=listOf("one","two").map { id->
+            File(dir,"$id.img").writeBytes(fresh)
+            app.yejian.english.Redraw(id,im,cfg,"待挑选",time=123L,size=fresh.size.toLong())
+        }
+        q.flow.value=app.yejian.english.DrawLedger(rows)
+        render(false){ RedrawBoard(s,w.key){} }
+        rule.onNodeWithText("设为主图").performScrollTo().performClick()
+        await { q.undoable.value && q.flow.value.rows.size==1 }
+        assertArrayEquals(fresh,s.gameImageCache.bytes(w.key))
+        rule.onNodeWithText("撤销").performClick()
+        await { !q.undoable.value && q.flow.value.rows.size==2 }
+        assertArrayEquals(old,s.gameImageCache.bytes(w.key))
+        q.decide(q.flow.value.rows.take(1),"存为备选")
+        await { q.flow.value.rows.size==1 }
+        assertEquals(1,s.imagePacks.alts.of(w.key).size)
+        val remaining=q.flow.value.rows
+        s.gameImageCache.putStored(w,old,im.at+100000)
+        q.decide(remaining,"设为主图")
+        await { q.message.value.contains("跳过 1") }
+        assertEquals(remaining,q.flow.value.rows)
+        assertArrayEquals(old,s.gameImageCache.bytes(w.key))
+    }
 }

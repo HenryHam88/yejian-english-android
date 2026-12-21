@@ -13,6 +13,7 @@ android {
 
     defaultConfig {
         applicationId = "app.yejian.english"
+        manifestPlaceholders["yejianLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 36
         versionCode = 30
@@ -23,8 +24,9 @@ android {
     buildTypes {
         if (providers.gradleProperty("levelReviewPreview").orNull == "true") {
             getByName("debug") {
-                applicationIdSuffix = ".levelpreview2"
-                versionNameSuffix = "-learning-preview"
+                applicationIdSuffix = ".planpreview30"
+                manifestPlaceholders["yejianLabel"] = "页间·长期闯关体验"
+                versionNameSuffix = "-plan-preview"
             }
         }
         if (wordDrawPreview) {
