@@ -861,7 +861,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun applyRestore(staged: app.yejian.english.domain.backup.RestoreManager? = null) {
         if (restoring.value || loading) return
         val manager = staged ?: rollback ?: return
-        if (redraws.blockRestore || tasks.items.any { it.status=="进行中" || it.status=="等待确认" } || savingCards.value > 0 || bankSaving.value || translating.value.isNotEmpty() ||
+        if ((smartWorker.isInitialized() && organizer.busy.value.isNotBlank()) || redraws.blockRestore || tasks.items.any { it.status=="进行中" || it.status=="等待确认" } || savingCards.value > 0 || bankSaving.value || translating.value.isNotEmpty() ||
             senseBatch.value.values.any { it.running } || game.prep.running) {
             restoreMessage.value = "请先处理任务中心的进行中任务和待确认配图，再重试。"
             return
@@ -1061,7 +1061,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun article(id: String) = articles.value.firstOrNull { it.id == id }
 
 
-    val organizer by lazy { SmartOrganizer(this,getApplication(),viewModelScope) }
+    private val smartWorker=lazy { SmartOrganizer(this,getApplication(),viewModelScope) }
+    val organizer by smartWorker
 
     suspend fun saveOrganized(d:SmartDraft):List<Article> = articleLock.withLock {
         val before=articles.value
@@ -1082,7 +1083,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                 if(!row.ready())return@forEachIndexed
                 require(row.title.isNotBlank() && row.space.trim().length in 1..20 && row.paragraphs().isNotEmpty()){"请补全标题、正文和空间名（最多20字）"}
                 val dest=shelf.all().firstOrNull { it.name.equals(row.space.trim(),true) } ?:
-                    (shelf.create(row.space,now) as app.yejian.english.domain.space.SpaceResult.Ok).space
+                    (shelf.create(row.space,now) as? app.yejian.english.domain.space.SpaceResult.Ok)?.space
+                    ?: error("空间名称不可用，请在预览中修改")
                 val oldId=if(row.existing.isNotBlank())row.existing else if(row.action in listOf("新版本","关联"))row.duplicate else ""
                 val old=before.firstOrNull { it.id==oldId }
                 require(oldId.isEmpty() || old!=null && oldId !in changed){"目标文章不存在或被同时修改"}

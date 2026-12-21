@@ -124,15 +124,15 @@ import kotlinx.coroutines.*
                 "发送确认"->SmartScroll {
                     val p=d.prefs
                     val pages=d.pages.filter {it.pending}.let {if(trial)it.take(2) else it}
-                    Text(if(trial)"试运行 · 最多两页 OCR、两批分析" else "请核对本次发送范围",style=MaterialTheme.typography.titleMedium)
+                    Text(if(trial && pages.isNotEmpty())"试运行 · 仅识别以下图片" else if(trial)"试运行 · 仅分析前两批文字" else "请核对本次发送范围",style=MaterialTheme.typography.titleMedium)
                     if(pages.isNotEmpty()){
                         Caption("页面图像 → "+w.ocrLabel())
                         Text(pages.joinToString("\n"){it.source})
                     }
-                    if(p.cloud && p.mode!="仅提取文字"){
+                    if(p.cloud && p.mode!="仅提取文字" && !(trial && pages.isNotEmpty())){
                         Caption("发送所选正文、内容块、衔接上下文及整理要求，不发送其他书架资料。")
                         Text("结构分析 → "+w.serviceLabel(p.model))
-                        listOf("归类" to p.classify,"难度" to p.difficulty,"校对" to p.correct,"摘要" to p.summary).filter {it.second.isNotBlank()}.forEach {
+                        if(!trial)listOf("归类" to p.classify,"难度" to p.difficulty,"校对" to p.correct,"摘要" to p.summary).filter {it.second.isNotBlank()}.forEach {
                             Text(it.first+" → "+w.serviceLabel(it.second))
                         }
                         Caption(if(only!=null)"仅重新分析选中篇目" else "包括选中的文字层、已识别图片内容及本批所选已有文章。")
@@ -512,10 +512,10 @@ import kotlinx.coroutines.*
     fun finish(out:List<Outline>){
         w.changeRows(out);done()
     }
-    fun replace(index:Int,a:Part){row=row.copy(parts=parts.toMutableList().apply {set(index,a)})}
+    fun replace(index:Int,a:Part){row=row.copy(abstractText="",parts=parts.toMutableList().apply {set(index,a)})}
     fun split(index:Int){
-        val other=row.copy(parts=parts.drop(index),title=parts[index].text.take(65),issues=emptyList(),duplicate="",similar="",action="跳过")
-        finish(d.rows.take(i)+row.copy(parts=parts.take(index))+other+d.rows.drop(i+1))
+        val other=row.copy(abstractText="",parts=parts.drop(index),title=parts[index].text.take(65),issues=emptyList(),duplicate="",similar="",action="跳过")
+        finish(d.rows.take(i)+row.copy(abstractText="",parts=parts.take(index))+other+d.rows.drop(i+1))
     }
     fun shift(index:Int,offset:Int){
         val xs=parts.toMutableList()
@@ -524,9 +524,9 @@ import kotlinx.coroutines.*
     }
     fun transfer(dst:Int){
         val list=d.rows.toMutableList()
-        list[i]=row.copy(parts=parts.filterIndexed {j,_->j!=target})
+        list[i]=row.copy(abstractText="",parts=parts.filterIndexed {j,_->j!=target})
         val into=list[dst]
-        list[dst]=into.copy(parts=if(dst<i)into.parts+parts[target] else listOf(parts[target])+into.parts)
+        list[dst]=into.copy(abstractText="",parts=if(dst<i)into.parts+parts[target] else listOf(parts[target])+into.parts)
         finish(list)
     }
     Column(Modifier.fillMaxSize()){

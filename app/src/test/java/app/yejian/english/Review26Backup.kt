@@ -1,6 +1,7 @@
 package app.yejian.english
 
 import android.app.Application
+import app.yejian.english.domain.importer.SourceInfo
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import app.yejian.english.data.RoomLocalStore
@@ -21,6 +22,23 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class Review26Backup {
+    @Test fun smartSourcesAndCardAnchorsSurviveRestore(){
+        val app=ApplicationProvider.getApplicationContext<Application>()
+        val db=Room.inMemoryDatabaseBuilder(app,YejianDb::class.java).allowMainThreadQueries().build()
+        try {
+            val store=RoomLocalStore(db,app.filesDir)
+            val meta=SourceInfo(batch="test",group="Unit 2",pages=listOf("Book · 3"),attachments=mapOf("答案" to "A"),original="River bank.")
+            val a=ArticleFactory.create("a","River",listOf("River bank."),false,0L).copy(sourceInfo=meta)
+            val card=StoredCard("c",TestPoint("bank","n","r"),CardMode.RECOGNIZE,"河岸",
+                listOf(Occurrence("a",SpanAnchor("s0001",6,10,1),"bank")),"b")
+            val payload=BackupPayload(articles=listOf(Json.encodeToString(Article.serializer(),a)),cards=listOf(Json.encodeToString(StoredCard.serializer(),card)))
+            store.replaceAll(payload)
+            store.replaceAll(store.snapshot())
+            val out=store.snapshot()
+            assertEquals(a,Json.decodeFromString(Article.serializer(),out.articles.single()))
+            assertEquals(payload.cards,out.cards)
+        } finally {db.close()}
+    }
     @Test fun replaceTwiceAndRollbackMalformedArchive() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val db = Room.inMemoryDatabaseBuilder(app, YejianDb::class.java).allowMainThreadQueries().build()

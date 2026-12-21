@@ -76,6 +76,7 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
     }
     private fun task(name:String,run:suspend ()->Unit){
         if(busy.value.isNotEmpty())return
+        if(app.restoring.value){notice.value="正在恢复备份，请稍后继续";return}
         suggestion.value=null
         busy.value=name;notice.value=""
         saver?.cancel()
@@ -144,7 +145,7 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
             var name="文件 "+(i+1)
             try{
                 val pages=withContext(Dispatchers.IO){
-                    name=runCatching { app.docReader.displayName(u) }.getOrNull()?.takeIf {it.isNotBlank()} ?: name
+                    name=if(u.scheme=="file")u.lastPathSegment ?: name else runCatching { app.docReader.displayName(u) }.getOrNull()?.takeIf {it.isNotBlank()} ?: name
                     files.pages(files.copy(u),name,u)
                 }
                 add(pages)
@@ -240,8 +241,9 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
 
     private suspend fun analyze(chunks:List<Chunk>,p:ImportPrefs):List<Outline>{
         val remote=p.cloud && p.mode!="仅提取文字"
+        if(!remote)return withContext(Dispatchers.Default){SmartRules.assemble(draft.value,chunks,chunks.map(SmartRules::local))}
         val marks=parallel(chunks,minOf(p.analyzeSlots,p.global),"分析文章结构"){i,c->
-            if(!remote)SmartRules.local(c) else {
+            run {
                 val prev=chunks.getOrNull(i-1)?.takeIf {it.file==c.file}?.parts?.takeLast(2)?.joinToString(" "){it.text}?.takeLast(400)
                 val data=buildJsonArray {c.parts.forEachIndexed { n,b->addJsonArray {add(n);add(b.text)} }}
                 val prompt="按"+p.mode+"整理，要求："+p.prompt+"。判断教材、真题、论文、原著、杂志、双语或截图的边界。仅允许类型 "+SmartRules.types+
@@ -254,7 +256,7 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
             }
         }
         var rows=withContext(Dispatchers.Default){SmartRules.assemble(draft.value,chunks,marks)}
-        if(remote)for((key,job) in listOf(p.classify to "归类",p.difficulty to "难度",p.correct to "校对",p.summary to "摘要")){
+        for((key,job) in listOf(p.classify to "归类",p.difficulty to "难度",p.correct to "校对",p.summary to "摘要")){
             if(key.isBlank())continue
             rows=parallel(rows,minOf(p.classifySlots,p.global),job){_,x->
                 val prompt="执行$job。"+p.prompt+"""。返回 {"topic":"主题","space":"空间名","group":"分组","grade":3,"issues":"疑似识别错误及改正建议","summary":"按要求概括正文，不提供试题答案"}。不要重写原文。内容："""+x.parts.joinToString("\n"){it.text}.take(6000)
@@ -281,13 +283,14 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
         if(only==null){
             val pending=start.pages.filter { it.pending }
             scan(if(trial)pending.take(2) else pending)
+            if(trial && pending.isNotEmpty()){notice.value="试识别已结束，请在页面中检查结果。未发送结构分析。";return@task}
             if(draft.value.pages.any { it.pending }){notice.value=if(trial)"试识别完成，请在页面中校对" else "请检查未完成页，重试或手动补录";return@task}
         }
         val d=draft.value
         val subset=if(only==null)d else d.copy(pages=listOf(SmartPage("revision",d.rows[only].title,1,d.rows[only].parts.joinToString("\n"){it.text})))
         val chunks=withContext(Dispatchers.Default){SmartRules.chunks(subset)}
         require(chunks.isNotEmpty()){"没有可处理的正文"}
-        val result=analyze(if(trial)chunks.take(2) else chunks,d.prefs)
+        val result=analyze(if(trial)chunks.take(2) else chunks,if(trial)d.prefs.copy(classify="",difficulty="",correct="",summary="") else d.prefs)
         if(trial){notice.value="试运行 · "+result.joinToString("、"){it.title}.take(250)+"，未入库";return@task}
         val rows=if(only==null)result else {
             val original=d.rows[only]
@@ -297,7 +300,7 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
             d.rows.take(only)+result.map {x->x.copy(parts=x.parts.map { part->original.parts[index++].copy(kind=part.kind) })}+d.rows.drop(only+1)
         }
         val matched=withContext(Dispatchers.Default){SmartRules.match(rows,app.articles.value+app.trash.value)}
-        if(only!=null)undo.addLast(d.rows) else {undo.clear();redo.clear()}
+        if(only!=null){undo.addLast(d.rows);redo.clear()} else {undo.clear();redo.clear()}
         draft.value=draft.value.copy(rows=matched)
         notice.value="已生成预览，请检查分篇和归属后保存"
     }

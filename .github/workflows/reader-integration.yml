@@ -18,10 +18,6 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-37.1 build-tools;37.0.0'
-      - name: Label the isolated test app
-        run: sed -i 's/>页间</>页间·精读体验</' app/src/main/res/values/strings.xml
-      - run: sed -i 's/\.levelpreview2"/.studychatpreview"/' app/build.gradle.kts
-      - run: sed -i "s/-learning-preview/-chat-preview/" app/build.gradle.kts
       - run: bash gradlew --no-daemon -PlevelReviewPreview=true :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
@@ -29,7 +25,7 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
       - run: rm -f screenshots/review26*.png
-      - run: bash gradlew --no-daemon :app:testDebugUnitTest --tests '*V1018DrawTest' --tests '*V1018Screens' --tests '*Review25*' --tests '*V1019GameTest' --tests '*Review26*' --tests 'app.yejian.english.domain.*'
+      - run: bash gradlew --no-daemon :app:testDebugUnitTest --tests '*V1018DrawTest' --tests '*V1018Screens' --tests '*Review25*' --tests '*V1019GameTest' --tests '*Review26*' --tests '*stage2.ImportTest' --tests '*stage6.WebOcrSettingsTest' --tests '*stage16.V1019BackupTest' --tests 'app.yejian.english.domain.*'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

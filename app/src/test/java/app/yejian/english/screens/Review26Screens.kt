@@ -1243,4 +1243,54 @@ data: [DONE]
         assertTrue(w.notice.value,w.draft.value.saved)
         assertEquals(2,state().articles.value.count {it.sourceInfo?.batch==w.draft.value.id})
     }
+    @Test fun smartTrialRespectsConsentAndPause(){
+        val s=state()
+        val w=s.organizer
+        smartIdle(s)
+        val name=Hashing.sha256("demo")
+        w.files.file(name).writeBytes(android.util.Base64.decode(TestAssets.redTrianglePngBase64,android.util.Base64.DEFAULT))
+        val fake=app.yejian.english.ai.fake.FakeOcrService()
+        w.testOcr=fake
+        var calls=0
+        w.testChat={calls++;kotlinx.coroutines.delay(30000);""}
+        val prefs=ImportPrefs(cloud=true,summary="other")
+        rule.runOnIdle { w.edit(SmartDraft(pages=listOf(SmartPage(name,"demo.png",1,scan=true,image=true)),prefs=prefs));w.process(true) }
+        smartIdle(s)
+        assertEquals(1,fake.uploads.size)
+        assertEquals(0,calls)
+        assertTrue(w.draft.value.rows.isEmpty())
+        rule.runOnIdle {w.process()}
+        val start=System.currentTimeMillis()
+        while(calls==0 && System.currentTimeMillis()-start<5000)settle(100)
+        rule.runOnIdle {w.pause()}
+        smartIdle(s)
+        assertEquals(1,calls)
+        assertFalse(w.draft.value.pages.single().pending)
+        w.testChat={calls++;"""{"blocks":[[0,"正文","Demo"]]}"""}
+        rule.runOnIdle {w.process(true)}
+        smartIdle(s)
+        assertEquals(2,calls)
+        assertEquals(1,fake.uploads.size)
+        assertTrue(w.draft.value.rows.isEmpty())
+        assertFalse(w.draft.value.saved)
+    }
+    @Test fun smartFileSelectionAndDedup(){
+        val s=state()
+        val w=s.organizer
+        smartIdle(s)
+        val ctx=ApplicationProvider.getApplicationContext<Application>()
+        val source=File(ctx.cacheDir,"book.txt").apply {writeText("Chapter 1\nThis is a school.\nChapter 2\nA river flows.")}
+        val png=File(ctx.cacheDir,"figure.png").apply {writeBytes(android.util.Base64.decode(TestAssets.redTrianglePngBase64,android.util.Base64.DEFAULT))}
+        val uris=listOf(source,png,source.copyTo(File(ctx.cacheDir,"copy.txt"),true)).map {android.net.Uri.fromFile(it)}
+        rule.runOnIdle {w.importUris(uris)}
+        smartIdle(s)
+        val d=w.draft.value
+        assertEquals(d.warnings.toString(),2,d.pages.size)
+        assertEquals(1,d.pages.count {it.pending})
+        assertTrue(d.warnings.any {it.contains("相同文件")})
+        rule.runOnIdle {w.edit(d.copy(pages=d.pages.map {it.copy(exclude=it.image)}));w.process()}
+        smartIdle(s)
+        assertEquals(2,w.draft.value.rows.size)
+        assertEquals(0,w.draft.value.calls)
+    }
 }
