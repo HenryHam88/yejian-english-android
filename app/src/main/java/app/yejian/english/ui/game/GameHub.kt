@@ -750,7 +750,7 @@ fun LevelMapScreen(state: AppState, listId: String) {
                 CampaignControls(state, cur)
                 ChipRowPlain("每关词数") { listOf(5, 10, 15, 20).forEach { n -> YChip(n.toString(), l.levelSize == n) { if (n != l.levelSize) { if (l.id in progressAll || state.game.session.value?.meta?.listId == l.id) resize = n else state.game.setLevelSize(l.id,n) } } } }
             }
-            items(l.levelCount) { i -> LevelNode(i, l, p, cur) { enterLevel(state, l, i) } }
+            items(l.levelCount) { i -> LevelNode(i, Rounds.level(l.words,l.levelSize,i).size, p, cur) { enterLevel(state, l, i) } }
             item {
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -782,26 +782,27 @@ private val BIAS = floatArrayOf(-0.55f, 0.1f, 0.6f, 0.1f)
 
 /** 关卡地图上的一个节点：之字形排布，虚线连到上一关；已过关显示星，当前关描边强调，未解锁显示锁。 */
 @Composable
-private fun LevelNode(i: Int, l: SavedList, p: ListProgress, cur: Int, onClick: () -> Unit) {
+internal fun LevelNode(i:Int, wordCount:Int, p:ListProgress, cur:Int,
+    unlocked:Boolean=p.unlocked(i), position:Int=i, connect:Boolean=i>0,
+    showLockedNumber:Boolean=false, onClick:()->Unit) {
     val c = LocalYejian.current
     val stars = p.stars[i] ?: 0
-    val unlocked = p.unlocked(i)
     val isCur = i == cur
     val node = 58.dp; val rowH = 104.dp
     val lineColor = if (stars > 0) c.gold.copy(alpha = 0.7f) else c.line
     BoxWithConstraints(Modifier.fillMaxWidth().height(rowH)) {
         val wPx = constraints.maxWidth.toFloat()
         Canvas(Modifier.fillMaxSize()) {
-            if (i > 0) {
+            if (connect) {
                 val n = node.toPx(); val h = size.height
                 fun cx(b: Float) = (b + 1f) / 2f * (wPx - n) + n / 2f
-                val x0 = cx(BIAS[(i - 1) % 4]); val x1 = cx(BIAS[i % 4])
+                val x0 = cx(BIAS[(position - 1) % 4]); val x1 = cx(BIAS[position % 4])
                 val y0 = -h + n / 2f + n / 2f + 18.dp.toPx(); val y1 = n / 2f - n / 2f
                 drawLine(lineColor, Offset(x0, y0), Offset(x1, y1), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round,
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx())))
             }
         }
-        Column(Modifier.align(androidx.compose.ui.BiasAlignment(BIAS[i % 4], -1f)), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.align(androidx.compose.ui.BiasAlignment(BIAS[position % 4], -1f)), horizontalAlignment = Alignment.CenterHorizontally) {
             val shape = CircleShape
             Box(Modifier.size(node)
                 .shadow(if (isCur) 7.dp else 4.dp, shape, ambientColor = c.brown.copy(alpha = 0.2f), spotColor = c.brown.copy(alpha = 0.24f))
@@ -809,10 +810,10 @@ private fun LevelNode(i: Int, l: SavedList, p: ListProgress, cur: Int, onClick: 
                 .border(if (isCur) 3.dp else 1.5.dp, if (isCur) c.sageSoft else if (stars > 0) c.gold.copy(alpha = 0.7f) else c.line, shape)
                 .then(if (unlocked) Modifier.clickable(onClick = onClick) else Modifier), contentAlignment = Alignment.Center) {
                 if (!unlocked) Icon(Icons.Default.Lock, "未解锁", tint = c.text2, modifier = Modifier.size(20.dp))
-                else Text((i + 1).toString(), fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 20.sp, color = if (isCur) c.onHero else c.text)
+                else Text((i + 1).toString(), fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = if(i>=999) 16.sp else 20.sp, color = if (isCur) c.onHero else c.text)
             }
             Spacer(Modifier.height(3.dp))
-            Text(if (stars > 0) "★".repeat(stars) + "☆".repeat(3 - stars) else if (isCur) "当前" else if (unlocked) "☆☆☆" else Rounds.level(l.words, l.levelSize, i).size.toString() + " 词",
+            Text(if (stars > 0) "★".repeat(stars) + "☆".repeat(3 - stars) else if (isCur) "当前" else if (unlocked) "☆☆☆" else if(showLockedNumber) "第 ${i+1} 关" else "$wordCount 词",
                 color = if (stars > 0) c.gold else c.text2, fontSize = 12.sp, maxLines = 1)
         }
     }

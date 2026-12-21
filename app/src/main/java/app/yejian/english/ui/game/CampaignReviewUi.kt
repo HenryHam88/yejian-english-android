@@ -73,7 +73,7 @@ internal fun CampaignControls(state: AppState, index: Int) {
     Row(Modifier.fillMaxWidth().clickable { open = true }.padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("闯关难度 · " + prefs.difficulty.title, fontWeight = FontWeight.SemiBold)
+            Text("闯关难度 · " + prefs.difficulty.title, color = LocalYejian.current.text, fontWeight = FontWeight.SemiBold)
             Caption(ruleLine(prefs.levelRules(index, 10)))
         }
         TextButton({ open = true }) { Text("调整") }

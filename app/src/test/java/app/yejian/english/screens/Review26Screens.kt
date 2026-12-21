@@ -1045,4 +1045,68 @@ data: [DONE]
         assertEquals(listOf(w.word),s.game.playing.value?.words?.map { it.word })
         assertEquals(-1,s.game.playing.value?.meta?.levelIndex)
     }
+    @Test fun largeRouteMapAndListShareProgress(){
+        val s=state()
+        val stars=(0 until 1005).associateWith { 1+it%3 }
+        val p=StudyPlan("route","长线",progress=ListProgress("route",stars=stars),lastStage=1000)
+            .append((1..13611).map { PlanWord(GameWord("word$it","词$it"),it,"模拟",2) })
+        s.game.savePlan(p)
+        render(true){PlanScreen(s,p.id)}
+        settle()
+        rule.onNodeWithText("关卡地图").performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("1006").assertIsDisplayed()
+        rule.onNodeWithText("第 21 章",substring=true).assertExists()
+        rule.onNodeWithText("阶段复习 · 第 201 轮").assertExists()
+        save("review26-route-dark.png")
+        rule.onNodeWithText("关卡详情").performClick()
+        settle()
+        rule.onNodeWithText("开始第 1006 关").assertExists()
+        rule.onNodeWithContentDescription("返回").performClick()
+        settle()
+        rule.onNodeWithText("列表").performClick()
+        settle()
+        rule.onNodeWithText("第 1006 关",substring=true).assertExists()
+        rule.onNodeWithText("关号、#序号或单词").performTextInput("1362")
+        settle()
+        rule.onNodeWithText("第 1362 关",substring=true).assertExists()
+        rule.onNodeWithText("未解锁").assertIsNotEnabled()
+        rule.onNodeWithText("定位当前").performClick()
+        settle()
+        rule.onNodeWithText("路线图").performClick()
+        settle()
+        rule.onNodeWithText("开始复习").performClick()
+        settle()
+        assertEquals(-2,s.game.playing.value?.meta?.levelIndex)
+        assertEquals(20,s.game.playing.value?.words?.size)
+        assertEquals(1362,s.game.plans.value.getValue(p.id).levels.size)
+        assertEquals(stars,s.game.plans.value.getValue(p.id).progress.stars)
+    }
+    @Test fun routeFilterAndCurrentLevel(){
+        val s=state()
+        val p=StudyPlan("route","初中",progress=ListProgress("route",
+            stars=mapOf(0 to 3,1 to 2,2 to 3),failures=mapOf(3 to 1)))
+            .append((1..110).map { PlanWord(GameWord("word$it","词$it"),it,"模拟",2) })
+        s.game.savePlan(p)
+        render(false){PlanScreen(s,p.id)}
+        rule.onNodeWithText("关卡地图").performScrollTo().performClick()
+        settle()
+        save("review26-route-light.png")
+        rule.onNodeWithText("易错").performClick()
+        settle()
+        rule.onNodeWithText("匹配 1 关",substring=true).assertExists()
+        rule.onNodeWithText("4").performClick()
+        settle()
+        rule.onNodeWithText("开始第 4 关").performClick()
+        settle()
+        assertEquals(3,s.game.playing.value?.meta?.levelIndex)
+        assertEquals(10,s.game.playing.value?.words?.size)
+    }
+    @Test fun classicRouteDifficultyDark(){
+        val s=state()
+        render(true){Column { CampaignControls(s,0) }}
+        settle()
+        rule.onNodeWithText("闯关难度 · ",substring=true).assertIsDisplayed()
+        save("review26-classic-difficulty.png")
+    }
 }

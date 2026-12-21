@@ -146,14 +146,21 @@ import kotlinx.coroutines.withContext
         if(rules.entry==EntryMode.ALWAYS || (rules.entry==EntryMode.FIRST && i !in p.frozen)) page="关前预习"
         else launch(i,p.keys(i,now),"第 ${i+1} 关")
     }
+    val route=remember(id){PlanRouteState()}
     val overlay=remember(id,page){ImportOverlay()}
-    GameSubPage(if(page=="概览") p.name else page,{if(page=="概览")home() else if(!overlay.close()) page="概览"}) {
+    GameSubPage(if(page=="概览") p.name else page,{if(page=="概览")home() else if(!overlay.close()) {
+        page=if(page=="关前预习" && route.inPreview) "关卡地图" else "概览"
+        route.inPreview=false
+    }}) {
         when(page) {
             "学习数据中心"->PlanDashboard(p,now)
             "导入单词"->PlanImport(s,p,overlay){save(it);page="概览"}
             "计划设置"->PlanSettings(p,{save(it);page="概览"},{s.game.dropPlan(p.id);home()})
             "难词本","全部单词","关前预习"->PlanWords(s,p,page,index,{launch(index,p.keys(index,now),"第 ${index+1} 关")},{keys->launch(-1,keys,"专项练习")})
-            "关卡地图"->PlanMap(p,{enter(it)},{index=it;page="关前预习"})
+            "关卡地图"->PlanMap(p,route,
+                enter={enter(it);route.inPreview=page=="关前预习"},
+                details={route.inPreview=true;index=it;page="关前预习"},
+                review={launch(-2,p.stageWords(System.currentTimeMillis()),"阶段复习")})
             else->Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 val d=p.days[today] ?: PlanDay()
                 val passed=p.clearedOrder().size
@@ -253,45 +260,6 @@ internal fun gradeReason(state:AppState,w:GameWord,source:String):GradeReason {
         source in setOf("GRE","TEM-8","托福","SAT") && !core && stars<2)
 }
 internal fun grade(state:AppState,w:GameWord,source:String)=gradeReason(state,w,source).level
-
-@Composable private fun ColumnScope.PlanMap(p:StudyPlan,enter:(Int)->Unit,details:(Int)->Unit) {
-    var query by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf("全部") }
-    val current=p.current().coerceAtMost(p.levels.lastIndex).coerceAtLeast(0)
-    val visible=remember(query,filter,p) {p.levels.indices.filter { i->
-        val m=query.trim()
-        val match=m.isEmpty() || (i+1).toString()==m || p.levels[i].any { k->
-            if(m.startsWith("#")) p.words[k]?.let { x->(x.mergedNumber.takeIf { it>0 } ?: x.number)==m.drop(1).toIntOrNull() }==true
-            else k.contains(m,true) || p.words[k]?.w?.zh?.contains(m)==true
-        }
-        match && when(filter){
-            "未满星"->(p.progress.stars[i] ?: 0)<3
-            "易错"->(p.progress.failures[i] ?: 0)>0 || (p.progress.bestAccuracy[i] ?: 1f)<0.8f
-            else->true
-        }
-    }}
-    val scroll=rememberLazyListState()
-    var locate by remember { mutableIntStateOf(0) }
-    LaunchedEffect(query,filter,locate) {
-        if(visible.isNotEmpty()) scroll.scrollToItem(if(query.isEmpty() && filter=="全部")current else 0)
-    }
-    PlanInput(query,"关号、#来源序号或单词"){query=it}
-    Row(verticalAlignment=Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)){PlanChoices(listOf("全部","未满星","易错"),filter){filter=it}}
-        TextButton({query="";filter="全部";locate++}){Text("定位当前")}
-    }
-    LazyColumn(Modifier.weight(1f),state=scroll){
-        items(visible,key={it}) { i->
-            val ok=p.rules.skip || p.progress.unlocked(i)
-            if(i%50==0) Caption("第 ${i/50+1} 章")
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Text("第 ${i+1} 关　${p.progress.stars[i] ?: 0} ★",Modifier.weight(1f))
-                TextButton({details(i)},enabled=ok){Text("详情")}
-                TextButton({enter(i)},enabled=ok){Text(if(ok)"挑战" else "未解锁")}
-            }
-        }
-    }
-}
 
 @Composable private fun ColumnScope.PlanWords(s:AppState,p:StudyPlan,page:String,i:Int,start:()->Unit,train:(List<String>)->Unit){
     val preview=page=="关前预习"
