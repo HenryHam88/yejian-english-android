@@ -1072,6 +1072,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         check((before+removed).none { it.sourceInfo?.batch==d.id }){"这批文章已保存"}
         require(d.pages.none {it.pending || (!it.exclude && it.error.isNotBlank())}){"请处理失败页或明确跳过"}
         val rows=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
+            SmartRules.verify(d)
             SmartRules.match(d.rows,before+removed)
         }
         check(rows.map { it.duplicate }==d.rows.map { it.duplicate }){"书架已变化，请重新查重"}
@@ -1085,7 +1086,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                 val oldId=if(row.existing.isNotBlank())row.existing else if(row.action in listOf("新版本","关联"))row.duplicate else ""
                 val old=before.firstOrNull { it.id==oldId }
                 require(oldId.isEmpty() || old!=null && oldId !in changed){"目标文章不存在或被同时修改"}
-                val info=row.info(d.id,i)
+                val info=row.info(d.id,i).copy(savedSpace=dest.id,savedTitle=row.title.trim(),savedGroup=row.group.trim())
                 val a=when {
                     old!=null && row.existing.isNotBlank()-> {
                         check(SmartRules.fingerprint(old.current.fullText)==SmartRules.fingerprint(row.parts.joinToString(" "){it.text})){"已有文章已更新，请重新选择"}
@@ -1127,7 +1128,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
         val learned=events.all().mapNotNull { it.articleId }.toSet()+
             book.cards.values.flatMap { c->c.occurrences.map { it.articleId } }+drafts.drafts.keys.map { it.articleId }
         val gone=articles.value.filter { a->
-            a.sourceInfo?.batch==batch && a.id !in learned && a.lastOpenedAt==0L &&
+            a.sourceInfo?.batch==batch && a.sourceInfo.savedTitle==a.title && a.sourceInfo.savedSpace==a.spaceId &&
+            a.sourceInfo.savedGroup==a.sourceInfo.group && a.sourceInfo.links.isEmpty() && a.id !in learned && a.lastOpenedAt==0L &&
             a.id !in readProgress.value && a.versions.size==1 && a.readingStatus=="UNREAD" &&
             !a.favorite && !a.archived && !a.isPinned && a.corrections.isEmpty() && a.tags.isEmpty()
         }.map { it.copy(trashedAt=System.currentTimeMillis()) }

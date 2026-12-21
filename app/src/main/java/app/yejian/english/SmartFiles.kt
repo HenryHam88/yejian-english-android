@@ -79,7 +79,11 @@ internal class SmartFiles(val ctx:Context) {
                 BitmapFactory.decodeFile(f.path,o)
                 require(o.outWidth>0){"图片无法解码"}
                 val rotated=runCatching { when(android.media.ExifInterface(f.path).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,1)){6->90;3->180;8->270;else->0} }.getOrDefault(0)
-                listOf(SmartPage(key,name,1,scan=true,image=true,stamp=time,rotation=rotated,
+                val taken=runCatching {
+                    val date=android.media.ExifInterface(f.path).getAttribute(android.media.ExifInterface.TAG_DATETIME_ORIGINAL)
+                    date?.let {java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss",java.util.Locale.US).parse(it)?.time}
+                }.getOrNull()
+                listOf(SmartPage(key,name,1,scan=true,image=true,stamp=taken ?: time,rotation=rotated,
                     warning=if(o.outWidth>o.outHeight && rotated==0)"横向图片，请核对方向" else ""))
             }
             ext=="pdf" || type=="application/pdf"->{
@@ -90,8 +94,11 @@ internal class SmartFiles(val ctx:Context) {
                         stripper.startPage=n;stripper.endPage=n
                         val t=stripper.getText(doc).trim()
                         val kind=SourcePage(n,t).kind
-                        SmartPage(key,name,n,t,scan=kind!=PageKind.TEXT,stamp=time,
-                            warning=if(kind==PageKind.MIXED)"文字较少，可选择保留文字层" else "")
+                        val images=runCatching {
+                            doc.getPage(n-1).resources?.let { res->res.xObjectNames.any {res.isImageXObject(it)} }
+                        }.getOrNull()==true
+                        SmartPage(key,name,n,t,scan=kind!=PageKind.TEXT || images,selected=kind!=PageKind.TEXT,stamp=time,
+                            warning=if(kind==PageKind.MIXED)"文字较少，可选择保留文字层" else if(images && kind==PageKind.TEXT)"含图片，默认读取文字层，若有遗漏可在校对中启用 OCR" else "")
                     }
                 }
             }
@@ -113,6 +120,7 @@ internal class SmartFiles(val ctx:Context) {
             val o=BitmapFactory.Options().apply {inJustDecodeBounds=true}
             BitmapFactory.decodeFile(f.path,o)
             o.inJustDecodeBounds=false
+            o.inSampleSize=1
             while(maxOf(o.outWidth,o.outHeight)/o.inSampleSize>limit)o.inSampleSize*=2
             requireNotNull(BitmapFactory.decodeFile(f.path,o))
         } else ParcelFileDescriptor.open(f,ParcelFileDescriptor.MODE_READ_ONLY).use {fd->

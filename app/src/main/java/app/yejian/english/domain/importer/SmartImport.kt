@@ -8,13 +8,14 @@ import java.util.UUID
 @Serializable data class SourceInfo(
     val batch:String="", val group:String="", val topic:String="", val difficulty:Int=3,
     val pages:List<String> = emptyList(), val attachments:Map<String,String> = emptyMap(),
-    val order:Int=0, val original:String="", val links:List<String> = emptyList()
+    val order:Int=0, val original:String="", val links:List<String> = emptyList(),
+    val savedSpace:String="",val savedTitle:String="",val savedGroup:String=""
 )
 @Serializable data class SmartPage(
     val file:String,val name:String,val number:Int,val text:String="",val scan:Boolean=false,
     val image:Boolean=false,val result:String?=null,val error:String="",val exclude:Boolean=false,
     val rotation:Int=0,val crop:Int=0,val articleId:String="",val stamp:Long=0,
-    val warning:String="",val selected:Boolean=scan
+    val warning:String="",val selected:Boolean=scan,val beforeEdit:String?=null
 ) {
     val id get()="$file-$number"
     val source get()="$name · 第 $number 页"
@@ -25,7 +26,7 @@ import java.util.UUID
 @Serializable data class Outline(
     val title:String,val space:String,val group:String,val parts:List<Part>,
     val topic:String="",val grade:Int=3,val issues:List<String> = emptyList(),val include:Boolean=true,
-    val existing:String="",val duplicate:String="",val action:String="跳过",val similar:String=""
+    val existing:String="",val duplicate:String="",val action:String="跳过",val similar:String="",val abstractText:String=""
 ) {
     fun paragraphs():List<String>{
         val lines=mutableListOf<String>()
@@ -42,7 +43,7 @@ import java.util.UUID
     }
     fun ready()=include && (duplicate.isEmpty() || action!="跳过")
     fun info(batch:String,n:Int)=SourceInfo(batch,group.trim(),topic,grade,parts.map {it.page}.distinct(),
-        parts.filter { it.kind!="正文" }.groupBy { it.kind }.mapValues { e->e.value.joinToString("\n"){ it.text } },n,
+        parts.filter { it.kind!="正文" }.groupBy { it.kind }.mapValues { e->e.value.joinToString("\n"){ it.text } } + (if(abstractText.isBlank())emptyMap() else mapOf("AI 摘要" to abstractText)),n,
         parts.joinToString("\n"){it.original})
 }
 @Serializable data class ImportPrefs(
@@ -50,7 +51,7 @@ import java.util.UUID
     val slots:Int=3,val retries:Int=1,val budget:Int=0,val pagePrice:String="",val aiPrice:String="",
     val model:String="",val classify:String="",val correct:String="",val difficulty:String="",
     val joinPhotos:Boolean=true,val templates:Map<String,String> = emptyMap(),val costLimit:String="",
-    val analyzeSlots:Int=2,val classifySlots:Int=3,val global:Int=4
+    val analyzeSlots:Int=2,val classifySlots:Int=3,val global:Int=4,val notifyDone:Boolean=false,val summary:String=""
 )
 @Serializable data class SmartDraft(
     val id:String=UUID.randomUUID().toString(),val pages:List<SmartPage> = emptyList(),
@@ -69,16 +70,39 @@ object SmartRules {
     private val heading=Regex("""^(#{1,3}\s+|(?:passage|lesson|chapter|article|text|reading)\s+(?:[0-9ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)\b|第[一二三四五六七八九十百\d]+[章节课篇])""",RegexOption.IGNORE_CASE)
     private fun clean(t:String)=t.lowercase().replace(Regex("""\s+""")," ").trim()
     fun fingerprint(t:String)=Hashing.sha256(clean(t))
-    private fun parts(p:SmartPage):List<Part> = p.raw.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        .flatMap { it.chunked(2500) }.mapIndexed { i,t->Part(p.id+"-"+i,p.source,t) }
+    private fun parts(p:SmartPage):List<Part> {
+        fun split(t:String)=t.lines().map {it.trim()}.filter {it.isNotEmpty()}.flatMap {it.chunked(2500)}
+        val prior=p.beforeEdit?.let {split(it)}
+        val lines=split(p.raw)
+        return lines.mapIndexed { i,t->
+            val original=when {
+                prior==null->t
+                i==lines.lastIndex->prior.drop(i).joinToString("\n")
+                else->prior.getOrNull(i).orEmpty()
+            }
+            Part(p.id+"-"+i,p.source,t,original=original)
+        }
+    }
     fun chunks(d:SmartDraft):List<Chunk>{
         val out=mutableListOf<Chunk>()
         var prev:SmartPage?=null
         var source=""
-        for(p in d.pages.filterNot {it.exclude}){
+        val pages=d.pages.filterNot {it.exclude}
+        val edges=pages.filter { !it.image }.groupBy {it.file}.mapValues { (_,ps)->
+            ps.flatMap {p->
+                val lines=p.raw.trim().lines()
+                if(lines.size<3) emptyList() else listOf(lines.first().trim(),lines.last().trim()).distinct()
+            }.filter { it.length in 3..80 && !heading.containsMatchIn(it) && !section.matches(it) }
+                .groupingBy {it}.eachCount().filterValues {it>=3 && it*2>=ps.size}.keys
+        }
+        for(p in pages){
             val join=d.prefs.joinPhotos && p.image && prev?.image==true && d.prefs.mode!="每份文件"
             if(!join) source=p.file
             var blocks=parts(p)
+            val repeated=edges[p.file].orEmpty()
+            if(repeated.isNotEmpty())blocks=blocks.mapIndexed {i,b->
+                if((i==0 || i==blocks.lastIndex) && b.text in repeated)b.copy(kind="目录与页眉") else b
+            }
             if(join && prev!=null){
                 val earlier=parts(prev)
                 val n=(minOf(earlier.size,blocks.size,50) downTo 1).firstOrNull { k->
@@ -104,7 +128,7 @@ object SmartRules {
         for((i,b) in c.parts.withIndex()){
             val t=b.text
             val role=when {
-                b.kind=="重叠内容" -> b.kind
+                b.kind!="正文" -> b.kind
                 section.matches(t) -> "目录与页眉"
                 t.length<130 && heading.containsMatchIn(t) -> "标题"
                 Regex("""^(?:answer key|answers?\b|参考答案|答案)""",RegexOption.IGNORE_CASE).containsMatchIn(t) -> "答案"
@@ -152,6 +176,11 @@ object SmartRules {
             if(body.isNotEmpty() && body.last() !in ".!?。！？’”\"")issue+="结尾可能不完整"
             if(current.any {it.kind=="待检查" || it.kind=="重叠内容"})issue+="存在疑似重叠或未归类内容"
             if(current.any {it.kind=="题目"} && current.none {it.kind=="答案"})issue+="未匹配参考答案"
+            if(current.none {it.kind=="题目"} && current.any {it.kind=="答案"})issue+="答案缺少对应题目"
+            if(current.any {it.kind=="目录与页眉" && !section.matches(it.text)})issue+="已分离页眉或页码，请确认"
+            val pageIds=current.map {it.id.substringBeforeLast('-')}.distinct()
+            if(pageIds.zipWithNext().any { (a,b)->a.substringBeforeLast('-')==b.substringBeforeLast('-') &&
+                b.substringAfterLast('-').toInt()!=a.substringAfterLast('-').toInt()+1 })issue+="页码不连续，请检查缺页或顺序"
             val level=rank.takeIf {it in 1..5} ?: grade(body)
             val category=topic.ifBlank { when {
                 Regex("technology|science|computer|robot",RegexOption.IGNORE_CASE).containsMatchIn(body)->"科技"
@@ -189,6 +218,29 @@ object SmartRules {
         }
         flush()
         require(out.flatMap {it.parts}.map {it.id}==chunks.flatMap {it.parts}.map {it.id})
+        return out
+    }
+    fun verify(d:SmartDraft){
+        val expected=chunks(d).flatMap {it.parts}.associateBy {it.id}
+        val actual=d.rows.flatMap {it.parts}
+        require(expected.isNotEmpty() && expected.size==actual.size && expected.keys==actual.map {it.id}.toSet() &&
+            actual.all {it.kind in types && expected[it.id]?.original==it.original}){"存在重复、丢失或过期段落，请重新整理"}
+    }
+    fun revisions(rows:List<Outline>,json:String):List<Outline>{
+        var next=1
+        val out=jsonObject(json).getValue("groups").jsonArray.map {element->
+            val obj=element.jsonObject
+            val ids=obj.getValue("ids").jsonArray.map {it.jsonPrimitive.int}
+            require(ids.isNotEmpty() && ids.all {it==next++ && it<=rows.size})
+            val items=ids.map {rows[it-1]}
+            val x=items.first()
+            require(items.size==1 || items.all {it.existing.isEmpty() && it.include && it.duplicate.isBlank()})
+            fun get(key:String,max:Int,default:String)=obj[key]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf {it.isNotBlank()}?.also {require(it.length<=max)} ?: default
+            x.copy(title=if(x.existing.isEmpty())get("title",160,x.title) else x.title,
+                space=get("space",20,x.space),group=get("group",60,x.group),
+                abstractText=if(items.size>1)"" else x.abstractText,parts=items.flatMap {it.parts},issues=items.flatMap {it.issues}.distinct())
+        }
+        require(next==rows.size+1)
         return out
     }
     fun match(items:List<Outline>,library:List<Article>):List<Outline>{

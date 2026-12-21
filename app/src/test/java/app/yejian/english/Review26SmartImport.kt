@@ -83,4 +83,24 @@ class Review26SmartImport {
         assertTrue(q.paragraphs().isEmpty())
         assertTrue(q.issues.isNotEmpty())
     }
+    @Test fun revisionAndLossGuard(){
+        val pages=listOf(page(1,"Passage One\nRain.\nPassage Two\nSnow."))
+        val rows=plan(pages.single())
+        val merged=SmartRules.revisions(rows,"""{"groups":[{"ids":[1,2],"space":"天气"}]}""")
+        val d=SmartDraft(pages=pages,rows=merged)
+        SmartRules.verify(d)
+        assertEquals("天气",merged.single().space)
+        assertEquals(listOf("Rain.","Snow."),merged.single().paragraphs())
+        for(ids in listOf("1","1,1","2,1","1,2,3","")){
+            assertTrue(runCatching {SmartRules.revisions(rows,"""{"groups":[{"ids":[$ids]}]}""")}.isFailure)
+        }
+        assertTrue(runCatching { SmartRules.verify(d.copy(rows=rows.drop(1))) }.isFailure)
+        assertTrue(runCatching { SmartRules.verify(d.copy(rows=listOf(rows.first(),rows.first()))) }.isFailure)
+    }
+    @Test fun headersAndSkippedPages(){
+        val x=plan(*(listOf(1,3,4).map {page(it,"English Weekly\nThe news on day $it.\n$it")}).toTypedArray()).single()
+        assertEquals(3,x.paragraphs().size)
+        assertTrue(x.issues.any {it.contains("页码不连续")})
+        assertTrue(x.info("batch",1).original.contains("English Weekly"))
+    }
 }

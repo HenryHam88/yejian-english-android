@@ -60,7 +60,7 @@ import kotlinx.coroutines.*
     fun back(){
         when(tab){
             "资料","预览","历史"->close()
-            "段落","确认入库"->go("预览")
+            "调整建议","段落","确认入库"->go("预览")
             "校对页面"->go("页面")
             "清空","发送确认","撤销批次"->go(from)
             else->go("资料")
@@ -132,17 +132,37 @@ import kotlinx.coroutines.*
                     if(p.cloud && p.mode!="仅提取文字"){
                         Caption("发送所选正文、内容块、衔接上下文及整理要求，不发送其他书架资料。")
                         Text("结构分析 → "+w.serviceLabel(p.model))
-                        listOf("归类" to p.classify,"难度" to p.difficulty,"校对" to p.correct).filter {it.second.isNotBlank()}.forEach {
+                        listOf("归类" to p.classify,"难度" to p.difficulty,"校对" to p.correct,"摘要" to p.summary).filter {it.second.isNotBlank()}.forEach {
                             Text(it.first+" → "+w.serviceLabel(it.second))
                         }
                         Caption(if(only!=null)"仅重新分析选中篇目" else "包括选中的文字层、已识别图片内容及本批所选已有文章。")
                     }
                     if(d.rows.isNotEmpty())Warn("重新分析会替换相应预览，请先确认校对修改。")
-                    Caption("请求可能计费，试运行也会计入预算。失败、取消或中断的请求可能已经计费。")
+                    if(pages.isNotEmpty() || p.cloud && p.mode!="仅提取文字")Caption("请求可能计费，试运行也会计入预算。失败、取消或中断的请求可能已经计费。")
                     PrimaryButton("确认并继续",Modifier.fillMaxWidth()){w.process(trial,only)}
                     TextButton({back()}){Text("取消")}
                 }
-                "预览"->SmartPreview(s,d,rowsList,{idx=it;go("段落")},{go("确认入库")},{process(false,it)})
+                "预览"->SmartPreview(s,d,rowsList,{idx=it;go("段落")},{go("确认入库")},{process(false,it)},{w.suggestion.value=null;go("调整建议")})
+                "调整建议"->SmartScroll {
+                    val proposal by w.suggestion.collectAsState()
+                    var input by rememberSaveable {mutableStateOf("")}
+                    Caption("仅发送本批标题、空间、分组和指令给 "+w.serviceLabel(d.prefs.model)+"，可能计费。可调整命名、归类或合并相邻新篇，最多 80 篇。")
+                    SmartInput(input,"例如，把第 2、3 篇合并到真题空间",4){input=it.take(500);w.suggestion.value=null}
+                    PrimaryButton("确认发送并查看建议",enabled=input.isNotBlank() && d.rows.size<=80){w.propose(input)}
+                    proposal?.let { proposed->
+                        Text("调整前 "+d.rows.size+" 篇 → 调整后 "+proposed.size+" 篇")
+                        val byPart=d.rows.associateBy {it.parts.first().id}
+                        proposed.forEach {x->
+                            val originals=x.parts.mapNotNull {byPart[it.id]}
+                            if(originals.singleOrNull()!=x)YCard {
+                                originals.forEach { Caption(it.title+" · "+it.space+" / "+it.group) }
+                                Text("→ "+x.title+" · "+x.space+" / "+x.group)
+                            }
+                        }
+                        PrimaryButton("应用到预览"){w.changeRows(proposed);go("预览")}
+                    }
+                    TextButton({back()}){Text("放弃调整")}
+                }
                 "段落"->d.rows.getOrNull(idx)?.let { SmartEdit(s,d,idx){go("预览")} }
                 "确认入库"->SmartScroll {
                     val rows=d.rows.filter {it.ready()}
@@ -199,7 +219,8 @@ import kotlinx.coroutines.*
     val p=d.prefs
     val selected=d.pages.filterNot {it.exclude}
     val chars=selected.sumOf {it.raw.length}
-    val count=if(p.cloud && p.mode!="仅提取文字")SmartRules.chunks(d).size+pending else 0
+    val count=remember(d.pages,p.cloud,p.mode,p.joinPhotos){if(p.cloud && p.mode!="仅提取文字")SmartRules.chunks(d).size+pending else 0}
+    val used=remember(d.pages){d.pages.distinctBy {it.file}.sumOf {runCatching {w.files.file(it.file).length()}.getOrDefault(0L)}}
     SmartScroll {
         YCard(emphasized=true){
             Text(if(d.pages.isEmpty())"添加学习资料" else ""+d.pages.distinctBy {it.file}.size+" 份资料 · "+d.pages.size+" 页",style=MaterialTheme.typography.titleLarge)
@@ -231,7 +252,7 @@ import kotlinx.coroutines.*
             YCard {
                 Text("本机预检",style=MaterialTheme.typography.titleMedium)
                 Caption("待识别 $pending 页 · 已有 $chars 字符 · 失败 "+d.pages.count {it.error.isNotBlank()}+" 页")
-                Caption("设备可用 "+w.free+" MB · OCR 约 $pending 次，结构分析约 $count 批")
+                Caption("原文件 "+(used/1048576)+" MB · 设备可用 "+w.free+" MB · OCR 约 $pending 次，结构分析约 $count 批")
                 Caption("已请求 "+d.calls+" 次 · 按填写单价估算 "+("%.3f".format(d.cost))+" 元")
                 if(p.cloud)Caption("现有文本约 "+(chars/4)+"～$chars Token，未含 OCR 新增文本、提示与返回。附加模型按篇另计。")
                 d.warnings.forEach {Warn(it)}
@@ -275,6 +296,14 @@ import kotlinx.coroutines.*
     val spaces by s.spaces.collectAsState()
     SmartInput(p.space,"存入指定空间，留空自动规划"){set(p.copy(space=it.take(20)))}
     SmartChoices(listOf("自动")+spaces.map {it.name},p.space.ifBlank {"自动"}){set(p.copy(space=if(it=="自动")"" else it))}
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){allowed->
+        set(p.copy(notifyDone=allowed))
+        if(!allowed)w.notice.value="未开启通知，仍可在任务中查看进度"
+    }
+    SmartToggle("整理结束时通知我",p.notifyDone){
+        if(it && android.os.Build.VERSION.SDK_INT>=33)permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        else set(p.copy(notifyDone=it))
+    }
     SmartToggle("连续图片按一份资料分析",p.joinPhotos){set(p.copy(joinPhotos=it))}
     Text("整理模板",style=MaterialTheme.typography.titleMedium)
     var name by remember {mutableStateOf("")}
@@ -297,11 +326,12 @@ import kotlinx.coroutines.*
         @Composable fun choose(label:String,k:String,change:(String)->Unit){
             Text(label)
             SmartStrip {
-                YChip(if(label=="结构分析")"通用文本" else "沿用分析结果",k.isEmpty()){change("")}
+                YChip(if(label=="结构分析")"通用文本" else if(label=="可选摘要")"关闭" else "沿用分析结果",k.isEmpty()){change("")}
                 choices.forEach { (id,n)->YChip(n,k==id){change(id)} }
             }
         }
         choose("结构分析",p.model){set(p.copy(model=it))}
+        choose("可选摘要",p.summary){set(p.copy(summary=it))}
         choose("分类整理",p.classify){set(p.copy(classify=it))}
         choose("难度评估",p.difficulty){set(p.copy(difficulty=it))}
         choose("文字纠错建议",p.correct){set(p.copy(correct=it))}
@@ -334,8 +364,8 @@ import kotlinx.coroutines.*
     Caption("共 "+pages.size+" 页 · "+pages.count { it.pending }+" 页待识别。改变页面会清空分篇预览，识别结果仍保留。")
     SmartStrip {
         YChip("只看失败",failed){failed=!failed}
-        TextButton({replace(pages.sortedWith(compareBy<SmartPage>{it.name}.thenBy{it.number}))}){Text("按名称")}
-        TextButton({replace(pages.sortedBy {it.stamp})}){Text("按修改时间")}
+        TextButton({replace(pages.sortedWith(compareBy<SmartPage>{Regex("[0-9]+").replace(it.name.lowercase()){n->n.value.padStart(15,'0')}}.thenBy{it.number}))}){Text("按名称")}
+        TextButton({replace(pages.sortedBy {it.stamp})}){Text("按拍摄或修改时间")}
         TextButton({replace(pages.map {it.copy(exclude=false)})}){Text("全部保留")}
         TextButton({replace(pages.map {it.copy(exclude=true)})}){Text("全部排除")}
     }
@@ -382,18 +412,19 @@ import kotlinx.coroutines.*
                 TextButton({x=x.copy(crop=(x.crop+5)%25,result=null,selected=true);raw=""}){Text("上下裁剪 "+x.crop+"%")}
                 TextButton({x=p;raw=p.raw}){Text("还原")}
             }
-            if(p.scan)SmartToggle("发送本页图像做 OCR",x.selected){x=x.copy(selected=it);raw=if(it)x.result.orEmpty() else p.text}
+            SmartToggle("发送本页图像做 OCR",x.selected){x=x.copy(selected=it);raw=if(it)x.result.orEmpty() else p.text}
             if(x.selected)TextButton({x=x.copy(result=null,error="");raw=""}){Text("清除本页结果，下一次重新识别")}
         }
         if(p.articleId.isEmpty())SmartInput(raw,"校对文字，待 OCR 的页面可留空",14){raw=it}
         else Text(p.text)
         PrimaryButton("保存页面",enabled=x.selected || raw.isNotBlank()){
-            save(if(x.selected)x.copy(result=raw.takeIf {it.isNotBlank()},error="") else x.copy(text=raw,error=""))
+            val prior=if(raw.isNotBlank() && raw!=x.raw)x.beforeEdit ?: x.raw.takeIf {it.isNotBlank()} else x.beforeEdit
+            save(if(x.selected)x.copy(result=raw.takeIf {it.isNotBlank()},error="",beforeEdit=prior) else x.copy(text=raw,error="",beforeEdit=prior))
         }
     }
 }
 
-@Composable private fun ColumnScope.SmartPreview(s:AppState,d:SmartDraft,list:LazyListState,edit:(Int)->Unit,save:()->Unit,again:(Int)->Unit){
+@Composable private fun ColumnScope.SmartPreview(s:AppState,d:SmartDraft,list:LazyListState,edit:(Int)->Unit,save:()->Unit,again:(Int)->Unit,adjust:()->Unit){
     val w=s.organizer
     val rows=d.rows
     if(rows.isEmpty()){Caption("添加资料并完成整理后，可在这里核对分篇与空间。");return}
@@ -401,7 +432,7 @@ import kotlinx.coroutines.*
     fun update(i:Int,x:Outline){w.changeRows(rows.toMutableList().apply{set(i,x)})}
     fun merge(i:Int){
         val a=rows[i];val b=rows[i+1]
-        w.changeRows(rows.take(i)+a.copy(parts=a.parts+b.parts,issues=(a.issues+b.issues).distinct())+rows.drop(i+2))
+        w.changeRows(rows.take(i)+a.copy(abstractText="",parts=a.parts+b.parts,issues=(a.issues+b.issues).distinct())+rows.drop(i+2))
     }
     val n=rows.count {it.ready()}
     val errors=rows.count {it.issues.isNotEmpty()}
@@ -409,6 +440,7 @@ import kotlinx.coroutines.*
     Caption("共 "+rows.size+" 篇 · 待检查 $errors · 重复或相似 $dup")
     SmartChoices(listOf("全部","待检查","重复","按空间"),filter){filter=it}
     SmartStrip {
+        if(d.prefs.cloud)TextButton(adjust){Text("AI 调整")}
         TextButton({w.reverse(false)}){Text("撤销")}
         TextButton({w.reverse(true)}){Text("恢复")}
         TextButton({w.changeRows(rows)}){Text("重新查重")}

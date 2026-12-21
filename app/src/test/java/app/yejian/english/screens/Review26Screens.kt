@@ -1191,7 +1191,7 @@ data: [DONE]
         w.testOcr=fake
         rule.runOnIdle { w.edit(SmartDraft(pages=files,prefs=ImportPrefs(budget=1)));w.process() }
         smartIdle(s)
-        assertEquals(1,fake.uploads.size)
+        assertEquals(w.notice.value+" free="+w.free+" pages="+w.draft.value.pages.map {it.error},1,fake.uploads.size)
         assertEquals(2,w.draft.value.pages.count { it.pending })
         val s2=state()
         val w2=s2.organizer
@@ -1219,5 +1219,28 @@ data: [DONE]
         assertEquals(2,n)
         assertEquals("English",w.draft.value.rows.single().space)
         assertEquals("A river.",w.draft.value.rows.single().paragraphs().single())
+    }
+    @Test fun smartTransactionRollsBackThenCanRetry(){
+        val s=state()
+        val w=s.organizer
+        smartIdle(s)
+        rule.runOnIdle { w.paste("事务验证","Passage One\nFirst.\nPassage Two\nSecond.") }
+        smartIdle(s)
+        rule.runOnIdle { w.process() }
+        smartIdle(s)
+        val f=AppState::class.java.getDeclaredField("db").apply {isAccessible=true}
+        val db=(f.get(s) as app.yejian.english.data.db.YejianDb).openHelper.writableDatabase
+        db.execSQL("CREATE TRIGGER reject_second BEFORE INSERT ON articles WHEN NEW.title='Passage Two' BEGIN SELECT RAISE(ABORT,'reject'); END")
+        rule.runOnIdle { w.save() }
+        smartIdle(s)
+        assertFalse(w.draft.value.saved)
+        val reloaded=state()
+        assertFalse(reloaded.spaces.value.any {it.name=="事务验证"})
+        assertFalse(reloaded.articles.value.any {it.sourceInfo?.batch==w.draft.value.id})
+        db.execSQL("DROP TRIGGER reject_second")
+        rule.runOnIdle { w.save() }
+        smartIdle(s)
+        assertTrue(w.notice.value,w.draft.value.saved)
+        assertEquals(2,state().articles.value.count {it.sourceInfo?.batch==w.draft.value.id})
     }
 }

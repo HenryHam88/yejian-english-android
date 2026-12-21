@@ -16,6 +16,7 @@ import java.util.zip.*
 class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,private val scope:CoroutineScope) {
     internal val files=SmartFiles(ctx)
     val draft=MutableStateFlow(SmartDraft())
+    val suggestion=MutableStateFlow<List<Outline>?>(null)
     val busy=MutableStateFlow("正在读取草稿")
     val notice=MutableStateFlow("")
     val free get()=files.dir.usableSpace/1048576
@@ -53,6 +54,7 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
     }
     fun edit(d:SmartDraft){
         if(busy.value.isNotEmpty())return
+        suggestion.value=null
         draft.value=d
         saver?.cancel()
         saver=scope.launch {delay(250);try{checkpoint()}catch(e:CancellationException){throw e}catch(_:Exception){notice.value="草稿保存失败，请检查可用空间"}}
@@ -74,6 +76,7 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
     }
     private fun task(name:String,run:suspend ()->Unit){
         if(busy.value.isNotEmpty())return
+        suggestion.value=null
         busy.value=name;notice.value=""
         saver?.cancel()
         worker=scope.launch {
@@ -83,9 +86,24 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
             finally {
                 withContext(NonCancellable){
                     try{checkpoint()}catch(_:Exception){notice.value="未能保存草稿，请释放空间后重试"}
+                    if(name=="准备识别" || name=="事务入库")completion()
                     busy.value=""
                 }
             }
+        }
+    }
+    private fun completion(){
+        if(!draft.value.prefs.notifyDone)return
+        runCatching {
+            val context=files.ctx
+            val manager=context.getSystemService(android.app.NotificationManager::class.java) ?: return
+            if(!manager.areNotificationsEnabled())return
+            manager.createNotificationChannel(android.app.NotificationChannel("smart","智能导入",android.app.NotificationManager.IMPORTANCE_DEFAULT))
+            val intent=context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+            val tap=android.app.PendingIntent.getActivity(context,32,intent,android.app.PendingIntent.FLAG_IMMUTABLE)
+            manager.notify(32,android.app.Notification.Builder(context,"smart").setSmallIcon(android.R.drawable.stat_notify_more)
+                .setContentTitle("页间 · 智能导入").setContentText("本次处理已结束，请打开智能导入查看结果。")
+                .setAutoCancel(true).setContentIntent(tap).build())
         }
     }
     fun pause(){worker?.cancel()}
@@ -135,6 +153,7 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
                 val d=draft.value
                 draft.value=d.copy(warnings=d.warnings+("$name · "+(if(e is IllegalStateException)e.message else "读取失败，请单独重选")))
             }
+            if(u.authority==files.ctx.packageName+".smartcamera")runCatching {files.resolver.delete(u,null,null)}
             if(i%10==0)checkpoint()
         }
     }
@@ -235,10 +254,10 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
             }
         }
         var rows=withContext(Dispatchers.Default){SmartRules.assemble(draft.value,chunks,marks)}
-        if(remote)for((key,job) in listOf(p.classify to "归类",p.difficulty to "难度",p.correct to "校对")){
+        if(remote)for((key,job) in listOf(p.classify to "归类",p.difficulty to "难度",p.correct to "校对",p.summary to "摘要")){
             if(key.isBlank())continue
             rows=parallel(rows,minOf(p.classifySlots,p.global),job){_,x->
-                val prompt="执行$job。"+p.prompt+"""。返回 {"topic":"主题","space":"空间名","group":"分组","grade":3,"issues":"疑似识别错误及改正建议"}。不要重写原文。内容："""+x.parts.joinToString("\n"){it.text}.take(6000)
+                val prompt="执行$job。"+p.prompt+"""。返回 {"topic":"主题","space":"空间名","group":"分组","grade":3,"issues":"疑似识别错误及改正建议","summary":"按要求概括正文，不提供试题答案"}。不要重写原文。内容："""+x.parts.joinToString("\n"){it.text}.take(6000)
                 val result=chat(key,prompt)
                 val obj=try{SmartRules.jsonObject(result)}catch(_:Exception){
                     draft.value=draft.value.copy(cache=draft.value.cache.filterValues {it!=result})
@@ -248,6 +267,7 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
                 when(job){
                     "归类"->x.copy(topic=field("topic").ifBlank {x.topic},group=field("group").ifBlank {x.group},
                         space=if(p.space.isNotBlank())p.space else field("space").ifBlank { x.space }.take(20))
+                    "摘要"->x.copy(abstractText=field("summary"))
                     "难度"->x.copy(grade=field("grade").toIntOrNull()?.coerceIn(1,5) ?: x.grade)
                     else->x.copy(issues=x.issues+listOfNotNull(field("issues").takeIf {it.isNotBlank()}))
                 }
@@ -280,6 +300,18 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
         if(only!=null)undo.addLast(d.rows) else {undo.clear();redo.clear()}
         draft.value=draft.value.copy(rows=matched)
         notice.value="已生成预览，请检查分篇和归属后保存"
+    }
+    fun propose(instruction:String)=task("生成调整建议"){
+        val d=draft.value
+        require(d.prefs.cloud && d.rows.size in 1..80 && instruction.isNotBlank()){"请启用 AI，单次调整最多 80 篇"}
+        val list=buildJsonArray {d.rows.forEachIndexed {i,x->addJsonArray {add(i+1);add(x.title);add(x.space);add(x.group)}}}
+        val answer=chat(d.prefs.model,"整理指令："+instruction.take(500)+
+            """。只改标题、空间和分组，允许合并相邻文章。返回 {"groups":[{"ids":[1],"title":"标题","space":"空间","group":"分组"}]}。依次完整覆盖所有序号各一次，空间最多20字。输入："""+list)
+        try { suggestion.value=SmartRules.revisions(d.rows,answer) }
+        catch(_:Exception){
+            draft.value=draft.value.copy(cache=draft.value.cache.filterValues {it!=answer})
+            error("建议有遗漏、越界或合并冲突，保留原预览")
+        }
     }
     fun save()=task("事务入库"){
         val d=draft.value

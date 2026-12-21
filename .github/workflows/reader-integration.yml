@@ -1,6 +1,7 @@
 name: Reader integration
 on:
   push:
+    paths-ignore: ['.github/workflows/smart-device.yml']
     branches: [feature/yejian-1.0.26, feature/yejian-1.0.32]
 permissions:
   contents: read
