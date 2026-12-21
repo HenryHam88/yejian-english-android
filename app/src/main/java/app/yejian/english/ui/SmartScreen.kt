@@ -447,7 +447,7 @@ import kotlinx.coroutines.*
                 if(x.warning.isNotBlank())Caption(x.warning)
                 if(x.error.isNotBlank())Warn(x.error)
                 if(x.raw.isNotBlank())Text(x.raw.take(130),maxLines=2)
-                if(adjusting)SmartStrip {
+                SmartStrip {
                     TextButton({edit(i)}){Text("校对")}
                     TextButton({move(i,i-1)},enabled=i>0){Text("上移")}
                     TextButton({move(i,i+1)},enabled=i<pages.lastIndex){Text("下移")}
