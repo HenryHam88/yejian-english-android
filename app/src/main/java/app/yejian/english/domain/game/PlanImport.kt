@@ -8,7 +8,7 @@ data class ImportRow(val entry:PlanWord,val wrong:Int,val mastered:Boolean) {
     fun matches(text:String):Boolean = text.isEmpty() || key.contains(text,true) ||
         entry.origins.any { it.zh.contains(text,true) }
 }
-data class ImportPool(val rows:List<ImportRow>,val raw:Int,val invalid:Int,val maxOriginal:Int) {
+class ImportPool(val rows:List<ImportRow>,val raw:Int,val invalid:Int,val maxOriginal:Int) {
     val duplicates get()=raw-invalid-rows.size
     fun ordered(order:String,plan:StudyPlan?=null):List<ImportRow> {
         // Source order is deterministic. Never derive import positions from the plan's remaining words.
@@ -39,8 +39,9 @@ fun mergePlanSources(parts:List<List<PlanWord>>, stats:Collection<SpellStat> = e
     val historical=history.flatMap { it.wrongWords }.groupingBy { GameText.norm(it) }.eachCount()
     val rows=groups.map { (k,group)->
         val main=group.minWith(compareBy<PlanWord> { it.grade }.thenBy { it.w.zh.isBlank() })
+        val sense=if(main.w.zh.isNotBlank()) main.w else group.firstOrNull { it.w.zh.isNotBlank() }?.w ?: main.w
         val origins=group.map { WordOrigin(it.source,it.number,it.w.zh,it.w.pos) }
-        val entry=main.copy(w=main.w.copy(word=main.w.word.trim(),isNew=true),origins=origins,grade=group.minOf { it.grade })
+        val entry=main.copy(w=sense.copy(word=main.w.word.trim(),isNew=true),origins=origins,grade=group.minOf { it.grade })
         val records=byWord[k].orEmpty()
         ImportRow(entry,maxOf(records.sumOf { it.wrong },historical[k] ?: 0),records.any { it.mastered })
     }

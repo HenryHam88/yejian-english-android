@@ -170,4 +170,18 @@ class Review26Reliability {
     @Test fun stopWaitingBatch()=queueCase(false,true)
     @Test fun stopRunningBatch()=queueCase(true,false)
     @Test fun runBatchesInOrder()=queueCase(false,false)
+    @Test fun segmentedPlanBackupRestore() {
+        val plan=app.yejian.english.domain.game.StudyPlan("big","large")
+        val packed=app.yejian.english.domain.game.PlanCodec.encode(plan)
+        val key="game:plan:big"
+        val backup=archive.copy(game=listOf(key+"\u0000"+packed))
+        store.replaceAll(backup)
+        assertEquals(backup.game,store.snapshot().game)
+        val value="xyz123".repeat(400000)
+        db.dao().clearKv()
+        db.dao().insertKv(app.yejian.english.data.PlanStorage.split(key,value))
+        assertEquals(key+"\u0000"+value,store.snapshot().game.single())
+        runBlocking { db.dao().removePlanParts(app.yejian.english.data.PlanStorage.prefix(key)) }
+        assertEquals(1,db.dao().kvSync().size)
+    }
 }

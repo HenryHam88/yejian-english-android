@@ -75,7 +75,7 @@ private suspend fun buildPool(s:AppState,sources:List<WordSourceOption>,manual:S
         }
         withContext(Dispatchers.Default){
             val words=when{
-                entries!=null->entries.map { GameWord(it.headword,it.zh,it.pos,it.example) }
+                entries!=null->entries.map { GameWord(it.originalSpelling.ifBlank { it.headword },it.zh,it.pos,it.example) }
                 o.id=="h"->history.asReversed().flatMap { it.wrongWords }.distinct().map { GameWord(it,"") }
                 o.id=="m"->manual.lines().filter { it.isNotBlank() }.map { line->
                     val parts=line.trim().split(Regex("[\\t,， ]+"),limit=2)
@@ -105,7 +105,7 @@ private suspend fun buildPool(s:AppState,sources:List<WordSourceOption>,manual:S
     var menu by remember { mutableStateOf(false) }
     var manual by remember {mutableStateOf("")}
     var order by remember {mutableStateOf(p.rules.order)}
-    var pick by remember(sources,manual){mutableStateOf<Set<String>?>(null)}
+    var pick by remember(sources,manual,version){mutableStateOf<Set<String>?>(null)}
     var filters by remember(sources){mutableStateOf(ImportFilter())}
     var random by remember(sources){mutableStateOf("")}
     var advanced by remember {mutableStateOf(false)}
@@ -124,7 +124,7 @@ private suspend fun buildPool(s:AppState,sources:List<WordSourceOption>,manual:S
         if(data!=null) value=withContext(Dispatchers.Default){data.ordered(order,p)}
     }}
     val rows=ordered
-    val view by key(rows,filters){produceState<ImportView?>(null){
+    val view by key(data,order,rows!=null,filters){produceState<ImportView?>(null){
         if(data!=null && rows!=null) {
             val f=filters
             value=withContext(Dispatchers.Default){ importView(data,rows,p,f) }
@@ -230,6 +230,8 @@ private suspend fun buildPool(s:AppState,sources:List<WordSourceOption>,manual:S
             text={Column(Modifier.verticalScroll(rememberScrollState())){
                 Text(why.explain())
                 Caption("拼写难度估算，范围 1～5。相同拼写取各来源最低级。")
+                val dict=s.dict.full
+                if(dict!=null) Caption("柯林斯 ${dict.collins(x.w.answer)} 星 · "+if(dict.oxford(x.w.answer))"牛津核心词" else "未标记为牛津核心词")
                 if(k in p.words) Text("本计划个人难度 Lv.${p.personal(k)} · 错 ${p.stat(k).wrong} 次")
                 else Caption("当前计划未收录，暂无个人练习数据。")
                 x.origins.forEach { Text("${it.name} #${it.number}  ${it.pos}  ${it.zh}",Modifier.padding(vertical=5.dp)) }

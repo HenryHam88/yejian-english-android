@@ -9,6 +9,7 @@ enum class BankStatus(val zh: String) { DEMO_SAMPLE("演示样本 · 待接入�
 data class BankEntry(
     val headword: String, val pos: String = "", val zh: String = "", val example: String = "", val tags: List<String> = emptyList(),
     val note: String = "", val senseId: String? = null, val aiFilled: Set<String> = emptySet(), val needsReview: Set<String> = emptySet(),
+    @kotlinx.serialization.Transient val originalSpelling: String = "",
 ) { val point get() = TestPoint(headword.lowercase(), pos, senseId ?: (headword.lowercase().replace(' ', '_') + "." + pos.ifEmpty { "x" } + "." + zh.hashCode().toUInt().toString(16))) }
 
 data class WordBank(val id: String, val name: String, val source: String, val version: String, val status: BankStatus, val entries: MutableList<BankEntry> = mutableListOf())

@@ -53,4 +53,31 @@ class Review26MultiImport {
         assertEquals(raw,PlanStorage.join(parts.reversed())[k])
         assertTrue(runCatching{ PlanStorage.join(parts.dropLast(1)) }.isFailure)
     }
+    @Test fun allBundledSpellingsSurviveMergeAndPersistence() {
+        val loaded=app.yejian.english.domain.dict.DictAssets.loadAll(
+            { path->java.io.File("src/main/assets",path).inputStream() },
+            app.yejian.english.domain.dict.BuiltinDictionary())
+        assertTrue(loaded.errors.toString(),loaded.errors.isEmpty())
+        val byId=loaded.banks.associate { (b,entries)->
+            b.bankId to entries.mapIndexed { i,e->
+                PlanWord(GameWord(e.originalSpelling,e.zh,e.pos),i+1,b.bankId,2)
+            }
+        }
+        val four=mergePlanSources(listOf("chuzhong","gaozhong","cet4","cet6").map { byId.getValue(it) })
+        assertEquals(14265,four.raw)
+        assertEquals(7552,four.rows.size)
+        val combined=mergePlanSources(byId.values.toList())
+        assertEquals(67330,combined.raw)
+        assertEquals(19937,combined.rows.size)
+        assertTrue(combined.rows.any { it.key=="socks" })
+        val plan=p.appendPreview(combined.ordered("原始序号").map { it.entry },"原始序号")
+        val packed=PlanCodec.encode(plan)
+        val key="game:plan:"+p.id
+        val split=PlanStorage.split(key,packed)
+        assertTrue(split.size>1)
+        val restored=PlanCodec.decode(PlanStorage.join(split).getValue(key))!!
+        assertEquals(plan.words.size,restored.words.size)
+        assertEquals(plan.levels,restored.levels)
+        assertEquals(plan.words["socks"],restored.words["socks"])
+    }
 }
