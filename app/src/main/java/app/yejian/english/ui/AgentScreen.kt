@@ -70,7 +70,9 @@ import java.io.File
     var retry by remember {mutableStateOf(false)}
     val notification=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){w.edit(d.copy(notify=it))}
     val documents=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){if(it.isNotEmpty())w.attach(it)}
-    val tree=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){if(it!=null)w.attach(listOf(it),true)}
+    val folder by w.pendingFolder.collectAsState()
+    val tree=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){if(it!=null)w.previewFolder(it)}
+    LaunchedEffect(folder){if(folder.isNotEmpty())tab="选择文件"}
     val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){if(it)w.attach(listOf(Uri.parse(photo)))}
     LaunchedEffect(Unit){w.start(target)}
     fun back(){when(tab){""->close();"核对文章","确认写入"->tab="整理结果";"校对"->tab="资料";else->tab=""}}
@@ -88,6 +90,8 @@ import java.io.File
             if(alert.isNotEmpty())TextButton({w.alert.value=""}){Text(alert,color=c.danger)}
             if(!idle){
                 LinearProgressIndicator(Modifier.fillMaxWidth())
+                val stream by w.live.collectAsState()
+                if(stream.isNotBlank())Text(stream.takeLast(180),maxLines=4)
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Text(busy,Modifier.weight(1f))
                     if(busy !in listOf("写入中","撤销中","切换中"))TextButton({w.pause()}){Text("暂停")}
@@ -102,7 +106,7 @@ import java.io.File
                         if(g.readable.isNotEmpty())YChip("书架 "+g.readable.size,false){tab="书架"}
                     }
                     val list=rememberLazyListState()
-                    LaunchedEffect(d.turns.size){if(d.turns.isNotEmpty() && !list.isScrollInProgress)list.scrollToItem(d.turns.lastIndex)}
+                    LaunchedEffect(d.turns.size){if(d.turns.isNotEmpty() && !list.isScrollInProgress && (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index?:d.turns.lastIndex)>=d.turns.lastIndex-2)list.scrollToItem(d.turns.lastIndex)}
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=16.dp)){
                         if(d.turns.isEmpty())item{
                             Spacer(Modifier.height(34.dp))
@@ -149,6 +153,15 @@ import java.io.File
                         Spacer(Modifier.weight(1f))
                         if(idle)TextButton({retry=false;tab="发送确认"}){Text("发送")}
                         else TextButton({w.supplement()},enabled=queued.isNotBlank()){Text("暂停并补充")}
+                    }
+                }
+                "选择文件"->{
+                    var chosen by remember(folder){mutableStateOf(folder.map {it.first}.toSet())}
+                    LazyColumn(Modifier.weight(1f)){
+                        items(folder){(uri,name)->SmartToggle(name,uri in chosen){chosen=if(it)chosen+uri else chosen-uri}}
+                    }
+                    PrimaryButton("添加 "+chosen.size+" 个文件",enabled=idle && chosen.isNotEmpty()){
+                        w.attach(chosen.toList());w.pendingFolder.value=emptyList();tab=""
                     }
                 }
                 "添加资料"->AgentScroll{
@@ -338,6 +351,8 @@ import java.io.File
                             w.edit(d.copy(stages=if(it=="继承")d.stages-stage else d.stages+(stage to it)))
                         }
                     }
+                    SmartToggle("后台中断后自动续跑",d.resumeAllowed){w.edit(d.copy(resumeAllowed=it))}
+                    Caption("仅在无未决请求且服务未变化时继续。后台恢复只生成草稿，可能产生后续费用。")
                     SmartToggle("处理结束通知",d.notify){
                         if(it && android.os.Build.VERSION.SDK_INT>=33)notification.launch("android.permission.POST_NOTIFICATIONS")
                         else w.edit(d.copy(notify=it))
@@ -345,6 +360,7 @@ import java.io.File
                     Caption("文本请求 "+d.calls+" 次 · 输入输出约 "+d.chars+" 字符 · OCR "+d.scans+" 页次。实际费用以服务商为准。")
                     TextButton({tab="权限与空间"}){Text("权限与空间")}
                     TextButton({tab="资料"}){Text("查看资料")}
+                    TextButton({w.clearRequests();tab=""}){Text("仅清除模型回复缓存")}
                     TextButton({tab="清理附件"}){Text("清理附件与请求缓存")}
                     TextButton({tab="删除会话"}){Text("删除本次对话")}
                 }
@@ -424,6 +440,8 @@ import java.io.File
                             if(expanded)SelectionContainer {Text(value)}
                         }
                         Text("原文对照",style=MaterialTheme.typography.titleLarge)
+                        val diff=remember(r.original,body){AgentDocument.difference(r.original,body)}
+                        Caption(diff)
                         SelectionContainer {Text(r.original,fontFamily=FontFamily.Serif)}
                         val changed=body!=r.paragraphs.joinToString("\n")
                         val issues=if(changed)(r.issues+AgentDocument.verify(r.original,body)+"手动修改正文").distinct() else r.issues

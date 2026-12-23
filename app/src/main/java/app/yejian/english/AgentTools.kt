@@ -11,7 +11,7 @@ import kotlinx.serialization.json.*
 @Serializable internal data class ToolCall(val tool:String,val query:String="",val ref:String="",val offset:Int=0,
     val changes:List<ToolEdit> = emptyList(),val message:String="",val newSpace:String="",val rename:String="",
     val target:String="",val removeSpace:String="")
-internal data class Decision(val message:String,val proposal:ChangeSet?=null,val focus:String="",val full:Boolean=false)
+internal data class AgentDecision(val message:String,val proposal:ChangeSet?=null,val focus:String="",val full:Boolean=false)
 
 /** Only session aliases cross the model boundary. The loop cannot write to Room. */
 internal class AgentTools(private val d:Conversation,spaces:List<Space>,articles:List<Article>){
@@ -57,7 +57,7 @@ internal class AgentTools(private val d:Conversation,spaces:List<Space>,articles
             newSpace=c.newSpace.ifEmpty {prior?.newSpace.orEmpty()},renameTo=c.rename.ifEmpty {prior?.renameTo.orEmpty()},
             rows=rows+more,targetId=target,removeId=removed?.id.orEmpty(),removeStamp=removed?.stamp().orEmpty())
     }
-    suspend fun run(goal:String,ask:suspend(String)->String,trace:(String,String)->Unit):Decision{
+    suspend fun run(goal:String,ask:suspend(String)->String,trace:(String,String)->Unit):AgentDecision{
         val brief=buildJsonArray {
             drafts.forEach {(ref,p)->addJsonObject {put("ref",ref);put("title",p.title);put("group",p.group);put("locked",p.locked)}}
         }
@@ -100,10 +100,10 @@ $goal"""
                     val t=docs[c.ref]?.current?.fullText?:drafts.getValue(c.ref).paragraphs.joinToString("\n")
                     buildJsonObject {put("length",t.length);put("text",t.drop(c.offset).take(6000))}
                 }
-                "plan"->return Decision(c.message,propose(c))
-                "reply"->return Decision(c.message.ifBlank {"请明确目标空间或文章范围"})
-                "revise"->return Decision(c.message,focus=drafts[c.ref]?.key?:error("请点选要修正的草稿"))
-                "rebuild"->return Decision(c.message,full=true)
+                "plan"->return AgentDecision(c.message,propose(c))
+                "reply"->return AgentDecision(c.message.ifBlank {"请明确目标空间或文章范围"})
+                "revise"->return AgentDecision(c.message,focus=drafts[c.ref]?.key?:error("请点选要修正的草稿"))
+                "rebuild"->return AgentDecision(c.message,full=true)
                 else->error("未知工具，已拒绝")
             }
             log.append(agentJson.encodeToString(c)).append('\n').append(result).append('\n')

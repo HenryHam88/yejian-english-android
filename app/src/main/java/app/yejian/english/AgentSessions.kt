@@ -20,7 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
 @Serializable internal data class Receipt(val id:String,val ids:List<String>,val note:String="",val undone:Set<String> = emptySet(),val merged:Boolean=false)
 @Serializable internal data class Conversation(
     val id:String=fresh(),val name:String="新对话",val pinned:Boolean=false,val grant:Grant=Grant(destination="default"),
-    val window:Int=25000,val epoch:Long=0,val notify:Boolean=false,val stages:Map<String,String> = emptyMap(),
+    val readVersions:Map<String,String> = emptyMap(),val resumeAllowed:Boolean=false,val runId:String="",val providerStamp:String="",val runningRemote:Boolean=false,
+    val inFlight:Set<String> = emptySet(),val window:Int=25000,val epoch:Long=0,val notify:Boolean=false,val stages:Map<String,String> = emptyMap(),
     val pages:List<SmartPage> = emptyList(),val turns:List<Turn> = emptyList(),val plan:ChangeSet?=null,
     val past:List<ChangeSet> = emptyList(),val future:List<ChangeSet> = emptyList(),val receipts:List<Receipt> = emptyList(),
     val model:String="",val reviewer:String="",val effort:String="",val ocr:Boolean=true,val review:Boolean=false,
@@ -36,11 +37,29 @@ internal data class HistoryRow(val id:String,val name:String,val pinned:Boolean,
 class AgentWorker(ctx:Context,params:WorkerParameters):CoroutineWorker(ctx,params){
     override suspend fun doWork():Result {
         val id=inputData.getString("id")?:return Result.failure()
-        // An interrupted cloud request requires human review. Never reconstruct it from WorkData.
-        running[id]?.join()
-        return Result.success()
+        val ticket=inputData.getString("ticket")?:return Result.failure()
+        running[id]?.let {it.join();return Result.success()}
+        if(!leases.add(id))return Result.retry()
+        val store=androidx.lifecycle.ViewModelStore()
+        return try {
+            withContext(Dispatchers.Main.immediate){
+                val owner=object:androidx.lifecycle.ViewModelStoreOwner {override val viewModelStore=store}
+                val app=androidx.lifecycle.ViewModelProvider(owner,
+                    androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.getInstance(applicationContext as android.app.Application))[AppState::class.java]
+                withTimeout(90000){app.loaded.first {it}}
+                app.sessions.resumeSaved(id,ticket)
+            }
+            Result.success()
+        }catch(e:CancellationException){throw e}
+        catch(_:Exception){Result.failure()}
+        finally{
+            withContext(NonCancellable+Dispatchers.Main.immediate){store.clear();leases.remove(id)}
+        }
     }
-    companion object {internal val running=ConcurrentHashMap<String,Job>()}
+    companion object {
+        internal val running=ConcurrentHashMap<String,Job>()
+        internal val leases=ConcurrentHashMap.newKeySet<String>()
+    }
 }
 
 internal class AgentSessions(val app:AppState,ctx:Context,private val scope:CoroutineScope){
@@ -48,6 +67,22 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
     private var d:Conversation
         get()=current.value
         set(value){current.value=value}
+    private var recovering=false
+    val live=MutableStateFlow("")
+    internal suspend fun resumeSaved(id:String,ticket:String){
+        val x=withContext(Dispatchers.IO){read(id)}
+        if(!x.resumeAllowed || x.epoch!=epoch || x.runId!=ticket || x.pending.isBlank())return
+        d=x
+        if(x.inFlight.isNotEmpty() || x.providerStamp!=providerStamp() || x.grant.until in 1L..System.currentTimeMillis()){
+            d=x.copy(runId="").say("任务已暂停。服务或授权有变化，或上次请求可能已计费。请核对后继续。")
+            checkpoint()
+            if(x.notify)notifyResult()
+            return
+        }
+        recovering=true
+        send(x.pending,x.runningRemote,services(),true)
+        try{job?.join()}finally{withContext(NonCancellable){job?.cancelAndJoin()}}
+    }
     val busy=MutableStateFlow("")
     val alert=MutableStateFlow("")
     val history=MutableStateFlow<List<HistoryRow>>(emptyList())
@@ -136,7 +171,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
             try{
                 if(label=="整理中"){
                     AgentWorker.running[key]=currentCoroutineContext().job
-                    runCatching {WorkManager.getInstance(context).enqueue(OneTimeWorkRequestBuilder<AgentWorker>().setInputData(workDataOf("id" to key)).build())}
+
                 }
                 block()
             }catch(e:CancellationException){alert.value="已暂停。已完成的步骤会保留，未返回的请求可能已计费。"}
@@ -150,7 +185,11 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
                     else->null
                 }?:"操作未完成，请检查文件、模型配置或网络。可继续上次任务。"
             }finally{
-                AgentWorker.running.remove(key)
+                live.value=""
+                if(label=="整理中"){
+                    d=d.copy(runId="")
+                    AgentWorker.running.remove(key)
+                }
                 withContext(NonCancellable){
                     persist()
                     monitor?.let {
@@ -176,6 +215,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
     }
     fun pause(){if(busy.value !in listOf("写入中","撤销中","切换中"))job?.cancel()}
     fun switch(id:String="",delete:Boolean=false)=task("切换中"){
+        require(id !in AgentWorker.leases && id !in AgentWorker.running.keys){"该对话正在后台恢复，请稍后打开"}
         queued.value=""
         if(delete){
             withContext(Dispatchers.IO){check(folder(d.id).deleteRecursively())}
@@ -202,6 +242,10 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
             turns=d.turns.take(index),draft=d.turns[index].text,plan=null,past=emptyList(),future=emptyList(),
             focus="",cache=emptyMap(),calls=0,chars=0,scans=0,pending="",pinned=false)
     }
+    fun clearRequests()=task("清理中"){
+        check(d.pending.isBlank()){"有未完成任务，请先处理"}
+        d=d.copy(cache=emptyMap()).say("已清除模型回复缓存，附件与草稿保留")
+    }
     fun clearCache()=task("清理中"){
         check(d.pending.isBlank())
         withContext(Dispatchers.IO){check(sources().dir.deleteRecursively())}
@@ -219,15 +263,24 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         val t=parts.joinToString("\n\n")
         append(listOf(SmartPage(Hashing.sha256(t),title,1,t)))
     }
+    val pendingFolder=MutableStateFlow<List<Pair<Uri,String>>>(emptyList())
+    fun previewFolder(uri:Uri)=task("检查文件夹"){
+        val files=sources()
+        pendingFolder.value=withContext(Dispatchers.IO){
+            files.children(uri).map {it to (app.docReader.displayName(it)?:"文件")}
+        }
+        require(pendingFolder.value.isNotEmpty()){"未找到可读文档或图片"}
+    }
     fun attach(uris:List<Uri>,tree:Boolean=false)=task("读取附件"){
         val files=sources()
         val list=if(tree)withContext(Dispatchers.IO){files.children(uris.first())} else uris
         require(list.isNotEmpty()){"没有找到支持的文件"}
         for(u in list){
             val pages=withContext(Dispatchers.IO){
+                check(files.dir.usableSpace>32L*1024*1024){"存储空间不足，请清理缓存后继续"}
                 val name=app.docReader.displayName(u)?:"文件"
                 val key=files.copy(u)
-                files.pages(key,name,u).map {p->if(d.ocr && name.endsWith(".pdf",true))p.copy(selected=true) else p}
+                files.pages(key,name,u).map {p->if(d.ocr && (name.endsWith(".pdf",true) || files.resolver.getType(u)=="application/pdf"))p.copy(selected=true) else p}
             }
             append(pages)
             checkpoint()
@@ -236,7 +289,8 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
     }
     fun grant(g:Grant){
         val stamp=app.spaces.value.find {it.id==g.destination}?.stamp().orEmpty()
-        edit(d.copy(grant=g,plan=d.plan?.copy(id=fresh(),grant=g,targetId=g.destination,removeId="",removeStamp="",spaceVersion=stamp,newSpace="",renameTo="",
+        val versions=app.articles.value.filter {it.id in g.readable}.associate {a->a.id to (d.readVersions[a.id]?.takeIf {a.id in d.grant.readable}?:a.stamp())}
+        edit(d.copy(grant=g,readVersions=versions,plan=d.plan?.copy(id=fresh(),grant=g,targetId=g.destination,removeId="",removeStamp="",spaceVersion=stamp,newSpace="",renameTo="",
             rows=d.plan!!.rows.filter {it.existing.isEmpty() || it.existing in g.readable}),past=emptyList(),future=emptyList(),pending=""))
     }
     fun destination(name:String){
@@ -244,6 +298,12 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         edit(d.revise(if(d.grant.destination.isBlank())p.copy(newSpace=name) else p.copy(renameTo=name)))
     }
     fun services()=(listOf(app.organizer.ocrLabel(),app.organizer.serviceLabel(d.model),if(d.review)app.organizer.serviceLabel(d.reviewer) else "")+d.stages.map {it.key+" · "+app.organizer.serviceLabel(it.value)}).joinToString(" / ")
+    private fun providerStamp():String{
+        val endpoints=(listOf(d.model,d.reviewer)+d.stages.values).map {key->
+            runCatching {app.organizer.model(key).target.let {it.baseUrl+"|"+it.kind+"|"+it.model}}.getOrDefault("")
+        }
+        return Hashing.sha256(services()+endpoints.toString()+app.ocr.endpoint+app.aiBook.ocrModes.toString())
+    }
     private suspend fun scan(label:String){
         val pages=d.pages.filter {it.pending}
         if(pages.isEmpty())return
@@ -256,11 +316,14 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
                 semaphore.withPermit {
                     val bytes=withContext(Dispatchers.IO){files.png(p)}
                     authorize(label)
-                    d=d.copy(scans=d.scans+1)
+                    d=d.copy(scans=d.scans+1,inFlight=d.inFlight+p.id)
+                    checkpoint()
+                    authorize(label)
                     val result=withContext(Dispatchers.IO){service.recognize(OcrUpload("page.png","image/png",bytes,listOf(p.number)),OcrPurpose.RICH_LAYOUT)}
                     val text=result.pages.singleOrNull()?.text.orEmpty()
                     check(text.isNotBlank() && result.missingUserPages.isEmpty()){"识别缺页，请核对 "+p.source}
-                    d=d.copy(pages=d.pages.map {if(it.id==p.id)p.copy(result=text,warning=result.issues.joinToString("、")) else it})
+                    val warning=AgentDocument.compareLayers(p.text,text,result.issues.joinToString("、"))
+                    d=d.copy(inFlight=d.inFlight-p.id,pages=d.pages.map {if(it.id==p.id)p.copy(result=text,warning=warning) else it})
                     busy.value="识别中 · 剩余 "+d.pages.count {it.pending}+" 页"
                     checkpoint()
                 }
@@ -268,7 +331,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         }
     }
     private fun authorize(label:String){
-        require(d.grant.cloud && label==services() && (d.grant.until==0L || d.grant.until>System.currentTimeMillis())){"授权或服务已变化，请重新确认"}
+        require(d.epoch==epoch && d.providerStamp==providerStamp() && d.grant.cloud && label==services() && (d.grant.until==0L || d.grant.until>System.currentTimeMillis())){"授权或服务已变化，请重新确认"}
     }
     private suspend fun ask(stage:String,prompt:String,label:String):String{
         currentCoroutineContext().ensureActive()
@@ -277,8 +340,9 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         latestKey=key
         d.cache[key]?.let {return it}
         busy.value="$stage · 第 "+(d.calls+1)+" 次请求"
-        d=d.copy(calls=d.calls+1,chars=d.chars+prompt.length)
+        d=d.copy(calls=d.calls+1,chars=d.chars+prompt.length,inFlight=d.inFlight+key)
         checkpoint()
+        authorize(label)
         val test=app.organizer.testChat
         val result=if(test!=null)test(prompt) else {
             val model=app.organizer.model(d.stages[stage]?:if(stage=="复核")d.reviewer else d.model)
@@ -287,11 +351,15 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
                 addJsonObject {put("role","user");put("content",prompt)}
             }
             val choice=d.effort.takeIf {v->v.isNotEmpty() && chatLevels(model.target.kind,model.target.model).any {it.id==v}}
-            studyStream(model,messages,choice){}
+            studyStream(model,messages,choice){partial->
+                val visible=AgentDocument.visible(partial)
+                if(visible.isNotBlank())live.value=visible
+            }
         }
         currentCoroutineContext().ensureActive()
         SmartRules.jsonObject(result)
-        d=d.copy(cache=d.cache+(key to result),chars=d.chars+result.length)
+        live.value=""
+        d=d.copy(cache=d.cache+(key to result),chars=d.chars+result.length,inFlight=d.inFlight-key)
         checkpoint()
         return result
     }
@@ -327,11 +395,13 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         }
         AgentDocument.validate(outline,all)
         d=d.copy(excluded=outline.excluded.mapValues {(_,ids)->AgentDocument.text(ids.map(index::getValue))}).say(outline.summary)
-        val rows=outline.articles.map {a->
+        val pageChecks=withContext(Dispatchers.Default){AgentDocument.pageWarnings(d.pages)}
+        val slots=Semaphore(3)
+        val rows=coroutineScope {outline.articles.map {a->async {slots.withPermit {
             val p=AgentDocument.rebuild(a,index,goal,6000,d.review){stage,prompt->ask(stage,prompt,label)}
-            val warnings=a.body.mapNotNull {index.getValue(it).page.warning.takeIf(String::isNotBlank)}.distinct()
+            val warnings=(a.body+a.other.values.flatten()).flatMap {id->val p=index.getValue(id).page;listOfNotNull(p.warning.takeIf(String::isNotBlank),pageChecks[p.id])}.distinct()
             p.copy(issues=p.issues+warnings+if(outline.excluded.isNotEmpty())listOf("部分内容已排除，请检查排除清单") else emptyList())
-        }
+        }}}.awaitAll()}
         return outline to rows
     }
     private fun local():List<Proposal>{
@@ -346,6 +416,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
     private suspend fun existing(goal:String,label:String,remote:Boolean):List<Proposal>{
         val selected=app.articles.value.filter {it.id in d.grant.readable && !it.isDemo && it.trashedAt==null}
         require(selected.size==d.grant.readable.size){"有文章已失效，请重选"}
+        if(remote)require(withContext(Dispatchers.Default){selected.all {d.readVersions[it.id]==it.stamp()}}){"文章已变更，停止发送"}
         return selected.map {a->
             val info=a.sourceInfo
             val obj=if(remote)SmartRules.jsonObject(ask("书架分类","""$goal
@@ -358,9 +429,21 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
     fun send(input:String,remote:Boolean,label:String=services(),resume:Boolean=false)=task("整理中"){
         val instruction=input.trim().ifEmpty {"按原文整理，题解单放"}
         if(!resume)d=d.copy(turns=d.turns+Turn(true,instruction),draft="",pending=instruction,name=if(d.name=="新对话")instruction.take(30) else d.name)
+        if(!recovering){
+            d=d.copy(runId=fresh(),providerStamp=providerStamp(),runningRemote=remote,inFlight=emptySet())
+        }
         checkpoint()
+        if(!recovering && d.resumeAllowed){
+            val builder=OneTimeWorkRequestBuilder<AgentWorker>().setInputData(workDataOf("id" to d.id,"ticket" to d.runId))
+            if(remote)builder.setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            WorkManager.getInstance(context).enqueueUniqueWork("agent-"+d.id,ExistingWorkPolicy.REPLACE,builder.build())
+        }
         val grant=d.grant
         require(grant.until==0L || grant.until>System.currentTimeMillis()){"授权已过期"}
+        if(remote && grant.readable.isNotEmpty()){
+            val selected=app.articles.value.filter {it.id in grant.readable}
+            require(withContext(Dispatchers.Default){selected.size==grant.readable.size && selected.all {d.readVersions[it.id]==it.stamp()}}){"授权文章有变化，请取消选择后重新授权"}
+        }
         val goal=d.turns.filter {it.user}.joinToString("\n"){it.text}
         val previous=d.plan
         if(remote && d.focus.isBlank() && (previous!=null || d.pages.none {!it.exclude})){
@@ -425,7 +508,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         checkpoint()
         val next=d.plan!!
         currentCoroutineContext().ensureActive()
-        if(remote && grant.mode=="限自动" && next.rows.all {it.include} && runCatching {next.checkAccess(grant,true)}.isSuccess){
+        if(!recovering && remote && grant.mode=="限自动" && next.rows.all {it.include} && runCatching {next.checkAccess(grant,true)}.isSuccess){
             busy.value="写入中"
             finish(next,app.agentStore.commit(next,{d.grant},true))
         }
