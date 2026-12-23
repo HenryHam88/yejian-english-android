@@ -1251,11 +1251,34 @@ data: [DONE]
         assertTrue("It flows to the sea." in sent.last() && "Birds fly." !in sent.last())
         assertEquals(second,w.current.value.plan!!.rows.last())
         assertTrue(w.current.value.pendingPages().isEmpty())
-        rule.runOnIdle {w.fork(0)}
+        val old=w.current.value
+        val index=old.turns.indexOfFirst {it.user}
+        assertTrue(index>0)
+        rule.runOnIdle {w.fork(index)}
         agentIdle(s)
-        assertTrue(w.current.value.turns.isEmpty())
+        assertEquals(old.turns.take(index),w.current.value.turns)
+        assertNotEquals(old.id,w.current.value.id)
         assertEquals("按原文整理",w.current.value.draft)
         assertEquals(3,w.current.value.pendingPages().size)
+    }
+    @Test fun agentBranchFromChatButton(){
+        val s=state()
+        val w=s.sessions
+        render(true){AgentScreen(s,"default",{}){}}
+        val old=w.current.value.copy(turns=listOf(app.yejian.english.Turn(false,"添加了材料"),app.yejian.english.Turn(true,"保留标题")))
+        rule.runOnIdle {w.edit(old)}
+        settle(250)
+        rule.runOnIdle {w.fork(0)}
+        settle(500)
+        assertEquals(old.id,w.current.value.id)
+        assertTrue(w.alert.value.isNotEmpty())
+        rule.onNodeWithText("编辑并新建分支").performClick()
+        rule.onNodeWithText("创建分支").performScrollTo().performClick()
+        agentIdle(s)
+        assertNotEquals(old.id,w.current.value.id)
+        assertEquals("保留标题",w.current.value.draft)
+        assertEquals(old.turns.take(1),w.current.value.turns)
+        assertTrue(w.current.value.grant.readable.isEmpty())
     }
     @Test fun agentRecoveryDoesNotRepeatUncertainRequest(){
         val s=state()
