@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.res.painterResource
+import app.yejian.english.R
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.*
@@ -135,12 +135,12 @@ import java.io.File
                             Caption("先选资料，再告诉我怎么整理。发送前可以核对。")
                             Spacer(Modifier.height(18.dp))
                             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                listOf("拍照" to Icons.Default.CameraAlt,"相册" to Icons.Default.PhotoLibrary,
-                                    "文档" to Icons.Default.Description,"粘贴文字" to Icons.Default.ContentPaste).forEach {(name,icon)->
+                                listOf("拍照" to R.drawable.agent_camera,"相册" to R.drawable.agent_photo,
+                                    "文档" to R.drawable.agent_document,"粘贴文字" to R.drawable.agent_paste).forEach {(name,icon)->
                                     Column(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(c.surface)
                                         .clickable(enabled=idle){addSource(name)}.padding(vertical=16.dp),
                                         horizontalAlignment=Alignment.CenterHorizontally){
-                                        Icon(icon,null,tint=c.primary,modifier=Modifier.size(24.dp))
+                                        Icon(painterResource(icon),null,tint=c.primary,modifier=Modifier.size(24.dp))
                                         Spacer(Modifier.height(8.dp))
                                         Text(if(name=="粘贴文字")"粘贴" else name,style=MaterialTheme.typography.labelLarge)
                                     }
