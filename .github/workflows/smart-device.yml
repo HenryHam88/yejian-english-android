@@ -1,7 +1,7 @@
 name: Smart APK install check
 on:
   push:
-    branches: [feature/yejian-1.0.33]
+    branches: [feature/yejian-1.0.34]
     paths: ['.github/workflows/smart-device.yml']
 permissions:
   contents: read
@@ -9,18 +9,22 @@ permissions:
 jobs:
   device:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [33, 35]
     timeout-minutes: 28
     steps:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50815879181
+          run-id: 50831555762
           name: yejian-level-review-debug
           path: baseline
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50831555762
+          run-id: 51270290013
           name: yejian-level-review-debug
           path: candidate
       - uses: actions/setup-java@v4
@@ -29,22 +33,22 @@ jobs:
           java-version: '17'
       - uses: android-actions/setup-android@v3
         with:
-          packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools emulator system-images;android-33;google_apis;x86_64'
+          packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools emulator system-images;android-${{ matrix.api }};google_apis;x86_64'
       - name: Verify both original APKs
         run: |
-          echo "71546da642fe4ad2c847fb1fddcb127bc1b0a9d0ffc0a3e3eb1acfb0c5070b08  candidate/app-debug.apk" | sha256sum -c -
+          echo "140cc4cdede65eff43c1b95340289fc767ff373885f1b578f9dc53a377041edf  candidate/app-debug.apk" | sha256sum -c -
           for p in baseline candidate; do
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$p/app-debug.apk"
           done
-      - name: Run on a fresh Android 13 virtual device
+      - name: Run on a fresh Android virtual device
         run: |
           if [ ! -w /dev/kvm ]; then sudo setfacl -m u:"$(whoami)":rw /dev/kvm; fi
           export ANDROID_AVD_HOME="$HOME/.android/avd"
           export ANDROID_USER_HOME="$HOME/.android"
           mkdir -p "$ANDROID_AVD_HOME"
-          echo no | avdmanager create avd -f -n preview -p "$ANDROID_AVD_HOME/preview.avd" -k 'system-images;android-33;google_apis;x86_64' -d pixel_4
+          echo no | avdmanager create avd -f -n preview -p "$ANDROID_AVD_HOME/preview.avd" -k 'system-images;android-${{ matrix.api }};google_apis;x86_64' -d pixel_4
           if [ ! -f "$ANDROID_AVD_HOME/preview.ini" ]; then
-            printf 'avd.ini.encoding=UTF-8\npath=%s/preview.avd\ntarget=android-33\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/preview.ini"
+            printf 'avd.ini.encoding=UTF-8\npath=%s/preview.avd\ntarget=android-${{ matrix.api }}\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/preview.ini"
           fi
           test -s "$ANDROID_AVD_HOME/preview.avd/config.ini"
           "$ANDROID_HOME/emulator/emulator" -list-avds
@@ -57,7 +61,7 @@ jobs:
           mkdir -p evidence
           python3 - <<'PY'
           import subprocess as sp,time,xml.etree.ElementTree as ET,re,glob
-          pkg='app.yejian.english.smartimport33'
+          pkg='app.yejian.english.agent34'
           def adb(*args): return sp.check_output(['adb',*args]).decode().strip()
           def shell(*args): return adb('shell',*args)
           def shot(name):
@@ -85,11 +89,26 @@ jobs:
           def back(): shell('input','keyevent','4')
           adb('install','baseline/app-debug.apk')
           adb('install','candidate/app-debug.apk')
-          old='app.yejian.english.smartimport32'
+          old='app.yejian.english.smartimport33'
           assert 'package:' in shell('pm','path',old)
-          assert 'versionCode=33' in shell('dumpsys','package',pkg)
+          assert 'versionCode=34' in shell('dumpsys','package',pkg)
           launch()
           find('导入第一篇',True)
+          find('AI 对话导入',True)
+          find('想整理什么资料？')
+          shot('agent')
+          find('＋ 添加',True)
+          find('拍照')
+          find('相册')
+          find('文档')
+          shot('files')
+          find('粘贴文字',True)
+          shot('agent-paste')
+          back()
+          find('想整理什么资料？')
+          back()
+          find('导入第一篇',True)
+          find('普通导入',True)
           find('拍照导入')
           find('从相册选')
           find('选择文件')
@@ -100,6 +119,7 @@ jobs:
           shot('more')
           back()
           find('导入第一篇',True)
+          find('普通导入',True)
           find('粘贴文字',True)
           find('英文正文')
           shot('paste')
@@ -117,11 +137,44 @@ jobs:
           assert any(b'Pay Talks' in sp.check_output(['adb','exec-out','run-as',pkg,'cat','databases/'+f]) for f in files if f in ('yejian.db','yejian.db-wal'))
           assert 'package:' in shell('pm','path',old)
           shot('restart')
+          # Exercise Room migration with the previous APK's synthetic demo database.
+          shell('am','force-stop',pkg)
+          pkg,old=old,pkg
+          launch()
+          find('先体验示例短文',True)
+          find('练习')
+          shell('am','force-stop',pkg)
+          import sqlite3
+          for f in ('yejian.db','yejian.db-wal'):
+              if f in shell('run-as',pkg,'ls','databases').split():
+                  data=sp.check_output(['adb','exec-out','run-as',pkg,'cat','databases/'+f])
+                  open(f,'wb').write(data)
+          with sqlite3.connect('yejian.db') as db:
+              assert db.execute('pragma user_version').fetchone()[0]==3
+              original=db.execute('select id,title from articles order by id').fetchall()
+              assert original
+              db.execute('pragma wal_checkpoint(truncate)')
+          db.close()
+          pkg,old=old,pkg
+          shell('run-as',pkg,'rm','-f','databases/yejian.db-wal','databases/yejian.db-shm')
+          sp.run(['adb','exec-in','run-as',pkg,'dd','of=databases/yejian.db'],input=open('yejian.db','rb').read(),check=True)
+          launch()
+          find('今天')
+          shot('migration')
+          shell('am','force-stop',pkg)
+          for f in ('yejian.db','yejian.db-wal'):
+              if f in shell('run-as',pkg,'ls','databases').split():
+                  open('new-'+f,'wb').write(sp.check_output(['adb','exec-out','run-as',pkg,'cat','databases/'+f]))
+          with sqlite3.connect('new-yejian.db') as db:
+              assert db.execute('pragma user_version').fetchone()[0]==4
+              assert db.execute('select id,title from articles order by id').fetchall()==original
+              assert db.execute('select count(*) from agent_log').fetchone()[0]==0
+          print('Room schema 3 to 4 verified',flush=True)
           PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: device-evidence
+          name: device-evidence-${{ matrix.api }}
           path: |
             evidence/*
             emulator.log
