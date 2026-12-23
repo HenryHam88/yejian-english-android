@@ -83,6 +83,10 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
     // v1.0.21：显示 k 个字母的提示文字（按词缓存）
     private val hintN = Array(n) { HashMap<Int, String>() }
     private val hintSize = FloatArray(n)
+    /** 释义排版：一行放不下时先缩小字号（最低 13sp），再放不下就排两行（词性挪到右上角），最后才省略。 */
+    private val zhSize = FloatArray(n) { 19f * sp }
+    private val zhLine2 = arrayOfNulls<String>(n)
+    private val zhPosCorner = BooleanArray(n)
 
     private val sans = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
     private val serif = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
@@ -125,7 +129,7 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
         posText[i] = pos
         val posW = if (pos.isEmpty()) 0f else tp.measureText(pos) + 5f * d
         tp.typeface = sans; tp.textSize = 19f * sp
-        zhText[i] = ellipsize(GameText.sense(w.zh).ifBlank { w.zh.take(8) }, GameEngine.ZH_W_DP * d - 16f * d - posW)
+        layoutZh(i, GameText.displaySense(w.zh).ifBlank { w.zh.take(8) }, posW)
         hintText[i] = GameText.letterHint(w.word, false); hintFirstText[i] = GameText.letterHint(w.word, true)
         tp.typeface = serif; var s = 12f * sp; tp.textSize = s
         while (tp.measureText(hintText[i]) > (GameEngine.IMG_W_DP - 12f) * d && s > 7f * sp) { s -= 0.5f * sp; tp.textSize = s }
@@ -134,6 +138,61 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
             val from = max(0, k - 12); val to = min(c.length, k + 18)
             val win = (if (from > 0) "…" else "") + c.substring(from, to).trim() + (if (to < c.length) "…" else "")
             tp.textSize = 10f * sp; tp.typeface = serif; clozeText[i] = ellipsize(win, GameEngine.ZH_W_DP * d - 12f * d) }
+    }
+    private fun layoutZh(i: Int, text: String, posW: Float) {
+        val cw = GameEngine.ZH_W_DP * d
+        tp.typeface = sans
+        val base = 19f * sp
+        tp.textSize = base
+        val oneW = cw - 16f * d - posW
+        if (tp.measureText(text) <= oneW) { zhText[i] = text; zhSize[i] = base; return }
+        var size = base
+        val minOne = 13f * sp
+        while (size > minOne) { size = max(minOne, size - 0.5f * sp); tp.textSize = size; if (tp.measureText(text) <= oneW) { zhText[i] = text; zhSize[i] = size; return } }
+        // 两行：词性放到右上角，释义用卡片内宽
+        val twoW = cw - 14f * d
+        size = 15f * sp
+        val minTwo = 11f * sp
+        while (true) {
+            tp.textSize = size
+            val cut = splitTwo(text, twoW)
+            if (cut != null) {
+                zhText[i] = text.substring(0, cut); zhLine2[i] = text.substring(cut).trim()
+                zhSize[i] = size; zhPosCorner[i] = true; return
+            }
+            if (size <= minTwo) break
+            size = max(minTwo, size - 0.5f * sp)
+        }
+        tp.textSize = minTwo
+        val k = balanceCut(text)
+        zhText[i] = text.substring(0, k).trim()
+        zhLine2[i] = ellipsize(text.substring(k).trim(), twoW)
+        zhSize[i] = minTwo; zhPosCorner[i] = true
+    }
+    /** 省略号（... / … / ……）当作一个整体，不在中间断开。 */
+    private fun isEllipsisChar(ch: Char) = ch == '.' || ch == '…' || ch == '⋯'
+    private fun canBreak(text: String, k: Int): Boolean {
+        if (k <= 0 || k >= text.length) return false
+        return !(isEllipsisChar(text[k - 1]) && isEllipsisChar(text[k]))
+    }
+    /** 能在当前字号下把 text 分成两行且每行不超宽时，返回第二行起点；否则 null。尽量两行等宽。 */
+    private fun splitTwo(text: String, maxW: Float): Int? {
+        var best: Int? = null; var bestDiff = Float.MAX_VALUE
+        for (k in 1 until text.length) {
+            if (!canBreak(text, k)) continue
+            val a = tp.measureText(text, 0, k); val b = tp.measureText(text, k, text.length)
+            if (a <= maxW && b <= maxW) { val diff = kotlin.math.abs(a - b); if (diff < bestDiff) { bestDiff = diff; best = k } }
+        }
+        return best
+    }
+    private fun balanceCut(text: String): Int {
+        var best = text.length / 2; var bestDiff = Float.MAX_VALUE
+        for (k in 1 until text.length) {
+            if (!canBreak(text, k)) continue
+            val diff = kotlin.math.abs(tp.measureText(text, 0, k) - tp.measureText(text, k, text.length))
+            if (diff < bestDiff) { bestDiff = diff; best = k }
+        }
+        return best
     }
     private fun ellipsize(s: String, maxW: Float): String { if (tp.measureText(s) <= maxW) return s
         var k = s.length; while (k > 1 && tp.measureText(s, 0, k) + tp.measureText("…") > maxW) k--; return s.substring(0, k) + "…" }
@@ -253,11 +312,24 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
         // v1.0.21：刚点「读音」读的那张卡短暂加一圈高亮
         if (card.kind == CardKind.ZH) {
             val zh = zhText[i]!!; val pos = posText[i]!!
-            tp.typeface = sans; tp.textSize = 19f * sp; val zw = tp.measureText(zh)
-            tp.typeface = serif; tp.textSize = 11f * sp; val pw = if (pos.isEmpty()) 0f else tp.measureText(pos) + 5f * d
-            val sx = cx - (zw + pw) / 2
-            tp.typeface = sans; tp.textSize = 19f * sp; tp.color = pal.text; tp.alpha = a; c.drawText(zh, sx, top + 30f * d, tp)
-            if (pos.isNotEmpty()) { tp.typeface = serifBold; tp.textSize = 11f * sp; tp.color = pal.clay; tp.alpha = a; c.drawText(pos, sx + zw + 5f * d, top + 29f * d, tp) }
+            val line2 = zhLine2[i]
+            if (line2 == null) {
+                tp.typeface = sans; tp.textSize = zhSize[i]; val zw = tp.measureText(zh)
+                tp.typeface = serif; tp.textSize = 11f * sp; val pw = if (pos.isEmpty()) 0f else tp.measureText(pos) + 5f * d
+                val sx = cx - (zw + pw) / 2
+                tp.typeface = sans; tp.textSize = zhSize[i]; tp.color = pal.text; tp.alpha = a; c.drawText(zh, sx, top + 30f * d, tp)
+                if (pos.isNotEmpty()) { tp.typeface = serifBold; tp.textSize = 11f * sp; tp.color = pal.clay; tp.alpha = a; c.drawText(pos, sx + zw + 5f * d, top + 29f * d, tp) }
+            } else {
+                tp.typeface = sans; tp.textSize = zhSize[i]; tp.color = pal.text; tp.alpha = a; tp.textAlign = Paint.Align.CENTER
+                c.drawText(zh, cx, top + 20f * d, tp)
+                c.drawText(line2, cx, top + 34.5f * d, tp)
+                tp.textAlign = Paint.Align.LEFT
+                if (pos.isNotEmpty() && zhPosCorner[i]) {
+                    tp.typeface = serifBold; tp.textSize = 9f * sp; tp.color = pal.clay; tp.alpha = a; tp.textAlign = Paint.Align.RIGHT
+                    c.drawText(pos, x + cw - 9f * d, top + 12f * d, tp)
+                    tp.textAlign = Paint.Align.LEFT
+                }
+            }
             if (hint != null) { r.set(x + 10f * d, top + 38f * d, x + cw - 10f * d, top + 60f * d)
                 fill.color = pal.sageSoft; fill.alpha = (a * 0.65f).toInt(); c.drawRoundRect(r, 11f * d, 11f * d, fill); fill.alpha = 255
                 drawHint(c, hint, shown, cx, top + 53f * d, a, hintSize[i], cw - 28f * d) }

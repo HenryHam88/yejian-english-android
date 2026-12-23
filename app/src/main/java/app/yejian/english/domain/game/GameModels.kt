@@ -26,6 +26,8 @@ object GameText {
     fun norm(s: String): String = s.trim().lowercase().replace('’', '\'')
     /** 释义只取第一条（；，; , 之前）作为义项，长度限制，保证同一义项的 key 稳定。 */
     fun sense(zh: String): String = zh.trim().split('；', ';', '，', ',', '\n').firstOrNull { it.isNotBlank() }?.trim()?.take(24).orEmpty()
+    /** 卡片上显示的释义：同样只取第一条，但不截到 24 字（sense 的 24 字上限只为 key 稳定，显示不该因此丢字）。 */
+    fun displaySense(zh: String): String = zh.trim().split('；', ';', '，', ',', '\n').firstOrNull { it.isNotBlank() }?.trim().orEmpty()
     fun key(word: String, zh: String): String = norm(word) + "|" + sense(zh)
     /** 字母个数提示：apple → "_ _ _ _ _"；短语里的空格显示为两个空格，连字符原样。 */
     fun letterHint(word: String, firstLetter: Boolean): String = letterHint(word, if (firstLetter) 1 else 0)
