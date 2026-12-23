@@ -269,15 +269,20 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
                 }
             } else {
                 if (manageSpaces == null) IconActionButton(Icons.AutoMirrored.Filled.ArrowBack, "返回书架", onClick = onBack)
-                Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 24.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(inSpace.size.toString() + " 篇" + if (mode == "全部") " · " + due + " 张待复习" else " · " + mode, style = MaterialTheme.typography.bodySmall, color = c.text2)
+                if (manageSpaces != null) {
+                    SpaceFilterPill(state)
+                } else {
+                    Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (manageSpaces != null) GhostButton("空间", onClick = manageSpaces)
-                if (!inBin) GhostButton("批量", enabled = inSpace.isNotEmpty()) { selecting = true }
-                Spacer(Modifier.width(4.dp))
-                YButton("导入", kind = ButtonKind.GHOST, icon = Icons.Default.Add, compact = true) { onImport(target) }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.weight(1f))
+                IconButton({ filtersOpen = !filtersOpen }) {
+                    Icon(Icons.Default.Search, "搜索与筛选", tint = if (filtersOpen) c.primary else c.text)
+                }
+                TextButton({ onImport(target) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Icon(Icons.Default.Add, null, Modifier.size(18.dp), tint = c.text)
+                    Spacer(Modifier.width(3.dp))
+                    Text("导入", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium), color = c.text)
+                }
             }
         }
     }, bottomBar = {
@@ -294,23 +299,47 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
             val edge = if (manageSpaces == null) edgePadding(maxWidth) else 0.dp
             LazyColumn(Modifier.fillMaxSize().widthIn(max = 760.dp), contentPadding = PaddingValues(horizontal = edge, vertical = 4.dp)) {
                 item {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("全部","最近","收藏","归档","回收站").forEach { option ->
-                            YChip(option, mode == option) {
-                                if (mode != option) { mode = option; exitSelect(); statusName = null; q = ""; toast = null }
+                    var toolsMenu by remember { mutableStateOf(false) }
+                    Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
+                        Text(if (manageSpaces != null) "文章" else title,
+                            style = MaterialTheme.typography.headlineLarge.copy(fontSize = 32.sp, fontWeight = FontWeight.Medium),
+                            color = c.text, modifier = Modifier.semantics { heading() })
+                        Spacer(Modifier.width(10.dp))
+                        Text(inSpace.size.toString() + " 篇" + if (inBin) " · 回收站" else "",
+                            style = MaterialTheme.typography.bodyMedium, color = c.text2, modifier = Modifier.padding(bottom = 5.dp))
+                    }
+                    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            listOf("全部", "最近", "收藏", "归档").forEach { option ->
+                                val selected = mode == option
+                                Box(Modifier.clip(RoundedCornerShape(999.dp))
+                                    .background(if (selected) c.selection else androidx.compose.ui.graphics.Color.Transparent)
+                                    .clickable {
+                                        if (mode != option) { mode = option; exitSelect(); statusName = null; q = ""; toast = null }
+                                    }.padding(horizontal = 14.dp, vertical = 7.dp)) {
+                                    Text(option, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal),
+                                        color = if (selected) c.primary else c.text)
+                                }
+                            }
+                        }
+                        if (!selecting) Box {
+                            IconButton({ toolsMenu = true }, Modifier.size(38.dp)) {
+                                Icon(androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_sliders), "更多筛选与管理", Modifier.size(20.dp),
+                                    tint = if (inBin || filtersOpen) c.primary else c.text)
+                            }
+                            DropdownMenu(toolsMenu, { toolsMenu = false }, containerColor = c.raised, shape = RoundedCornerShape(18.dp)) {
+                                DropdownMenuItem({ Text(if (filtersOpen) "收起搜索与筛选" else "搜索与筛选") }, { filtersOpen = !filtersOpen; toolsMenu = false })
+                                if (!inBin) DropdownMenuItem({ Text("批量选择") }, { selecting = true; toolsMenu = false }, enabled = inSpace.isNotEmpty())
+                                if (manageSpaces != null) DropdownMenuItem({ Text("管理学习空间") }, { toolsMenu = false; manageSpaces() })
+                                if (!inBin) DropdownMenuItem({ Text("批量导入") }, { toolsMenu = false; onImport(target) })
+                                HorizontalDivider(color = c.line, thickness = 0.5.dp)
+                                DropdownMenuItem({ Text(if (inBin) "退出回收站" else "回收站") }, {
+                                    mode = if (inBin) "全部" else "回收站"; exitSelect(); statusName = null; q = ""; toast = null; toolsMenu = false
+                                })
                             }
                         }
                     }
                     if (warning != null) TextButton({ state.storageWarning.value = null }) { Text(warning!!, color = c.danger) }
-                    if (!selecting) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton({ filtersOpen = !filtersOpen }) {
-                            Icon(Icons.Default.Search, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(if (filtersOpen) "收起筛选" else if (q.isNotEmpty() || status != null || group.isNotEmpty()) "已筛选 · ${shown.size} 篇" else "搜索与筛选")
-                        }
-                        Spacer(Modifier.weight(1f))
-                        if (!inBin) TextButton({ onImport(target) }) { Text("批量导入") }
-                    }
                     if (filtersOpen || selecting) {
                         if(groups.isNotEmpty()) SmartChoices(listOf("全部分组")+groups,group.ifBlank {"全部分组"}){
                             group=if(it=="全部分组")"" else it
@@ -430,29 +459,37 @@ fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting:
         .background(if (checked) c.selection else c.bg)
         .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "多选")
         .semantics { if (selecting) stateDescription = if (checked) "已选" else "未选" }) {
-        if (lead && showCover) PaperArt(coverFor(a.title), Modifier.fillMaxWidth().aspectRatio(2.45f))
-        Row(Modifier.fillMaxWidth().padding(vertical = if (compact) 6.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (lead && showCover) PaperArt(coverFor(a.title), Modifier.fillMaxWidth().aspectRatio(1.88f))
+        Row(Modifier.fillMaxWidth().padding(vertical = if (compact) 6.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
         if (selecting) Checkbox(checked, { onClick() }, colors = CheckboxDefaults.colors(checkedColor = c.hero, checkmarkColor = c.onHero, uncheckedColor = c.text2))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (a.isPinned) Pill("置顶", Tone.ACCENT)
-                Text((if (a.favorite) "★ " else "") + a.title, style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = if (compact) 16.sp else if (lead) 25.sp else 19.sp, lineHeight = if (lead && !compact) 31.sp else 24.sp), color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(a.title, style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = if (compact) 16.sp else if (lead) 24.sp else 19.sp, lineHeight = if (lead && !compact) 30.sp else 25.sp), color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            if (!compact) Row(Modifier.padding(top = 9.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Pill(statusLabel(a.status), statusTone(a.status))
-                if (a.isDemo) Pill("示例", Tone.OUTLINE)
-                if (showSpace) Pill(state.spaceName(a.spaceId), Tone.OUTLINE)
-            }
-            if (!snippet.isNullOrBlank()) Text(snippet, style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if(!compact)a.sourceInfo?.let {info-> Caption(listOf(info.group,info.topic,"Lv."+info.difficulty).filter {it.isNotBlank()}.joinToString(" · ")) }
-            if (!compact && a.tags.isNotEmpty()) Caption(a.tags.joinToString("  ") { "#" + it })
-            if (compact) Caption(statusLabel(a.status) + " · 已读 " + percent + "%") else
-            Text("已读 " + percent + "% · " + a.current.segments.size.toString() + " 句 · " + cards + " 张卡 · " + (if (a.lastOpenedAt > 0) "学习于 " + Shelf.relative(a.lastOpenedAt, now) else "导入于 " + Shelf.relative(a.createdAt, now)),
-                style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 8.dp))
+            if (!snippet.isNullOrBlank()) Text(snippet, style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            val metaText = if (percent > 0) "已读 " + percent + "%" else buildList {
+                if (showSpace) add(state.spaceName(a.spaceId))
+                if (a.isDemo) add("示例")
+                add(if (a.status == ReadingStatus.UNREAD) "未读" else statusLabel(a.status))
+            }.joinToString(" · ")
+            Text(metaText, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = c.text2, modifier = Modifier.padding(top = 6.dp))
         }
-        if (showCover && !lead) PaperArt(coverFor(a.title), Modifier.padding(start = 8.dp).width(72.dp).height(74.dp), small = true)
+        if (showCover && !lead) PaperArt(coverFor(a.title), Modifier.padding(start = 12.dp).width(108.dp).height(76.dp), small = true)
+        if (!selecting && lead) {
+            IconButton({ state.revise(setOf(a.id)) { it.copy(favorite = !it.favorite) } }, Modifier.size(38.dp)) {
+                Icon(
+                    androidx.compose.ui.res.painterResource(if (a.favorite) app.yejian.english.R.drawable.paper_bookmark_filled else app.yejian.english.R.drawable.paper_bookmark),
+                    if (a.favorite) "取消收藏" else "收藏",
+                    Modifier.size(20.dp),
+                    tint = if (a.favorite) c.primary else c.text2
+                )
+            }
+        }
         if (!selecting) Box {
-            IconActionButton(Icons.Default.MoreVert, "文章操作：" + a.title, tint = c.text2) { menu = true }
+            IconButton({ menu = true }, Modifier.size(32.dp)) {
+                Icon(Icons.Default.MoreVert, "文章操作：" + a.title, tint = c.text2.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
+            }
             DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
                 DropdownMenuItem({ Text("编辑标题和标签") }, { menu = false; editing = true })
                 DropdownMenuItem({ Text(if (a.favorite) "取消收藏" else "收藏") }, { menu = false; state.revise(setOf(a.id)) { it.copy(favorite = !it.favorite) } })

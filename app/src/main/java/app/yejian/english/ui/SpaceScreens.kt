@@ -29,12 +29,12 @@ fun SpaceFilterPill(state: AppState, modifier: Modifier = Modifier) {
     val spaces by state.spaces.collectAsState()
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
-        Row(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(999.dp))
-            .background(if (sel == ALL_SPACES) c.surface else c.goldSoft)
-            .border(1.dp, if (sel == ALL_SPACES) c.line else c.gold.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-            .clickable { open = true }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(state.spaceName(sel).let { n -> if (spaces.size <= 1 && sel == ALL_SPACES) "全部空间 ▾" else "$n ▾" },
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp), color = c.text, maxLines = 1)
+        Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(999.dp))
+            .background(if (sel == ALL_SPACES) androidx.compose.ui.graphics.Color.Transparent else c.sageSoft)
+            .clickable { open = true }.padding(horizontal = if (sel == ALL_SPACES) 6.dp else 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(state.spaceName(sel).let { n -> if (spaces.size <= 1 && sel == ALL_SPACES) "全部空间" else n },
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium, fontSize = 15.sp), color = c.text, maxLines = 1)
+            Icon(Icons.Default.KeyboardArrowDown, null, tint = c.text2, modifier = Modifier.size(18.dp).padding(start = 2.dp))
         }
         DropdownMenu(open, { open = false }, containerColor = c.raised) {
             DropdownMenuItem({ Text("全部空间" + if (sel == ALL_SPACES) "  ✓" else "") }, { state.selectSpace(ALL_SPACES); open = false })

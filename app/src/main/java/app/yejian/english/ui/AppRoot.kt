@@ -239,7 +239,7 @@ private fun AppRootContent(state: AppState) {
     }
 }
 
-@Composable fun PageTitle(t: String) { Text(t, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = LocalYejian.current.text, modifier = Modifier.padding(top = 18.dp, bottom = 14.dp).semantics { heading() }) }
+@Composable fun PageTitle(t: String) { Text(t, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 32.sp, fontWeight = FontWeight.Medium), color = LocalYejian.current.text, modifier = Modifier.padding(top = 18.dp, bottom = 14.dp).semantics { heading() }) }
 
 @Composable
 fun VocabScreen(state: AppState) {

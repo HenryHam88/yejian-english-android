@@ -3,7 +3,13 @@ package app.yejian.english.ui.game
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -13,6 +19,7 @@ import app.yejian.english.domain.game.*
 import app.yejian.english.game.GameScreen
 import app.yejian.english.game.PlayRequest
 import app.yejian.english.ui.*
+import app.yejian.english.ui.theme.LocalYejian
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -148,6 +155,49 @@ import kotlinx.coroutines.withContext
     }
     val route=remember(id){PlanRouteState()}
     val overlay=remember(id,page){ImportOverlay()}
+    if (page == "关卡地图") {
+        val c = LocalYejian.current
+        val d = p.days[today] ?: PlanDay()
+        androidx.activity.compose.BackHandler { page = "概览"; route.inPreview = false }
+        Column(Modifier.fillMaxSize()) {
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { page = "概览" }.padding(vertical = 6.dp, horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("长期闯关", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = c.text)
+                    Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp), tint = c.text2)
+                }
+                Spacer(Modifier.weight(1f))
+                Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { s.game.go(GameScreen.Hub) }.padding(vertical = 6.dp, horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_game), null, Modifier.size(18.dp), tint = c.text)
+                    Spacer(Modifier.width(5.dp))
+                    Text("更多玩法", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = c.text)
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { page = "概览" }.padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(p.name, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Medium), color = c.text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Icon(Icons.Default.KeyboardArrowDown, null, Modifier.padding(start = 4.dp).size(22.dp), tint = c.text)
+                }
+                IconButton({ route.showTools = !route.showTools }) {
+                    Icon(androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_sliders), "筛选与列表", Modifier.size(20.dp), tint = if (route.showTools) c.primary else c.text2)
+                }
+            }
+            Text("今日新关 ${d.passed} / ${rules.daily}  ·  每关 ${rules.size} 词",
+                style = MaterialTheme.typography.bodyMedium, color = c.text2, modifier = Modifier.padding(bottom = 12.dp))
+            PlanMap(
+                p, route,
+                enter = { enter(it); route.inPreview = page == "关前预习" },
+                details = { route.inPreview = true; index = it; page = "关前预习" },
+                review = { launch(-2, p.stageWords(System.currentTimeMillis()), "阶段复习") },
+                openHardWords = { page = "难词本" },
+                openDashboard = { page = "学习数据中心" }
+            )
+        }
+        return
+    }
     GameSubPage(if(page=="概览") p.name else page,{if(page=="概览")home() else if(!overlay.close()) {
         page=if(page=="关前预习" && route.inPreview) "关卡地图" else "概览"
         route.inPreview=false

@@ -20,7 +20,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import app.yejian.english.*
 import app.yejian.english.ai.*
@@ -99,12 +111,15 @@ import java.io.File
     BackHandler {back()}
     Surface(Modifier.fillMaxSize(),color=c.bg,contentColor=c.text){
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal=16.dp)){
-            Row(verticalAlignment=Alignment.CenterVertically){
-                TextButton({back()}){Text("返回")}
-                Text(if(tab=="资料")"已添加的资料" else tab.ifEmpty {"AI 对话导入"},Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment=Alignment.CenterVertically){
+                IconActionButton(Icons.AutoMirrored.Filled.ArrowBack, "返回") { back() }
+                Text(if(tab=="资料")"已添加的资料" else tab.ifEmpty {"AI 对话导入"}, Modifier.weight(1f).padding(start = 4.dp),
+                    style=MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium))
                 if(tab==""){
-                    TextButton({w.refresh();tab="历史"}){Text("历史")}
-                    TextButton({tab="设置"}){Text("设置")}
+                    IconButton({w.refresh();tab="历史"}) {
+                        Icon(painterResource(R.drawable.paper_history), "历史", Modifier.size(22.dp), tint = c.text)
+                    }
+                    IconActionButton(Icons.Default.MoreVert, "设置") { tab="设置" }
                 }
             }
             if(alert.isNotEmpty())TextButton({w.alert.value=""}){Text(alert,color=c.danger)}
@@ -119,15 +134,30 @@ import java.io.File
             }
             when(tab){
                 ""->{
-                    SmartStrip {
-                        YChip("存入 · $dest",true){tab="权限与空间"}
-                        YChip("权限 · "+if(g.mode=="确认")"保存前确认" else g.mode,false){tab="权限与空间"}
-                        if(d.pages.isNotEmpty())YChip(""+d.pages.size+" 页",false){tab="资料"}
-                        if(g.readable.isNotEmpty())YChip("书架 "+g.readable.size,false){tab="书架"}
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = idle) { tab = "设置" }.padding(vertical = 4.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(d.effort.ifBlank { "标准思考" }, style = MaterialTheme.typography.bodyMedium, color = c.text2)
+                            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp), tint = c.text2)
+                        }
+                        Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = idle) { tab = "权限与空间" }.padding(vertical = 4.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (g.mode == "确认") "保存前确认" else g.mode, style = MaterialTheme.typography.bodyMedium, color = c.text2)
+                            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp), tint = c.text2)
+                        }
+                        if (d.pages.isNotEmpty()) {
+                            Text("${d.pages.size} 页", style = MaterialTheme.typography.bodySmall, color = c.primary,
+                                modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { tab = "资料" }.padding(horizontal = 6.dp, vertical = 4.dp))
+                        }
+                        if (g.readable.isNotEmpty()) {
+                            Text("书架 ${g.readable.size}", style = MaterialTheme.typography.bodySmall, color = c.primary,
+                                modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { tab = "书架" }.padding(horizontal = 6.dp, vertical = 4.dp))
+                        }
                     }
                     val list=rememberLazyListState()
                     LaunchedEffect(d.turns.size){if(d.turns.isNotEmpty() && !list.isScrollInProgress && (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index?:d.turns.lastIndex)>=d.turns.lastIndex-2)list.scrollToItem(d.turns.lastIndex)}
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=16.dp)){
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=12.dp)){
                         if(d.turns.isEmpty())item{
                             Spacer(Modifier.height(18.dp))
                             Text("想整理什么资料？",style=MaterialTheme.typography.headlineSmall)
@@ -154,12 +184,64 @@ import java.io.File
                             }
                         }
                         itemsIndexed(d.turns){index,t->
-                            Column(Modifier.fillMaxWidth().padding(start = if (t.user) 30.dp else 0.dp)
-                                .clip(RoundedCornerShape(24.dp)).background(if (t.user) c.track else c.bg)
-                                .padding(if (t.user) 16.dp else 4.dp)) {
-                                if (!t.user) Text("页间", style=MaterialTheme.typography.labelLarge, color=c.primary)
-                                SelectionContainer {AgentMessage(t.text)}
-                                if(t.user && idle)TextButton({item=index.toString();tab="从此处分支"}){Text("编辑并新建分支")}
+                            if (t.user) {
+                                var branchOpen by remember(index) { mutableStateOf(false) }
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                                    Column(Modifier.widthIn(max = 290.dp).clip(RoundedCornerShape(22.dp)).background(c.bgAlt)
+                                        .clickable(enabled = idle) { branchOpen = !branchOpen }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                        if (d.pages.isNotEmpty() && index == d.turns.indexOfFirst { it.user }) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+                                                Icon(painterResource(R.drawable.agent_document), null, Modifier.size(18.dp), tint = c.primary)
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(d.pages.first().name.ifBlank { "已附资料 · ${d.pages.size} 页" },
+                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                        SelectionContainer { AgentMessage(t.text) }
+                                        if (branchOpen && idle) TextButton({ item = index.toString(); tab = "从此处分支" }, contentPadding = PaddingValues(0.dp)) {
+                                            Text("编辑并新建分支", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                            } else {
+                                val prevAssistant = index > 0 && !d.turns[index - 1].user
+                                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
+                                    if (!prevAssistant) {
+                                        Icon(painterResource(R.drawable.paper_mark), null, Modifier.padding(top = 2.dp, end = 8.dp).size(20.dp), tint = c.primary)
+                                    } else {
+                                        Spacer(Modifier.width(28.dp))
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        SelectionContainer { AgentMessage(t.text) }
+                                    }
+                                }
+                            }
+                        }
+                        if (plan != null && idle) item(key = "inline-plan") {
+                            Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                                HorizontalDivider(color = c.line.copy(alpha = 0.55f), thickness = 0.5.dp)
+                                plan.rows.forEachIndexed { idx, row ->
+                                    Row(Modifier.fillMaxWidth().clickable { tab = "整理结果" }.padding(vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Text("%02d".format(idx + 1),
+                                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontSize = 18.sp),
+                                            color = c.primary, modifier = Modifier.width(34.dp))
+                                        Text(row.title.ifBlank { "未命名文章" },
+                                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 18.sp),
+                                            color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = c.text2)
+                                    }
+                                    HorizontalDivider(color = c.line.copy(alpha = 0.55f), thickness = 0.5.dp)
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { tab = "权限与空间" }.padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Text("存入空间", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = c.text)
+                                    Text(dest, style = MaterialTheme.typography.bodyLarge, color = c.text)
+                                    Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp), tint = c.text2)
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                PrimaryButton("确认导入 ${plan.rows.size} 篇", Modifier.fillMaxWidth()) { tab = "整理结果" }
                             }
                         }
                         items(d.receipts.reversed()){r->
@@ -183,19 +265,47 @@ import java.io.File
                         Text("待整理 "+d.pendingPages().size+" 页 · 查看或移除")
                     }
                     if(idle && d.pending.isNotBlank())TextButton({retry=true;tab="发送确认"}){Text("继续上次任务")}
-                    if(plan!=null && idle)PrimaryButton("查看整理结果 · "+plan.rows.size+" 篇",Modifier.fillMaxWidth()){tab="整理结果"}
                     if(d.focus.isNotEmpty())TextButton({w.edit(d.copy(focus=""))}){Text("只改选中篇 · 取消")}
                     val queued by w.queued.collectAsState()
-                    OutlinedTextField(if(idle)d.draft else queued,{if(idle)w.edit(d.copy(draft=it)) else w.queued.value=it},Modifier.fillMaxWidth(),enabled=idle || d.pending.isNotEmpty(),
-                        shape=RoundedCornerShape(26.dp),placeholder={Text(if(plan==null)"告诉我怎么整理…" else "继续调整…")},maxLines=4,colors=yFieldColors())
-                    Row(verticalAlignment=Alignment.CenterVertically){
-                        TextButton({tab="添加资料"},enabled=idle){Text("＋ 添加")}
-                        TextButton({tab="设置"},enabled=idle){Text(d.effort.ifBlank {"默认思考"})}
-                        Spacer(Modifier.weight(1f))
-                        if(idle)YButton("发送",compact=true,enabled=d.draft.isNotBlank() || d.pages.isNotEmpty() || g.readable.isNotEmpty() || d.focus.isNotBlank()){
-                            retry=false;tab="发送确认"
+                    val canSend = d.draft.isNotBlank() || d.pages.isNotEmpty() || g.readable.isNotEmpty() || d.focus.isNotBlank()
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(28.dp)).background(c.bgAlt).padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton({ tab = "添加资料" }, enabled = idle) {
+                            Icon(Icons.Default.Add, "添加资料", tint = c.text)
                         }
-                        else TextButton({w.supplement()},enabled=queued.isNotBlank()){Text("暂停并补充")}
+                        OutlinedTextField(
+                            value = if (idle) d.draft else queued,
+                            onValueChange = { if (idle) w.edit(d.copy(draft = it)) else w.queued.value = it },
+                            modifier = Modifier.weight(1f),
+                            enabled = idle || d.pending.isNotEmpty(),
+                            placeholder = { Text(if (plan == null) "告诉我怎么整理…" else "继续调整…", color = c.text2) },
+                            maxLines = 4,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                disabledBorderColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent,
+                                cursorColor = c.primary,
+                                focusedTextColor = c.text,
+                                unfocusedTextColor = c.text
+                            )
+                        )
+                        if (idle) {
+                            IconButton(
+                                onClick = { retry = false; tab = "发送确认" },
+                                enabled = canSend,
+                                modifier = Modifier.padding(end = 4.dp).size(38.dp).clip(CircleShape)
+                                    .background(if (canSend) c.primary else c.primary.copy(alpha = 0.35f))
+                            ) {
+                                Icon(painterResource(R.drawable.paper_arrow_up), "发送", tint = c.onPrimary, modifier = Modifier.size(20.dp))
+                            }
+                        } else {
+                            TextButton({ w.supplement() }, enabled = queued.isNotBlank()) { Text("补充") }
+                        }
                     }
                 }
                 "选择文件"->{

@@ -3,6 +3,8 @@ package app.yejian.english.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -24,6 +26,13 @@ internal fun coverFor(title: String): Int {
 
 @Composable
 internal fun PaperArt(id: Int, modifier: Modifier, small: Boolean = false) {
-    Image(painterResource(id), null, modifier.clip(RoundedCornerShape(if (small) 16.dp else 24.dp)),
-        contentScale = ContentScale.Crop, alpha = if (LocalYejian.current.isDark) .72f else 1f)
+    val align = if (small && id == R.drawable.paper_clock) BiasAlignment(-0.68f, 0f) else Alignment.Center
+    Image(
+        painterResource(id),
+        null,
+        modifier.clip(RoundedCornerShape(if (small) 16.dp else 22.dp)),
+        alignment = align,
+        contentScale = ContentScale.Crop,
+        alpha = if (LocalYejian.current.isDark) .78f else 1f
+    )
 }

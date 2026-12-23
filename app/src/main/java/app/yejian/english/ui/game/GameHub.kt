@@ -113,7 +113,7 @@ fun GameSubPage(title: String, onBack: () -> Unit, help: String? = null, content
             IconActionButton(Icons.AutoMirrored.Filled.ArrowBack, "返回", modifier = Modifier.offset(x = (-12).dp), onClick = onBack)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold), color = LocalYejian.current.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).semantics { heading() })
+            Text(title, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Medium), color = LocalYejian.current.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).semantics { heading() })
             if (help != null) HelpTooltipIcon(help, title)
         }
         Spacer(Modifier.height(8.dp))
@@ -135,7 +135,7 @@ fun GameHub(state: AppState) {
     val totalStars = progress.values.sumOf { it.totalStars }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("游戏", style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = c.text,
+            Text("游戏", style = MaterialTheme.typography.headlineLarge.copy(fontSize = 32.sp, fontWeight = FontWeight.Medium), color = c.text,
                 modifier = Modifier.weight(1f).semantics { heading() })
             HelpButton(state)
             val pill = RoundedCornerShape(999.dp)
@@ -174,7 +174,7 @@ fun GameHub(state: AppState) {
             .clip(heroShape).background(c.hero)
             .clickable { if (lists.isEmpty()) state.game.go(GameScreen.Picker("list")) else if (lists.size == 1) state.game.go(GameScreen.Map(lists[0].id)) else state.game.go(GameScreen.Lists) }) {
             Column(Modifier.fillMaxWidth().padding(22.dp)) {
-                Text("词单闯关", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold), color = c.onHero)
+                Text("词单闯关", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 25.sp, fontWeight = FontWeight.Medium), color = c.onHero)
                 Spacer(Modifier.height(8.dp))
                 Text("词单按每关 10 个词分关，过一关解锁下一关，按正确率拿 1–3 星。越往后越快、提示越少、图片卡越多。",
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp), color = c.heroMuted)
@@ -737,37 +737,59 @@ fun LevelMapScreen(state: AppState, listId: String) {
             dismissButton = { TextButton({ resize = null }) { Text("取消") } })
     }
     GameSubPage(l.name, { state.game.leaveMap() }, "每关 " + l.levelSize + " 个词。通关且正确率 ≥ 60% 一星、≥ 75% 两星、≥ 90% 三星；拿到星就解锁下一关。") {
-        LazyColumn(Modifier.weight(1f)) {
-            item {
-                val m = state.game.masteredIn(l)
-                Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Caption(l.words.size.toString() + " 个词 · " + l.levelCount + " 关 · 已掌握 " + m, Modifier.weight(1f))
-                    Row(Modifier.clip(RoundedCornerShape(999.dp)).background(c.goldSoft).border(1.dp, c.gold.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Star, null, tint = c.gold, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text(p.totalStars.toString() + "/" + (l.levelCount * 3), color = c.text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    }
-                }
-                CampaignControls(state, cur)
-                ChipRowPlain("每关词数") { listOf(5, 10, 15, 20).forEach { n -> YChip(n.toString(), l.levelSize == n) { if (n != l.levelSize) { if (l.id in progressAll || state.game.session.value?.meta?.listId == l.id) resize = n else state.game.setLevelSize(l.id,n) } } } }
-            }
-            items(l.levelCount) { i -> LevelNode(i, Rounds.level(l.words,l.levelSize,i).size, p, cur) { enterLevel(state, l, i) } }
-            item {
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SecondaryButton("编辑词单", Modifier.weight(1f)) { state.game.go(GameScreen.Picker("list", listId = l.id)) }
-                    SecondaryButton("全部词自由练", Modifier.weight(1f)) { state.game.go(GameScreen.Setup(l.words)) }
-                }
-                PictureWindow(state,l.id+l.updatedAt,l.levelCount,cur,hide=state.game.prefs.collectAsState().value.entry==EntryMode.DIRECT){ a,b->
-                    (a until a+b).flatMap { Rounds.level(l.words,l.levelSize,it) }
-                }
-                Spacer(Modifier.height(24.dp))
+        var showSettings by remember { mutableStateOf(false) }
+        val m = state.game.masteredIn(l)
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Caption(l.words.size.toString() + " 词 · " + l.levelCount + " 关 · 每关 " + l.levelSize + " 词 · 已掌握 " + m, Modifier.weight(1f))
+            IconButton({ showSettings = !showSettings }, Modifier.size(36.dp)) {
+                Icon(androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_sliders), "难度与词数", Modifier.size(18.dp), tint = if (showSettings) c.primary else c.text2)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SecondaryButton("关卡详情", Modifier.weight(1f)) { state.game.go(GameScreen.Preview(l.id, cur)) }
-            PrimaryButton(if ((p.stars[cur] ?: 0) > 0) "再玩第 " + (cur + 1) + " 关" else "开始第 " + (cur + 1) + " 关", Modifier.weight(1.3f)) { enterLevel(state, l, cur) }
+        if (showSettings) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.clip(RoundedCornerShape(999.dp)).background(c.goldSoft).border(1.dp, c.gold.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Star, null, tint = c.gold, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(p.totalStars.toString() + "/" + (l.levelCount * 3), color = c.text, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton({ state.game.go(GameScreen.Picker("list", listId = l.id)) }) { Text("编辑词单") }
+                TextButton({ state.game.go(GameScreen.Setup(l.words)) }) { Text("自由练") }
+            }
+            CampaignControls(state, cur)
+            ChipRowPlain("每关词数") { listOf(5, 10, 15, 20).forEach { n -> YChip(n.toString(), l.levelSize == n) { if (n != l.levelSize) { if (l.id in progressAll || state.game.session.value?.meta?.listId == l.id) resize = n else state.game.setLevelSize(l.id,n) } } } }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(c.sageSoft)) {
+            androidx.compose.foundation.Image(
+                androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_coast),
+                null,
+                Modifier.matchParentSize(),
+                alignment = Alignment.BottomEnd,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                alpha = if (c.isDark) 0.28f else 0.92f
+            )
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp, horizontal = 8.dp)) {
+                items(l.levelCount) { i -> LevelNode(i, Rounds.level(l.words,l.levelSize,i).size, p, cur) { enterLevel(state, l, i) } }
+                item {
+                    PictureWindow(state,l.id+l.updatedAt,l.levelCount,cur,hide=state.game.prefs.collectAsState().value.entry==EntryMode.DIRECT){ a,b->
+                        (a until a+b).flatMap { Rounds.level(l.words,l.levelSize,it) }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        PrimaryButton(if ((p.stars[cur] ?: 0) > 0) "再玩第 " + (cur + 1) + " 关 →" else "继续第 " + (cur + 1) + " 关 →", Modifier.fillMaxWidth()) { enterLevel(state, l, cur) }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { state.game.go(GameScreen.Preview(l.id, cur)) }.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                Text("关卡详情", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium), color = c.text)
+            }
+            Box(Modifier.width(1.dp).height(18.dp).background(c.line))
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { showSettings = !showSettings }.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                Text(if (showSettings) "收起设置" else "难度与词单", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium), color = c.text)
+            }
         }
     }
 }
@@ -816,7 +838,7 @@ internal fun LevelNode(i:Int, wordCount:Int, p:ListProgress, cur:Int,
                 .border(1.5.dp, if (isCur) c.primary else if (unlocked) c.text else c.line, shape)
                 .then(if (unlocked) Modifier.clickable(onClick = onClick) else Modifier), contentAlignment = Alignment.Center) {
                 if (!unlocked) Icon(Icons.Default.Lock, "未解锁", tint = c.text2, modifier = Modifier.size(20.dp))
-                else Text((i + 1).toString(), fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = if(i>=999) 16.sp else 20.sp, color = if (isCur) c.onPrimary else c.text)
+                else Text((i + 1).toString(), fontFamily = FontFamily.Serif, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, fontWeight = FontWeight.Medium, fontSize = if(i>=999) 16.sp else 21.sp, color = if (isCur) c.onPrimary else c.text)
             }
             Spacer(Modifier.height(3.dp))
             Text(if (stars > 0) "★".repeat(stars) + "☆".repeat(3 - stars) else if (isCur) "当前" else if (unlocked) "☆☆☆" else if(showLockedNumber) "第 ${i+1} 关" else "$wordCount 词",
