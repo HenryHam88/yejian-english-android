@@ -84,12 +84,18 @@ jobs:
               shell('monkey','-p',pkg,'-c','android.intent.category.LAUNCHER','1')
               time.sleep(4)
           def find(label,click=False,prefix=False):
-              for i in range(5):
+              for i in range(8):
                   time.sleep(1)
                   try:
                       shell('uiautomator','dump','/sdcard/window.xml')
                       root=ET.fromstring(shell('cat','/sdcard/window.xml'))
                   except Exception: continue
+                  if any(n.get('package')=='android' and n.get('resource-id')=='android:id/alertTitle' and n.get('text')=="Pixel Launcher isn't responding" for n in root.iter('node')):
+                      wait=next(n for n in root.iter('node') if n.get('resource-id')=='android:id/aerr_wait')
+                      shot('launcher-wait')
+                      x,y,r,b=map(int,re.findall('[0-9]+',wait.get('bounds')))
+                      shell('input','tap',str((x+r)//2),str((y+b)//2))
+                      continue
                   for n in root.iter('node'):
                       if label in (n.get('text'),n.get('content-desc')) or (prefix and n.get('text','').startswith(label)):
                           if click:
