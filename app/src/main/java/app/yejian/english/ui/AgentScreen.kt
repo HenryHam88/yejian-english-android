@@ -13,6 +13,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import app.yejian.english.*
@@ -64,6 +67,7 @@ import java.io.File
     var input by remember {mutableStateOf("")}
     var photo by rememberSaveable {mutableStateOf("")}
     var retry by remember {mutableStateOf(false)}
+    val notification=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){w.edit(d.copy(notify=it))}
     val documents=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){if(it.isNotEmpty())w.attach(it)}
     val tree=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){if(it!=null)w.attach(listOf(it),true)}
     val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){if(it)w.attach(listOf(Uri.parse(photo)))}
@@ -126,13 +130,15 @@ import java.io.File
                     if(idle && d.pending.isNotBlank())TextButton({retry=true;tab="发送确认"}){Text("继续上次任务")}
                     if(plan!=null && idle)PrimaryButton("查看整理结果 · "+plan.rows.size+" 篇",Modifier.fillMaxWidth()){tab="整理结果"}
                     if(d.focus.isNotEmpty())TextButton({w.edit(d.copy(focus=""))}){Text("只改选中篇 · 取消")}
-                    OutlinedTextField(d.draft,{w.edit(d.copy(draft=it))},Modifier.fillMaxWidth(),enabled=idle,
+                    val queued by w.queued.collectAsState()
+                    OutlinedTextField(if(idle)d.draft else queued,{if(idle)w.edit(d.copy(draft=it)) else w.queued.value=it},Modifier.fillMaxWidth(),enabled=idle || d.pending.isNotEmpty(),
                         placeholder={Text("告诉我怎么整理…")},maxLines=4,colors=yFieldColors())
                     Row(verticalAlignment=Alignment.CenterVertically){
                         TextButton({tab="添加资料"},enabled=idle){Text("＋ 添加")}
                         TextButton({tab="设置"},enabled=idle){Text(d.effort.ifBlank {"默认思考"})}
                         Spacer(Modifier.weight(1f))
-                        TextButton({retry=false;tab="发送确认"},enabled=idle){Text("发送")}
+                        if(idle)TextButton({retry=false;tab="发送确认"}){Text("发送")}
+                        else TextButton({w.supplement()},enabled=queued.isNotBlank()){Text("暂停并补充")}
                     }
                 }
                 "添加资料"->AgentScroll{
@@ -186,6 +192,22 @@ import java.io.File
                     val p=d.pages.firstOrNull {it.id==item}
                     if(p!=null){
                         Text(p.source);Caption(p.warning)
+                        if(p.image || p.name.endsWith(".pdf",true)){
+                            val image by produceState<android.graphics.Bitmap?>(null,p){
+                                value=withContext(Dispatchers.IO){runCatching {w.sources().bitmap(p,1100)}.getOrNull()}
+                            }
+                            image?.let {Image(it.asImageBitmap(),p.source,Modifier.fillMaxWidth().heightIn(max=450.dp))}
+                            fun transform(next:SmartPage){
+                                input=""
+                                w.edit(d.copy(pages=d.pages.map {if(it.id==p.id)next.copy(selected=true,result=null) else it}))
+                            }
+                            SmartStrip {
+                                TextButton({transform(p.copy(rotation=(p.rotation+90)%360))}){Text("旋转 90°")}
+                                TextButton({transform(p.copy(crop=(p.crop+5)%25))}){Text("上下裁切 "+p.crop+"%")}
+                                if(p.text.isNotEmpty())TextButton({input=p.text}){Text("查看文字层")}
+                                if(!p.result.isNullOrEmpty())TextButton({input=p.result.orEmpty()}){Text("查看 OCR")}
+                            }
+                        }
                         SmartInput(input,"页面文字",16){input=it}
                         PrimaryButton("采用文字",enabled=input.isNotBlank()){
                             w.edit(d.copy(pages=d.pages.map {if(it.id==item)p.copy(text=input,selected=false) else it}));back()
@@ -203,6 +225,13 @@ import java.io.File
                         Text("读取 "+d.pages.count {!it.exclude}+" 页，OCR 待识别 "+d.pages.count {it.pending}+" 页")
                         Text("将发送所选 "+g.readable.size+" 篇已有文章的标题和正文")
                     }else Text("只发送选中篇、原文和附属信息")
+                    if(d.turns.any {it.user}){
+                        var show by remember {mutableStateOf(false)}
+                        TextButton({show=!show}){Text("本次沿用的要求")}
+                        if(show)d.turns.forEachIndexed {i,t->
+                            if(t.user)TextButton({w.edit(d.copy(turns=d.turns.toMutableList().apply {removeAt(i)}))}){Text(t.text+" · 移除")}
+                        }
+                    }
                     Caption("包含本会话历次要求。服务可能计费，中断后重试可能重复计费。")
                     Caption("OCR / 整理 / 复核\n"+label)
                     if(g.mode=="限自动")Text("无风险新增将直接存入 $dest")
@@ -236,7 +265,13 @@ import java.io.File
                         TextButton({w.grant(g.copy(until=if(g.until==0L)System.currentTimeMillis()+900000L else 0))}){Text(if(g.until==0L)"改为仅授权 15 分钟" else "已限时 · 取消时限")}
                     }
                     Text("存入 · $dest")
-                    rooms.forEach {r->TextButton({w.grant(g.copy(destination=r.id,create=false,rename=false))}){Text(r.name+" · "+r.id.take(8))}}
+                    var filter by remember {mutableStateOf("")}
+                    SmartInput(filter,"按名称查找目标空间"){filter=it}
+                    rooms.filter {it.name.contains(filter.trim(),true)}.forEach {r->
+                        TextButton({w.grant(g.copy(destination=r.id,create=false,rename=false))}){
+                            Text(r.name+" · "+articles.count {it.spaceId==r.id}+" 篇 · "+r.id.take(8))
+                        }
+                    }
                     TextButton({tab="书架"}){Text("选择可读取的文章 · "+g.readable.size)}
                     if(g.readable.isNotEmpty())TextButton({w.grant(g.copy(readable=emptySet()))}){Text("取消书架授权")}
                     if(g.create || g.rename){
@@ -256,6 +291,18 @@ import java.io.File
                     if(levels.isEmpty())Caption("当前模型没有可用档位，只发送默认参数")
                     SmartToggle("增加一次 AI 复核",d.review){w.edit(d.copy(review=it))}
                     if(d.review)SmartChoices(listOf("跟随设置")+models,d.reviewer.ifBlank {"跟随设置"}){w.edit(d.copy(reviewer=if(it=="跟随设置")"" else it))}
+                    var advanced by remember {mutableStateOf(false)}
+                    TextButton({advanced=!advanced}){Text("分阶段模型")}
+                    if(advanced)listOf("通读","合并目录","整理","局部修正","书架分类","空间规划").forEach {stage->
+                        Caption(stage)
+                        SmartChoices(listOf("继承")+models,d.stages[stage]?:"继承"){
+                            w.edit(d.copy(stages=if(it=="继承")d.stages-stage else d.stages+(stage to it)))
+                        }
+                    }
+                    SmartToggle("处理结束通知",d.notify){
+                        if(it && android.os.Build.VERSION.SDK_INT>=33)notification.launch("android.permission.POST_NOTIFICATIONS")
+                        else w.edit(d.copy(notify=it))
+                    }
                     Caption("文本请求 "+d.calls+" 次 · 输入输出约 "+d.chars+" 字符 · OCR "+d.scans+" 页次。实际费用以服务商为准。")
                     TextButton({tab="权限与空间"}){Text("权限与空间")}
                     TextButton({tab="资料"}){Text("查看资料")}
@@ -327,7 +374,11 @@ import java.io.File
                         Caption(r.sources.joinToString())
                         if(r.existing.isEmpty())SmartInput(body,"正文 · 每段一行",14){body=it;verified=false}
                         else Text(body,fontFamily=FontFamily.Serif)
-                        r.extras.forEach {(label,value)->Text(label,style=MaterialTheme.typography.titleLarge);Text(value)}
+                        r.extras.forEach {(label,value)->
+                            var expanded by remember(label){mutableStateOf(false)}
+                            TextButton({expanded=!expanded}){Text(label+if(expanded)" · 收起" else " · 展开")}
+                            if(expanded)SelectionContainer {Text(value)}
+                        }
                         Text("原文对照",style=MaterialTheme.typography.titleLarge)
                         SelectionContainer {Text(r.original,fontFamily=FontFamily.Serif)}
                         val changed=body!=r.paragraphs.joinToString("\n")
@@ -335,6 +386,30 @@ import java.io.File
                         if(issues.isNotEmpty()){
                             Text(issues.joinToString("\n"),color=c.danger)
                             SmartToggle("我已核对这些差异",verified){verified=it}
+                        }
+                        if(!r.locked && r.existing.isEmpty()){
+                            val idx=plan.rows.indexOf(r)
+                            val next=plan.rows.getOrNull(idx+1)
+                            val parts=body.lines().filter {it.isNotBlank()}
+                            if(parts.size>1){
+                                var at by remember {mutableStateOf("1")}
+                                SmartInput(at,"拆分位置 · 在第几段后拆开"){at=it}
+                                val cut=at.toIntOrNull()?:0
+                                TextButton({
+                                    val a=r.copy(title=title,group=group,paragraphs=parts.take(cut),issues=r.issues+"请核对拆分和附属内容",verified=false)
+                                    val b=a.copy(key=fresh(),title=title+" (2)",paragraphs=parts.drop(cut),extras=emptyMap())
+                                    w.edit(d.revise(plan.copy(rows=plan.rows.take(idx)+listOf(a,b)+plan.rows.drop(idx+1))));back()
+                                },enabled=cut in 1 until parts.size){Text("拆成两篇，题解暂留首篇")}
+                            }
+                            if(next!=null && !next.locked && next.existing.isEmpty()){
+                                TextButton({
+                                    val combined=r.copy(title=title,group=group,paragraphs=parts+next.paragraphs,
+                                        original=r.original+"\n"+next.original,refs=r.refs+next.refs,sources=(r.sources+next.sources).distinct(),
+                                        extras=(r.extras.keys+next.extras.keys).associateWith {k->listOfNotNull(r.extras[k],next.extras[k]).joinToString("\n")},
+                                        issues=r.issues+next.issues+"请核对合并处",verified=false)
+                                    w.edit(d.revise(plan.copy(rows=plan.rows.take(idx)+combined+plan.rows.drop(idx+2))));back()
+                                }){Text("与下一篇合并 · "+next.title)}
+                            }
                         }
                         PrimaryButton("更新草稿",enabled=title.isNotBlank() && body.isNotBlank()){
                             val row=r.copy(title=title,group=group,paragraphs=body.lines().filter {it.isNotBlank()},verified=verified,issues=issues)

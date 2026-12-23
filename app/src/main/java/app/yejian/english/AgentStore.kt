@@ -36,8 +36,9 @@ internal fun Space.stamp()=Hashing.sha256(agentJson.encodeToString(this))
 ){
     val chosen get()=rows.filter {it.include}
     fun checkAccess(active:Grant,automatic:Boolean){
-        require(active==grant && grant.mode!="只读"){"权限已改变，请重新核对"}
+        require(active==grant && grant.mode in setOf("确认","自定义","限自动")){"权限已改变，请重新核对"}
         require(grant.until==0L || grant.until>System.currentTimeMillis()){"授权已到期"}
+        require(grant.limit in 1..100 && chosen.map {it.key}.distinct().size==chosen.size){"重复或不合法的计划"}
         require(chosen.size<=grant.limit && (chosen.isNotEmpty() || renameTo.isNotBlank() || newSpace.isNotBlank())){"请核对篇数和授权上限"}
         require(newSpace.isBlank() || grant.create && grant.destination.isEmpty()){"未授权新建空间"}
         require(renameTo.isBlank() || grant.rename && newSpace.isBlank()){"未授权空间改名"}
@@ -62,6 +63,7 @@ internal class AgentStore(private val state:AppState,private val db:YejianDb,pri
         }
         return entries.filter {it.item.startsWith("a:")}.map {it.item.drop(2)}
     }
+    suspend fun target(op:String)=dao.receipt(op).single {it.item.startsWith("s:")}.item.drop(2)
     suspend fun recorded(op:String)=dao.receipt(op).isNotEmpty()
     suspend fun commit(plan:ChangeSet,active:()->Grant,auto:Boolean=false):List<String> = lock.withLock {
         check(!state.restoring.value)

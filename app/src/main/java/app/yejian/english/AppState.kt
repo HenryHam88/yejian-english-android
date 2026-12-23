@@ -866,7 +866,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun applyRestore(staged: app.yejian.english.domain.backup.RestoreManager? = null) {
         if (restoring.value || loading) return
         val manager = staged ?: rollback ?: return
-        if ((smartWorker.isInitialized() && organizer.busy.value.isNotBlank()) || redraws.blockRestore || tasks.items.any { it.status=="进行中" || it.status=="等待确认" } || savingCards.value > 0 || bankSaving.value || translating.value.isNotEmpty() ||
+        if (sessions.busy.value.isNotBlank() || (smartWorker.isInitialized() && organizer.busy.value.isNotBlank()) || redraws.blockRestore || tasks.items.any { it.status=="进行中" || it.status=="等待确认" } || savingCards.value > 0 || bankSaving.value || translating.value.isNotEmpty() ||
             senseBatch.value.values.any { it.running } || game.prep.running) {
             restoreMessage.value = "请先处理任务中心的进行中任务和待确认配图，再重试。"
             return
@@ -890,6 +890,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
                             }
                         }
                         replaced = true
+                        sessions.afterRestore()
                         tasks.reset()
                         rollback = staged
                         canUndoRestore.value = rollback != null

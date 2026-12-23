@@ -15,6 +15,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import app.yejian.english.AppState
+import app.yejian.english.Grant
+import app.yejian.english.ChangeSet
+import app.yejian.english.Proposal
+import app.yejian.english.stamp
+import kotlinx.coroutines.runBlocking
 import app.yejian.english.domain.importer.*
 import app.yejian.english.ai.ocr.*
 import app.yejian.english.StudySource
@@ -1135,6 +1140,40 @@ data: [DONE]
         rule.onNodeWithText("开始第 51 关").performClick()
         settle()
         rule.onNodeWithText("开始第 51 关").assertExists()
+    }
+    @Test fun agentRollbackConflictAndHundredMoves(){
+        val s=state()
+        render(false){androidx.compose.material3.Text("移动文章验证")}
+        val source=Grant(destination="",create=true,limit=100)
+        val data=(1..100).map {i->
+            val code=i.toString().map {('a'+(it-'0'))}.joinToString("")
+            Proposal(title="Entry $i",paragraphs=listOf("The author chose the word $code for this article."),group="January")
+        }
+        val bad=ChangeSet(grant=source,spaceVersion="",newSpace="Rollback",rows=listOf(data[0],data[0].copy(key="duplicate")))
+        val add=ChangeSet(grant=source,spaceVersion="",newSpace="Source",rows=data)
+        runBlocking {
+            val store=s.agentStore
+            assertTrue(runCatching {store.commit(bad,{source})}.isFailure)
+            assertFalse(store.recorded(bad.id))
+            val ids=store.commit(add,{source})
+            assertEquals(100,ids.size)
+            assertEquals(ids.toSet(),store.commit(add,{source}).toSet())
+            val grant=Grant(destination="default",readable=ids.toSet(),update=true,limit=100)
+            val rows=s.articles.value.map {a->
+                Proposal(title=a.title,paragraphs=listOf(a.current.fullText),group="February",existing=a.id,version=a.stamp())
+            }
+            val plan=ChangeSet(grant=grant,spaceVersion=s.spaces.value.single {it.id=="default"}.stamp(),rows=rows)
+            store.commit(plan,{grant})
+            assertTrue(s.articles.value.all {it.spaceId=="default" && it.sourceInfo!!.group=="February"})
+            val stale=plan.copy(id="stale")
+            assertTrue(runCatching {store.commit(stale,{grant})}.isFailure)
+            assertFalse(store.recorded(stale.id))
+            store.undo(plan.id)
+            assertEquals(100,s.articles.value.count {it.spaceId!="default" && it.sourceInfo!!.group=="January"})
+        }
+        val again=state()
+        assertFalse(again.spaces.value.any {it.name=="Rollback"})
+        assertEquals(100,again.articles.value.size)
     }
     private fun agentIdle(s:AppState){
         val start=System.currentTimeMillis()
