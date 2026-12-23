@@ -83,7 +83,7 @@ jobs:
           def launch():
               shell('monkey','-p',pkg,'-c','android.intent.category.LAUNCHER','1')
               time.sleep(4)
-          def find(label,click=False):
+          def find(label,click=False,prefix=False):
               for i in range(5):
                   time.sleep(1)
                   try:
@@ -91,7 +91,7 @@ jobs:
                       root=ET.fromstring(shell('cat','/sdcard/window.xml'))
                   except Exception: continue
                   for n in root.iter('node'):
-                      if label in (n.get('text'),n.get('content-desc')):
+                      if label in (n.get('text'),n.get('content-desc')) or (prefix and n.get('text','').startswith(label)):
                           if click:
                               x,y,r,b=map(int,re.findall('[0-9]+',n.get('bounds')))
                               shell('input','tap',str((x+r)//2),str((y+b)//2))
@@ -131,9 +131,15 @@ jobs:
           find('导入第一篇',True)
           find('AI 对话导入',True)
           find('历史',True)
+          find('置顶当前')
+          find('新对话 · ',prefix=True)
           shot('history')
-          back()
+          find('新对话 · ',True,True)
           find('想整理什么资料？')
+          shell('uiautomator','dump','/sdcard/window.xml')
+          view=ET.fromstring(shell('cat','/sdcard/window.xml'))
+          assert any(n.get('class')=='android.widget.EditText' and '按套卷分篇' in n.get('text','') for n in view.iter('node')), 'missing restored draft'
+          shot('restored-draft')
           find('＋ 添加',True)
           find('拍照')
           find('相册')
