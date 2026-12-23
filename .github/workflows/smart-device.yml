@@ -7,6 +7,20 @@ permissions:
   contents: read
   actions: read
 jobs:
+  offline-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-37.1 build-tools;37.0.0'
+      - name: Check optimized release compilation without publishing
+        run: bash gradlew --no-daemon :app:assembleRelease
   device:
     runs-on: ubuntu-latest
     strategy:
@@ -24,7 +38,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51270290013
+          run-id: 51276967264
           name: yejian-level-review-debug
           path: candidate
       - uses: actions/setup-java@v4
@@ -36,7 +50,7 @@ jobs:
           packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools emulator system-images;android-${{ matrix.api }};google_apis;x86_64'
       - name: Verify both original APKs
         run: |
-          echo "140cc4cdede65eff43c1b95340289fc767ff373885f1b578f9dc53a377041edf  candidate/app-debug.apk" | sha256sum -c -
+          echo "004533c0f5f75fcd90e9d3bb6c5186ee61784f3c21240de8c798d457def7cbcd  candidate/app-debug.apk" | sha256sum -c -
           for p in baseline candidate; do
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$p/app-debug.apk"
           done
@@ -97,6 +111,29 @@ jobs:
           find('AI 对话导入',True)
           find('想整理什么资料？')
           shot('agent')
+          find('确认',True)
+          find('书架工具与可读写空间',True)
+          find('允许按需读取正文')
+          shot('scope')
+          back()
+          find('想整理什么资料？')
+          find('按套卷分篇，保留英文原标题，题解单放',True)
+          time.sleep(2)
+          shell('am','force-stop',pkg)
+          import gzip,json
+          dirs=shell('run-as',pkg,'ls','files/agent').split()
+          assert dirs
+          def session(name):
+              data=sp.check_output(['adb','exec-out','run-as',pkg,'cat','files/agent/'+name+'/chat.gz'])
+              return json.loads(gzip.decompress(data))
+          assert any(session(x)['draft'].startswith('按套卷') for x in dirs)
+          launch()
+          find('导入第一篇',True)
+          find('AI 对话导入',True)
+          find('历史',True)
+          shot('history')
+          back()
+          find('想整理什么资料？')
           find('＋ 添加',True)
           find('拍照')
           find('相册')
