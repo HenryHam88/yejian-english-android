@@ -14,6 +14,12 @@ class Review26AgentQuality {
         assertTrue(warnings.getValue("p-4").contains("重复"))
         assertTrue(warnings.getValue("p-4").contains("连续"))
     }
+    @Test fun cacheLifecycle(){
+        val c=Conversation(cache=mapOf("old" to "a","fresh" to "b"),retentionDays=1,
+            cacheTime=mapOf("old" to 1L,"fresh" to 90000000L))
+        assertEquals(setOf("fresh"),c.prune(91000000L).cache.keys)
+        assertEquals(2,c.copy(pending="resume").prune(91000000L).cache.size)
+    }
     @Test fun safeStream(){
         assertEquals("",AgentDocument.visible("""{"paragraphs":["Never show raw data"]}"""))
         assertEquals("两篇",AgentDocument.visible("""{"tool":"plan","message":"两篇"""))

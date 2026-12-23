@@ -1209,6 +1209,71 @@ data: [DONE]
             assertEquals(2,s.articles.value.size)
         }
     }
+    @Test fun agentAddsPagesWithoutReplayingOtherArticles(){
+        val s=state()
+        render(false){androidx.compose.material3.Text("增量补页测试")}
+        smartIdle(s)
+        val w=s.sessions
+        val sent=mutableListOf<String>()
+        rule.runOnIdle {
+            s.organizer.testChat={prompt->
+                sent.add(prompt)
+                when{
+                    prompt.contains("只修正这一篇")->"""{"title":"River","group":"June","paragraphs":["Water flows. It flows to the sea."]}"""
+                    "paragraphs" in prompt && "Water flows" in prompt->"""{"paragraphs":["Water flows."]}"""
+                    "paragraphs" in prompt->"""{"paragraphs":["Birds fly."]}"""
+                    "Water flows" in prompt->"""{"summary":"收到第一篇","articles":[{"number":1,"title":"River","body":[2],"other":{"标题":[1]}}]}"""
+                    else->"""{"summary":"收到第二篇","articles":[{"number":1,"title":"Birds","body":[2],"other":{"标题":[1]}}]}"""
+                }
+            }
+            w.paste("River\nWater flows.")
+            w.send("按原文整理",true)
+        }
+        agentIdle(s)
+        val first=w.current.value.plan!!.rows.single()
+        assertEquals(2,sent.size)
+        rule.runOnIdle {
+            w.paste("Birds\nBirds fly.")
+            w.send("再加一篇",true)
+        }
+        agentIdle(s)
+        assertEquals(first,w.current.value.plan!!.rows.first())
+        val second=w.current.value.plan!!.rows.last()
+        assertEquals(4,sent.size)
+        assertTrue(sent.drop(2).none {"Water flows." in it})
+        rule.runOnIdle {
+            w.edit(w.current.value.copy(focus=first.key))
+            w.paste("It flows to the sea.")
+            w.send("补到第一篇",true)
+        }
+        agentIdle(s)
+        assertEquals(5,sent.size)
+        assertTrue("It flows to the sea." in sent.last() && "Birds fly." !in sent.last())
+        assertEquals(second,w.current.value.plan!!.rows.last())
+        assertTrue(w.current.value.pendingPages().isEmpty())
+        rule.runOnIdle {w.fork(0)}
+        agentIdle(s)
+        assertTrue(w.current.value.turns.isEmpty())
+        assertEquals("按原文整理",w.current.value.draft)
+        assertEquals(3,w.current.value.pendingPages().size)
+    }
+    @Test fun agentRecoveryDoesNotRepeatUncertainRequest(){
+        val s=state()
+        render(false){androidx.compose.material3.Text("未决请求测试")}
+        smartIdle(s)
+        val w=s.sessions
+        val saved=w.current.value.copy(resumeAllowed=true,runId="ticket",pending="organize",
+            runningRemote=true,inFlight=setOf("pending-ocr"))
+        rule.runOnIdle {w.edit(saved);w.switch()}
+        agentIdle(s)
+        val restored=state()
+        var calls=0
+        restored.organizer.testChat={calls++;error("must not call")}
+        runBlocking {restored.sessions.resumeSaved(saved.id,"ticket")}
+        assertEquals(0,calls)
+        assertEquals("",restored.sessions.current.value.runId)
+        assertTrue(restored.sessions.current.value.turns.last().text.contains("可能已计费"))
+    }
     private fun agentIdle(s:AppState){
         val start=System.currentTimeMillis()
         do {

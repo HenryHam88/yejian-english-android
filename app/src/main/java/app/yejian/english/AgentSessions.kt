@@ -20,6 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
 @Serializable internal data class Receipt(val id:String,val ids:List<String>,val note:String="",val undone:Set<String> = emptySet(),val merged:Boolean=false)
 @Serializable internal data class Conversation(
     val id:String=fresh(),val name:String="新对话",val pinned:Boolean=false,val grant:Grant=Grant(destination="default"),
+    val indexed:Set<String> = emptySet(),val refreshAll:Boolean=false,
+    val retentionDays:Int=30,val cacheTime:Map<String,Long> = emptyMap(),
     val readVersions:Map<String,String> = emptyMap(),val resumeAllowed:Boolean=false,val runId:String="",val providerStamp:String="",val runningRemote:Boolean=false,
     val inFlight:Set<String> = emptySet(),val window:Int=25000,val epoch:Long=0,val notify:Boolean=false,val stages:Map<String,String> = emptyMap(),
     val pages:List<SmartPage> = emptyList(),val turns:List<Turn> = emptyList(),val plan:ChangeSet?=null,
@@ -28,6 +30,19 @@ import java.util.concurrent.ConcurrentHashMap
     val calls:Int=0,val chars:Long=0,val scans:Int=0,val cache:Map<String,String> = emptyMap(),
     val excluded:Map<String,String> = emptyMap(),val focus:String="",val pending:String="",val draft:String=""
 ){
+    fun pendingPages()=pages.filter {!it.exclude && it.id !in indexed}
+    fun prune(now:Long):Conversation {
+        if(pending.isNotEmpty() || cache.isEmpty())return this
+        val expiry=now-retentionDays.toLong().coerceIn(1,365)*86400000L
+        var bytes=0L
+        val keep=cache.keys.sortedByDescending {cacheTime[it]?:now}.filter {key->
+            val size=cache.getValue(key).length*4L
+            val save=(cacheTime[key]?:now)>=expiry && bytes+size<=32L*1024*1024
+            if(save)bytes+=size
+            save
+        }.toSet()
+        return copy(cache=cache.filterKeys {it in keep},cacheTime=keep.associateWith {cacheTime[it]?:now})
+    }
     fun say(t:String)=copy(turns=turns+Turn(false,t))
     fun revise(p:ChangeSet?)=copy(plan=p?.copy(id=fresh(),revision=(plan?.revision?:0)+1),
         past=(past+listOfNotNull(plan)).takeLast(8),future=emptyList())
@@ -136,7 +151,11 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
     }
     fun edit(x:Conversation){
         if(busy.value.isNotEmpty() || x.id!=d.id)return
-        d=x
+        d=if(x.pages!==d.pages){
+            val old=d.pages.associateBy {it.id}
+            val same=x.pages.filter {old[it.id]==it}.map {it.id}.toSet()
+            x.copy(indexed=x.indexed.intersect(same))
+        }else x
         saving?.cancel()
         saving=scope.launch {delay(350);persist()}
     }
@@ -187,7 +206,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
             }finally{
                 live.value=""
                 if(label=="整理中"){
-                    d=d.copy(runId="")
+                    d=d.copy(runId="").prune(System.currentTimeMillis())
                     AgentWorker.running.remove(key)
                 }
                 withContext(NonCancellable){
@@ -221,7 +240,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
             withContext(Dispatchers.IO){check(folder(d.id).deleteRecursively())}
         }else checkpoint()
         d=if(id.isBlank())Conversation(epoch=epoch,grant=Grant(destination=d.grant.destination.ifEmpty {"default"}))
-          else withContext(Dispatchers.IO){read(id)}
+          else withContext(Dispatchers.IO){read(id).prune(System.currentTimeMillis())}
         if(d.epoch!=epoch){
             d=d.copy(epoch=epoch,grant=Grant(destination="default"),plan=null,past=emptyList(),future=emptyList(),receipts=emptyList(),pending="",focus="",cache=emptyMap()).say("书架已恢复，之前的授权和操作已失效")
         }
@@ -240,21 +259,21 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         }
         d=d.copy(id=id,name=d.name+" · 分支",grant=Grant(destination=d.grant.destination),receipts=emptyList(),
             turns=d.turns.take(index),draft=d.turns[index].text,plan=null,past=emptyList(),future=emptyList(),
-            focus="",cache=emptyMap(),calls=0,chars=0,scans=0,pending="",pinned=false)
+            focus="",indexed=emptySet(),cache=emptyMap(),cacheTime=emptyMap(),calls=0,chars=0,scans=0,pending="",pinned=false)
     }
     fun clearRequests()=task("清理中"){
         check(d.pending.isBlank()){"有未完成任务，请先处理"}
-        d=d.copy(cache=emptyMap()).say("已清除模型回复缓存，附件与草稿保留")
+        d=d.copy(cache=emptyMap(),cacheTime=emptyMap()).say("已清除模型回复缓存，附件与草稿保留")
     }
     fun clearCache()=task("清理中"){
         check(d.pending.isBlank())
         withContext(Dispatchers.IO){check(sources().dir.deleteRecursively())}
-        d=d.copy(cache=emptyMap(),pages=emptyList(),focus="").say("附件和请求缓存已清理，草稿和历史保留")
+        d=d.copy(cache=emptyMap(),cacheTime=emptyMap(),indexed=emptySet(),pages=emptyList(),focus="").say("附件和请求缓存已清理，草稿和历史保留")
     }
     private fun append(pages:List<SmartPage>){
         val all=(d.pages+pages).distinctBy {it.id}
         val n=all.size-d.pages.size
-        d=d.copy(pages=all,pending="",focus="",name=if(d.name=="新对话")pages.firstOrNull()?.name?:d.name else d.name)
+        d=d.copy(pages=all,pending="",name=if(d.name=="新对话")pages.firstOrNull()?.name?:d.name else d.name)
             .say("已添加 $n 页，重复跳过 "+(pages.size-n)+" 页")
     }
     fun paste(t:String){if(t.isNotBlank() && busy.value.isEmpty()){append(listOf(SmartPage(Hashing.sha256(t),"粘贴文本",1,t)));edit(d)}}
@@ -304,8 +323,8 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         }
         return Hashing.sha256(services()+endpoints.toString()+app.ocr.endpoint+app.aiBook.ocrModes.toString())
     }
-    private suspend fun scan(label:String){
-        val pages=d.pages.filter {it.pending}
+    private suspend fun scan(label:String,selected:List<SmartPage>){
+        val pages=selected.filter {it.pending}
         if(pages.isEmpty())return
         val service=app.organizer.testOcr?:app.ocr
         require(app.organizer.testOcr!=null || service !is app.yejian.english.ai.fake.FakeOcrService && service !is LocalTextOnlyOcr){"请配置 OCR 模型或在资料中选择文字层"}
@@ -336,7 +355,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
     private suspend fun ask(stage:String,prompt:String,label:String):String{
         currentCoroutineContext().ensureActive()
         authorize(label)
-        val key=Hashing.sha256(stage+d.stages.toString()+label+d.model+d.reviewer+d.effort+prompt)
+        val key=Hashing.sha256(agentJson.encodeToString(listOf(stage,d.providerStamp,d.stages.toString(),label,d.model,d.reviewer,d.effort,prompt,agentJson.encodeToString(d.grant))))
         latestKey=key
         d.cache[key]?.let {return it}
         busy.value="$stage · 第 "+(d.calls+1)+" 次请求"
@@ -359,13 +378,13 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         currentCoroutineContext().ensureActive()
         SmartRules.jsonObject(result)
         live.value=""
-        d=d.copy(cache=d.cache+(key to result),chars=d.chars+result.length,inFlight=d.inFlight-key)
+        d=d.copy(cache=d.cache+(key to result),cacheTime=d.cacheTime+(key to System.currentTimeMillis()),chars=d.chars+result.length,inFlight=d.inFlight-key)
         checkpoint()
         return result
     }
 
-    private suspend fun organize(goal:String,label:String):Pair<OutlinePlan,List<Proposal>>{
-        val all=withContext(Dispatchers.Default){AgentDocument.evidence(d.pages)}
+    private suspend fun organize(goal:String,label:String,selected:List<SmartPage>):Pair<OutlinePlan,List<Proposal>>{
+        val all=withContext(Dispatchers.Default){AgentDocument.evidence(selected)}
         val index=all.associateBy {it.num}
         val batches=AgentDocument.batches(all,(d.window-goal.length-3000).coerceIn(2400,80000))
         val parts=batches.mapIndexed {i,b->
@@ -395,7 +414,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         }
         AgentDocument.validate(outline,all)
         d=d.copy(excluded=outline.excluded.mapValues {(_,ids)->AgentDocument.text(ids.map(index::getValue))}).say(outline.summary)
-        val pageChecks=withContext(Dispatchers.Default){AgentDocument.pageWarnings(d.pages)}
+        val pageChecks=withContext(Dispatchers.Default){AgentDocument.pageWarnings(selected)}
         val slots=Semaphore(3)
         val rows=coroutineScope {outline.articles.map {a->async {slots.withPermit {
             val p=AgentDocument.rebuild(a,index,goal,6000,d.review){stage,prompt->ask(stage,prompt,label)}
@@ -413,17 +432,14 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
                 sources=info.pages,original=info.original,extras=info.attachments,issues=x.issues+"本地分篇，请核对")
         }
     }
-    private suspend fun existing(goal:String,label:String,remote:Boolean):List<Proposal>{
+    private fun existingLocal():List<Proposal>{
         val selected=app.articles.value.filter {it.id in d.grant.readable && !it.isDemo && it.trashedAt==null}
         require(selected.size==d.grant.readable.size){"有文章已失效，请重选"}
-        if(remote)require(withContext(Dispatchers.Default){selected.all {d.readVersions[it.id]==it.stamp()}}){"文章已变更，停止发送"}
         return selected.map {a->
             val info=a.sourceInfo
-            val obj=if(remote)SmartRules.jsonObject(ask("书架分类","""$goal
-对已选文章提出标题、分组、主题建议。不得改正文，未要求改名时保持标题。返回 {"title":"原标题","group":"分组","topic":"主题"}。原分组："""+info?.group.orEmpty()+"\n"+a.title+"\n"+a.current.fullText,label)) else null
-            Proposal(title=obj?.get("title")?.jsonPrimitive?.content?:a.title,paragraphs=a.current.fullText.lines().filter(String::isNotBlank),
-                group=obj?.get("group")?.jsonPrimitive?.content?:info?.group.orEmpty(),topic=obj?.get("topic")?.jsonPrimitive?.content?:info?.topic.orEmpty(),
-                level=info?.difficulty?:3,existing=a.id,version=a.stamp(),original=a.current.fullText,sources=listOf(a.title+" · "+a.spaceId))
+            Proposal(title=a.title,paragraphs=a.current.paragraphs.map {p->p.segments.joinToString(" "){it.text}},
+                group=info?.group.orEmpty(),topic=info?.topic.orEmpty(),level=info?.difficulty?:3,
+                existing=a.id,version=a.stamp(),original=a.current.fullText,sources=listOf(a.title+" · "+a.spaceId))
         }
     }
     fun send(input:String,remote:Boolean,label:String=services(),resume:Boolean=false)=task("整理中"){
@@ -444,11 +460,13 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
             val selected=app.articles.value.filter {it.id in grant.readable}
             require(withContext(Dispatchers.Default){selected.size==grant.readable.size && selected.all {d.readVersions[it.id]==it.stamp()}}){"授权文章有变化，请取消选择后重新授权"}
         }
-        val goal=d.turns.filter {it.user}.joinToString("\n"){it.text}
+        val goal=d.turns.filter {it.user}.map {it.text}.fold(mutableListOf<String>()){out,t->if(out.lastOrNull()!=t)out.add(t);out}.joinToString("\n")
         val previous=d.plan
-        if(remote && d.focus.isBlank() && (previous!=null || d.pages.none {!it.exclude})){
-            val engine=AgentTools(d,app.spaces.value,app.articles.value)
-            val decision=engine.run(goal,{ask("工具规划",it,label)}){name,value->d=d.say("工具 · $name · $value")}
+        val all=d.refreshAll && d.focus.isBlank() && d.pages.any {!it.exclude}
+        if(remote && d.focus.isBlank() && !all && d.pendingPages().isEmpty()){
+            val snapshot=app.articles.value
+            val engine=AgentTools(d,app.spaces.value,snapshot)
+            val decision=engine.run(goal,{check(snapshot===app.articles.value){"书架已变化，已暂停"};ask("工具规划",it,label)}){name,value->d=d.say("工具 · $name · $value")}
             if(decision.message.isNotBlank())d=d.say(decision.message)
             if(decision.proposal!=null){
                 d=d.revise(decision.proposal).copy(pending="").say("已生成操作草案，请核对目标和变更。尚未写入。")
@@ -461,38 +479,44 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
                 d=d.copy(pending="")
                 return@task
             }
-            if(decision.full)require(d.pages.any {!it.exclude}){"请先添加资料"}
+            if(decision.full){
+                require(d.pages.any {!it.exclude}){"请先添加资料"}
+                d=d.copy(pending="",refreshAll=true,draft=instruction).say("本次需要重新发送全部资料，请确认范围后继续。")
+                return@task
+            }
         }
         val stamp=app.spaces.value.find {it.id==grant.destination}?.stamp().orEmpty()
+        val picks=if(all || !remote)d.pages.filterNot {it.exclude} else d.pendingPages()
+        val pageIds=picks.map {it.id}.toSet()
+        if(remote)scan(label,picks)
+        val selected=d.pages.filter {it.id in pageIds}
         var outline:OutlinePlan?=null
         val rows=when{
             d.focus.isNotBlank() && previous!=null->{
                 val p=previous.rows.single {it.key==d.focus}
                 require(!p.locked && p.existing.isEmpty() && remote){"仅支持重新整理未锁定的新文章"}
+                val extra=selected.joinToString("\n"){it.raw}
+                val source=listOf(p.original,extra).filter {it.isNotBlank()}.joinToString("\n")
                 val obj=SmartRules.jsonObject(ask("局部修正","""$goal
-只修正这一篇。返回完整 {"title":"标题","paragraphs":["正文"],"group":"分组"}。不要添加原文没有的内容。"""+agentJson.encodeToString(p),label))
+只修正这一篇。返回完整 {"title":"标题","paragraphs":["正文"],"group":"分组"}。不要添加原文没有的内容。"""+agentJson.encodeToString(p.copy(original=source)),label))
                 val parts=obj.getValue("paragraphs").jsonArray.map {it.jsonPrimitive.content}
                 previous.rows.map {if(it.key!=p.key)it else p.copy(title=obj.getValue("title").jsonPrimitive.content,paragraphs=parts,
-                    group=obj["group"]?.jsonPrimitive?.content?:p.group,verified=false,issues=AgentDocument.verify(p.original,parts.joinToString("\n"))+"请核对局部修正")}
+                    group=obj["group"]?.jsonPrimitive?.content?:p.group,original=source,
+                    sources=(p.sources+selected.map {it.source}).distinct(),refs=p.refs+selected.map {it.id+"#supplement"},
+                    verified=false,issues=AgentDocument.verify(source,parts.joinToString("\n"))+"请核对局部修正")}
             }
             else->{
-                if(remote)scan(label)
                 require(d.pages.none {it.pending}){"本地模式需要文字，请选择文字层或手动补录"}
-                val added=if(d.pages.none {!it.exclude})emptyList() else if(remote){
-                    val result=organize(goal,label);outline=result.first;result.second
+                val added=if(selected.isEmpty())emptyList() else if(remote){
+                    val result=organize(goal,label,selected);outline=result.first;result.second
                 }else withContext(Dispatchers.Default){local()}
-                val fixed=previous?.rows.orEmpty().filter {it.locked}
+                val fixed=previous?.rows.orEmpty().filter {it.locked || remote && !all}
                 val kept=fixed.flatMap {it.refs}.toSet()
-                val incoming=added+if(remote && !grant.body)emptyList() else existing(goal,label,remote)
+                val incoming=added+if(remote)emptyList() else existingLocal()
                 val changed=incoming.filterNot {row->fixed.any {it.original==row.original}}
                 require(changed.none {row->row.refs.any {it in kept}}){"新分篇与锁定文章重叠，请先核对边界或解锁"}
                 fixed+changed
             }
-        }
-        if(rows.isEmpty() && d.pages.isEmpty() && remote){
-            val answer=SmartRules.jsonObject(ask("空间规划",goal+"\n请给出简明建议。只返回 JSON {\"summary\":\"回复\",\"suggestedSpace\":\"建议新建名或空\",\"renameSpace\":\"建议改名或空\",\"articles\":[]}",label))
-            outline=agentJson.decodeFromJsonElement<OutlinePlan>(answer)
-            d=d.say(outline.summary)
         }
         val checked=withContext(Dispatchers.Default){
             val keys=(app.articles.value+app.trash.value).map {SmartRules.fingerprint(it.current.fullText)}.toMutableSet()
@@ -504,7 +528,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         val plan=ChangeSet(grant=grant,spaceVersion=stamp,rows=checked,
             newSpace=if(grant.create && grant.destination.isEmpty())previous?.newSpace?.ifBlank {null}?:outline?.suggestedSpace.orEmpty() else "",
             renameTo=if(grant.rename && grant.destination.isNotEmpty())previous?.renameTo?.ifBlank {null}?:outline?.renameSpace.orEmpty() else "")
-        d=d.revise(plan).copy(focus="",pending="").say("草稿 "+rows.size+" 篇 · "+checked.count {it.issues.isNotEmpty()}+" 篇待核对")
+        d=d.revise(plan).copy(focus="",pending="",indexed=d.indexed+pageIds,refreshAll=false).say("草稿 "+rows.size+" 篇 · "+checked.count {it.issues.isNotEmpty()}+" 篇待核对")
         checkpoint()
         val next=d.plan!!
         currentCoroutineContext().ensureActive()

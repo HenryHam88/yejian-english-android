@@ -137,7 +137,9 @@ class LookupCoordinator(
      */
     suspend fun runBatch(targets: List<SenseTarget>, concurrency: Int, policy: app.yejian.english.ai.RetryPolicy = app.yejian.english.ai.RetryPolicy(),
                          onProgress: (Int, Int) -> Unit = { _, _ -> }): app.yejian.english.ai.ConcurrentRunner.Outcome {
-        val todo = targets.filterNot(::isCached)
+        val model=ai.modelId
+        val version=ai.promptVersion
+        val todo=targets.filterNot {t->cache.containsKey(LookupKey(t.segmentId,t.versionNo,t.local.start,t.local.end,t.sentence.hashCode(),model,version))}
         val n = java.util.concurrent.atomic.AtomicInteger()
         onProgress(0, todo.size)
         return app.yejian.english.ai.ConcurrentRunner.run(todo, concurrency, policy, onEach = { _, _ -> onProgress(n.incrementAndGet(), todo.size) }) { t ->

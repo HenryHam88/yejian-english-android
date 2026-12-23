@@ -201,11 +201,14 @@ import java.io.File
                     itemsIndexed(d.pages,key={_,p->p.id}){i,p->
                         YCard {
                             Text(p.source)
-                            Caption(if(p.pending)"待识别" else p.raw.take(100))
+                            Caption(when {p.exclude->"已排除";p.pending->"待识别";p.id in d.indexed->"已处理";else->"待整理"})
+                            if(p.warning.isNotBlank())Caption(p.warning)
+                            Caption(p.raw.take(100))
                             SmartStrip {
                                 TextButton({item=p.id;input=p.raw;tab="校对"}){Text("校对")}
                                 TextButton({w.edit(d.copy(pages=d.pages.toMutableList().apply {set(i,p.copy(exclude=!p.exclude))}))}){Text(if(p.exclude)"恢复" else "排除")}
                                 if(i>0)TextButton({w.edit(d.copy(pages=d.pages.toMutableList().apply {add(i-1,removeAt(i))}))}){Text("上移")}
+                                if(i<d.pages.lastIndex)TextButton({w.edit(d.copy(pages=d.pages.toMutableList().apply {add(i+1,removeAt(i))}))}){Text("下移")}
                                 TextButton({w.edit(d.copy(pages=d.pages-p))}){Text("移除")}
                             }
                         }
@@ -245,10 +248,17 @@ import java.io.File
                     Text(if(retry)d.pending else d.draft.ifBlank {"按原文整理，题解单放"})
                     Caption("目标 · $dest · "+g.mode)
                     if(d.focus.isBlank()){
-                        Text("读取 "+d.pages.count {!it.exclude}+" 页，OCR 待识别 "+d.pages.count {it.pending}+" 页")
+                        if(d.indexed.isNotEmpty() && d.pages.isNotEmpty())SmartToggle("重新发送全部未排除页",d.refreshAll){w.edit(d.copy(refreshAll=it))}
+                        val pages=if(d.refreshAll)d.pages.filterNot {it.exclude} else d.pendingPages()
+                        if(pages.isEmpty())Caption("只处理对话和已获授权的书架、草稿，不重发已处理页面")
+                        else{
+                            Text("读取 "+pages.size+" 页，OCR 待识别 "+pages.count {it.pending}+" 页")
+                            pages.groupBy {it.file}.values.forEach {batch->Caption(batch.first().name+" · "+batch.size+" 页")}
+                            if(d.plan!=null && !d.refreshAll)Caption("新资料将单独分篇。如要补进某一篇，请先在整理结果中选择「只改这篇」。")
+                        }
                         Text("允许查询 "+g.catalog.size+" 个授权空间及目标空间，"+g.readable.size+" 篇文章的标题、分组和阅读状态"+if(g.body)"及正文" else "，不发送已有正文")
                         Caption("可检查草稿标题、重复正文和阅读状态，每轮工具规划最多 12 步。确认后可发送本次资料和草稿内容。")
-                    }else Text("只发送选中篇、原文和附属信息")
+                    }else Text("只发送选中篇、原文、附属信息及 "+d.pendingPages().size+" 页新增资料")
                     if(d.turns.any {it.user}){
                         var show by remember {mutableStateOf(false)}
                         TextButton({show=!show}){Text("本次沿用的要求")}
@@ -345,7 +355,7 @@ import java.io.File
                     if(d.review)SmartChoices(listOf("跟随设置")+models,d.reviewer.ifBlank {"跟随设置"}){w.edit(d.copy(reviewer=if(it=="跟随设置")"" else it))}
                     var advanced by remember {mutableStateOf(false)}
                     TextButton({advanced=!advanced}){Text("分阶段模型")}
-                    if(advanced)listOf("工具规划","通读","合并目录","整理","局部修正","书架分类","空间规划").forEach {stage->
+                    if(advanced)listOf("工具规划","通读","合并目录","整理","局部修正").forEach {stage->
                         Caption(stage)
                         SmartChoices(listOf("继承")+models,d.stages[stage]?:"继承"){
                             w.edit(d.copy(stages=if(it=="继承")d.stages-stage else d.stages+(stage to it)))
@@ -357,6 +367,8 @@ import java.io.File
                         if(it && android.os.Build.VERSION.SDK_INT>=33)notification.launch("android.permission.POST_NOTIFICATIONS")
                         else w.edit(d.copy(notify=it))
                     }
+                    Caption("回复缓存保留天数 · 每次打开和任务结束时按会话清理，保留原件和未完成任务")
+                    SmartChoices(listOf("1","7","30","90"),d.retentionDays.toString()){w.edit(d.copy(retentionDays=it.toInt()))}
                     Caption("文本请求 "+d.calls+" 次 · 输入输出约 "+d.chars+" 字符 · OCR "+d.scans+" 页次。实际费用以服务商为准。")
                     TextButton({tab="权限与空间"}){Text("权限与空间")}
                     TextButton({tab="资料"}){Text("查看资料")}
@@ -365,6 +377,7 @@ import java.io.File
                     TextButton({tab="删除会话"}){Text("删除本次对话")}
                 }
                 "清理附件","删除会话","撤销入库"->AgentScroll{
+                    if(tab=="删除会话")Text("未保存草稿 "+d.plan?.rows.orEmpty().size+" 篇 · 附件 "+d.pages.size+" 页")
                     if(tab=="撤销入库" && only.isNotEmpty())Text("仅撤销所选文章 · "+only.take(8))
                     Text(if(tab=="撤销入库")"新增文章移到回收站，已有文章恢复原分组与标题。已学习或变动的内容会跳过，新建空间保留。" else "本地删除不可恢复。已存入书架的文章不受影响。")
                     PrimaryButton("确认"+tab){
@@ -395,9 +408,20 @@ import java.io.File
                     SmartInput(input,"会话名称"){input=it}
                     PrimaryButton("确定",enabled=input.isNotBlank()){w.edit(d.copy(name=input.take(60)));tab=""}
                 }
+                "草稿版本"->AgentScroll{
+                    Caption("还原只影响未入库的草稿。已保存文章不会改变。")
+                    d.past.reversed().forEach {v->
+                        YCard{
+                            Text("第 "+v.revision+" 版 · "+v.rows.size+" 篇")
+                            Caption(v.rows.joinToString(" / "){it.title}.take(220))
+                            TextButton({w.edit(d.revise(v).copy(focus=""));tab="整理结果"}){Text("恢复此版本")}
+                        }
+                    }
+                }
                 "整理结果"->if(plan!=null){
                     SmartStrip{
                         TextButton({tab="权限与空间"}){Text("存入 · $dest")}
+                        if(d.past.isNotEmpty())TextButton({tab="草稿版本"}){Text("版本")}
                         if(d.past.isNotEmpty())TextButton({w.edit(d.copy(plan=d.past.last(),past=d.past.dropLast(1),future=d.future+plan))}){Text("撤销")}
                         if(d.future.isNotEmpty())TextButton({w.edit(d.copy(plan=d.future.last(),future=d.future.dropLast(1),past=d.past+plan))}){Text("重做")}
                     }
