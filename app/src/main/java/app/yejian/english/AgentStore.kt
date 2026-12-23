@@ -74,11 +74,16 @@ internal class AgentStore(private val state:AppState,private val db:YejianDb,pri
         return entries.filter {it.item.startsWith("a:")}.map {it.item.drop(2)}
     }
     suspend fun target(op:String)=dao.receipt(op).single {it.item.startsWith("s:")}.item.drop(2)
+    suspend fun targetOrNull(op:String)=dao.receipt(op).firstOrNull {it.item.startsWith("s:")}?.item?.drop(2)
     suspend fun recorded(op:String)=dao.receipt(op).isNotEmpty()
+    suspend fun recordedIds(op:String):List<String> = withContext(Dispatchers.IO){
+        dao.receipt(op).filter {it.item.startsWith("a:")}.map {it.item.drop(2)}
+    }
     suspend fun commit(plan:ChangeSet,active:()->Grant,auto:Boolean=false,confirmed:String=""):List<String> = lock.withLock {
         check(!state.restoring.value)
+        if(recorded(plan.id)) return@withLock recordedIds(plan.id)
         plan.checkAccess(active(),auto)
-        require(!plan.dangerous || confirmed==plan.id || recorded(plan.id)){"此操作需要二次确认"}
+        require(!plan.dangerous || confirmed==plan.id){"此操作需要二次确认"}
         val bin=state.trash.value
         val snapshot=state.articles.value
         val prior=state.spaces.value

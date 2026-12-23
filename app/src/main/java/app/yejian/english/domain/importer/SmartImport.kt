@@ -146,7 +146,58 @@ object SmartRules {
         }
         return m
     }
-    fun jsonObject(text:String):JsonObject=Json.parseToJsonElement(text.substring(text.indexOf('{'),text.lastIndexOf('}')+1)).jsonObject
+    class InvalidModelOutputException(message: String, cause: Throwable? = null) : IllegalArgumentException(message, cause)
+
+    private val fencedJsonBlock = Regex("""```(?:json)?\s*([\s\S]*?)\s*```""", RegexOption.IGNORE_CASE)
+
+    fun jsonObject(text: String): JsonObject {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) throw InvalidModelOutputException("模型返回内容为空，未包含 JSON 对象")
+        runCatching { Json.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()?.let { return it }
+        for (match in fencedJsonBlock.findAll(trimmed)) {
+            val inner = match.groupValues[1].trim()
+            runCatching { Json.parseToJsonElement(inner) as? JsonObject }.getOrNull()?.let { return it }
+        }
+        val candidates = mutableListOf<String>()
+        var i = 0
+        while (i < trimmed.length) {
+            if (trimmed[i] == '{') {
+                var depth = 0
+                var inString = false
+                var escaped = false
+                var end = -1
+                var j = i
+                while (j < trimmed.length) {
+                    val ch = trimmed[j]
+                    if (inString) {
+                        if (escaped) escaped = false
+                        else if (ch == '\\') escaped = true
+                        else if (ch == '"') inString = false
+                    } else {
+                        when (ch) {
+                            '"' -> inString = true
+                            '{' -> depth++
+                            '}' -> {
+                                depth--
+                                if (depth == 0) { end = j; break }
+                            }
+                        }
+                    }
+                    j++
+                }
+                if (end > i) {
+                    candidates.add(trimmed.substring(i, end + 1))
+                    i = end + 1
+                    continue
+                }
+            }
+            i++
+        }
+        for (candidate in candidates) {
+            runCatching { Json.parseToJsonElement(candidate) as? JsonObject }.getOrNull()?.let { return it }
+        }
+        throw InvalidModelOutputException("模型未返回有效的 JSON 对象")
+    }
     fun parseMarks(c:Chunk,text:String):List<Mark>{
         val rows=jsonObject(text).getValue("blocks").jsonArray.map { item->
             val a=item.jsonArray

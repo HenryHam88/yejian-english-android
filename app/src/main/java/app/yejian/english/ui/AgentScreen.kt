@@ -122,7 +122,8 @@ import java.io.File
                     IconActionButton(Icons.Default.MoreVert, "设置") { tab="设置" }
                 }
             }
-            if(alert.isNotEmpty())TextButton({w.alert.value=""}){Text(alert,color=c.danger)}
+            val shownAlert=alert.ifBlank { if(d.pending.isNotBlank()) d.lastError else "" }
+            if(shownAlert.isNotEmpty())TextButton({w.alert.value="";if(d.lastError.isNotEmpty())w.edit(d.copy(lastError=""))}){Text(shownAlert,color=c.danger)}
             if(!idle){
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 val stream by w.live.collectAsState()
@@ -335,7 +336,7 @@ import java.io.File
                         input="";tab=""
                     }
                 }
-                "书架"->SmartLibrary(articles){w.grant(g.copy(readable=it));tab=""}
+                "书架"->SmartLibrary(articles,initial=g.readable){w.grant(addReadableGrant(g,it));tab=""}
                 "资料"->LazyColumn {
                     item{
                         Caption("按当前顺序处理 · 排除页不会发送")
@@ -476,9 +477,10 @@ import java.io.File
                         }
                     }
                     TextButton({tab="书架"}){Text("选择可读取的文章 · "+g.readable.size)}
-                    if(g.readable.isNotEmpty())TextButton({w.grant(g.copy(readable=emptySet()))}){Text("取消书架授权")}
+                    if(g.readable.isNotEmpty() || g.catalog.isNotEmpty())TextButton({w.grant(clearReadableGrant(g))}){Text("取消书架授权")}
                     if(g.create || g.rename){
-                        SmartInput(if(g.create)plan?.newSpace.orEmpty() else plan?.renameTo.orEmpty(),if(g.create)"新建空间名称" else "改名为"){w.destination(it)}
+                        val destInput=if(g.create) plan?.newSpace ?: d.pendingNewSpace else plan?.renameTo ?: d.pendingRenameTo
+                        SmartInput(destInput,if(g.create)"新建空间名称" else "改名为"){w.destination(it)}
                     }
                     PrimaryButton("完成",Modifier.fillMaxWidth()){back()}
                 }
@@ -565,8 +567,8 @@ import java.io.File
                     SmartStrip{
                         TextButton({tab="权限与空间"}){Text("存入 · $dest")}
                         if(d.past.isNotEmpty())TextButton({tab="草稿版本"}){Text("版本")}
-                        if(d.past.isNotEmpty())TextButton({w.edit(d.copy(plan=d.past.last(),past=d.past.dropLast(1),future=d.future+plan))}){Text("撤销")}
-                        if(d.future.isNotEmpty())TextButton({w.edit(d.copy(plan=d.future.last(),future=d.future.dropLast(1),past=d.past+plan))}){Text("重做")}
+                        if(d.past.isNotEmpty())TextButton({w.edit(d.undoDraft())}){Text("撤销")}
+                        if(d.future.isNotEmpty())TextButton({w.edit(d.redoDraft())}){Text("重做")}
                     }
                     LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         itemsIndexed(plan.rows,key={_, row -> row.key}){position,r->
@@ -629,8 +631,7 @@ import java.io.File
                                 SmartInput(at,"拆分位置 · 在第几段后拆开"){at=it}
                                 val cut=at.toIntOrNull()?:0
                                 TextButton({
-                                    val a=r.copy(title=title,group=group,paragraphs=parts.take(cut),issues=r.issues+"请核对拆分和附属内容",verified=false)
-                                    val b=a.copy(key=fresh(),title=title+" (2)",paragraphs=parts.drop(cut),extras=emptyMap())
+                                    val (a,b)=AgentDocument.splitProposal(r,title,group,parts,cut)
                                     w.edit(d.revise(plan.copy(rows=plan.rows.take(idx)+listOf(a,b)+plan.rows.drop(idx+1))));back()
                                 },enabled=cut in 1 until parts.size){Text("拆成两篇，题解暂留首篇")}
                             }

@@ -335,8 +335,8 @@ import kotlinx.coroutines.*
     }
 }
 
-@Composable internal fun SmartLibrary(articles:List<Article>,take:(Set<String>)->Unit){
-    var picked by remember {mutableStateOf(setOf<String>())}
+@Composable internal fun SmartLibrary(articles:List<Article>,initial:Set<String> = emptySet(),take:(Set<String>)->Unit){
+    var picked by remember(initial) {mutableStateOf(initial)}
     var query by remember {mutableStateOf("")}
     val options=articles.filterNot {it.isDemo}.filter {it.title.contains(query,true)}
     Column(Modifier.fillMaxSize()){

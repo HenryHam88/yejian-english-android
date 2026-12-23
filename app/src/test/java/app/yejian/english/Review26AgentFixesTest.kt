@@ -1,0 +1,258 @@
+package app.yejian.english
+
+import app.yejian.english.ai.*
+import app.yejian.english.ai.config.ConnTest
+import app.yejian.english.domain.importer.SmartPage
+import app.yejian.english.domain.importer.SmartRules
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.encodeToString
+import org.junit.Assert.*
+import org.junit.Test
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+
+class Review26AgentFixesTest {
+
+    // 1. Timeouts: studyClient has longer timeout while ConnTest.defaultClient stays unchanged
+    @Test fun studyClientHasLongerTimeoutsWithoutChangingConnTest() {
+        assertEquals(30_000, ConnTest.defaultClient.callTimeoutMillis)
+        assertEquals(25_000, ConnTest.defaultClient.readTimeoutMillis)
+        assertTrue(studyClient.readTimeoutMillis >= 120_000)
+        assertTrue(studyClient.callTimeoutMillis >= 240_000)
+        assertTrue(studyClient.interceptors.contains(RequestStats.interceptor))
+    }
+
+    // 2. Specific plain Chinese errors without leaking secrets or forbidden words
+    @Test fun errorFormattingIsSpecificAndSafe() {
+        val forbidden = listOf("中转站", "relay", "8443", "9443", "proxy")
+        val cases = listOf(
+            formatAgentError(StudyTruncatedException("length"), "整理") to "截断",
+            formatAgentError(StudyHttpException(401, "Invalid key sk-secret12345678"), "通读") to "401",
+            formatAgentError(StudyHttpException(429, "Rate limit"), "整理") to "429",
+            formatAgentError(StudyHttpException(502, "Bad gateway"), "整理") to "502",
+            formatAgentError(StudyHttpException(400, "Bearer abcdefgh12345678 bad param"), "整理") to "400",
+            formatAgentError(SocketTimeoutException("timeout"), "整理") to "超时",
+            formatAgentError(UnknownHostException("api.example.com"), "通读") to "无法解析",
+            formatAgentError(SmartRules.InvalidModelOutputException("bad"), "整理") to "JSON",
+            formatAgentError(SerializationException("missing field"), "通读") to "结构",
+            formatAgentError(SocketTimeoutException("timeout"), "识别") to "OCR 识别失败"
+        )
+        for ((msg, expected) in cases) {
+            assertTrue("Expected $expected in $msg", msg.contains(expected))
+            assertFalse("Should not leak secret in $msg", msg.contains("sk-secret12345678"))
+            assertFalse("Should not leak bearer token in $msg", msg.contains("abcdefgh12345678"))
+            for (bad in forbidden) {
+                assertFalse("Forbidden word $bad in $msg", msg.contains(bad, ignoreCase = true))
+            }
+        }
+    }
+
+    // 3. Resume does not duplicate outline summary or tool traces within same user turn
+    @Test fun resumeDoesNotDuplicateSummaryOrToolTraces() {
+        var c = Conversation(turns = listOf(Turn(true, "整理这 6 页")))
+        c = c.sayOnce("共发现 2 篇阅读文章。")
+        c = c.sayOnce("工具 · 查找文章 · 已查阅 2 篇的索引")
+        // Simulated resume of the same user turn
+        c = c.sayOnce("共发现 2 篇阅读文章。")
+        c = c.sayOnce("工具 · 查找文章 · 已查阅 2 篇的索引")
+        assertEquals(1, c.turns.count { !it.user && it.text == "共发现 2 篇阅读文章。" })
+        assertEquals(1, c.turns.count { !it.user && it.text == "工具 · 查找文章 · 已查阅 2 篇的索引" })
+        // A new user turn allows the same text again if needed
+        c = c.copy(turns = c.turns + Turn(true, "再查一次")).sayOnce("工具 · 查找文章 · 已查阅 2 篇的索引")
+        assertEquals(2, c.turns.count { !it.user && it.text == "工具 · 查找文章 · 已查阅 2 篇的索引" })
+    }
+
+    // 4. Bad output is never cached and concurrent requests only reject their own key
+    @Test fun badModelOutputNotCachedAndConcurrentKeysIsolated() = runBlocking {
+        val items = AgentDocument.evidence(listOf(
+            SmartPage("p1", "a.pdf", 1, "First article line."),
+            SmartPage("p2", "b.pdf", 1, "Second article line."),
+            SmartPage("p3", "c.pdf", 1, "Third article line.")
+        ))
+        val index = items.associateBy { it.num }
+        val cache = mutableMapOf<String, String>()
+        val lock = Mutex()
+
+        suspend fun validatedAsk(key: String, raw: String, parse: (String) -> Any): Any {
+            val parsed = parse(raw)
+            lock.withLock { cache[key] = raw }
+            return parsed
+        }
+
+        val refs = listOf(
+            OutlineRef(1, "A1", body = listOf(1)) to """{"paragraphs":["First article line."]}""",
+            OutlineRef(2, "A2", body = listOf(2)) to """{"wrong_field": 123}""",
+            OutlineRef(3, "A3", body = listOf(3)) to """{"paragraphs":["Third article line."]}"""
+        )
+        val results = refs.map { (ref, response) ->
+            async {
+                runCatching {
+                    AgentDocument.rebuildValidated(ref, index, "", 6000, false) { _, _, parse ->
+                        validatedAsk(ref.title, response, parse)
+                    }
+                }
+            }
+        }.awaitAll()
+
+        assertTrue(results[0].isSuccess)
+        assertTrue(results[1].isFailure)
+        assertTrue(results[2].isSuccess)
+        assertTrue("A1" in cache)
+        assertFalse("Bad A2 output must not be cached", "A2" in cache)
+        assertTrue("A3" in cache)
+    }
+
+    // 5. Bookshelf selection accumulates readable and clear resets catalog/writable consistently
+    @Test fun bookshelfSelectionAccumulatesAndClearsConsistently() {
+        val g0 = Grant(destination = "default", readable = setOf("a1"), catalog = setOf("s1"), writable = setOf("s1"))
+        val g1 = addReadableGrant(g0, setOf("a2", "a3"))
+        assertEquals(setOf("a1", "a2", "a3"), g1.readable)
+        val g2 = clearReadableGrant(g1)
+        assertTrue(g2.readable.isEmpty())
+        assertTrue(g2.catalog.isEmpty())
+        assertTrue(g2.writable.isEmpty())
+    }
+
+    // 6. Typing destination name does not flood undo history or create empty ChangeSet
+    @Test fun typingDestinationDoesNotFloodHistoryOrCreateEmptyPlan() {
+        var c = Conversation(grant = Grant(destination = "", create = true))
+        for (i in 1..15) {
+            c = c.updateDestination("新空间".take(1) + i)
+        }
+        assertNull("Must not create empty ChangeSet when plan is null", c.plan)
+        assertTrue("Must not push undo history", c.past.isEmpty())
+        assertEquals("新15", c.pendingNewSpace)
+
+        val row = Proposal(title = "Test", paragraphs = listOf("Hello world."))
+        val existingPlan = ChangeSet(grant = c.grant, spaceVersion = "", rows = listOf(row))
+        var c2 = c.copy(plan = existingPlan)
+        for (i in 1..12) {
+            c2 = c2.updateDestination("Space $i")
+        }
+        assertEquals("Space 12", c2.plan!!.newSpace)
+        assertTrue("Typing must not push undo history even with existing plan", c2.past.isEmpty())
+    }
+
+    // 7. Splitting a proposal splits original and refs appropriately
+    @Test fun splitProposalSplitsOriginalAndRefs() {
+        val r = Proposal(
+            title = "Combined",
+            paragraphs = listOf("First para.", "Second para.", "Third para.", "Fourth para."),
+            original = "First para.\nSecond para.\nThird para.\nFourth para.",
+            refs = listOf("p1#1", "p1#2", "p1#3", "p1#4"),
+            extras = mapOf("题目" to "Q1")
+        )
+        val (a, b) = AgentDocument.splitProposal(r, "Part One", "2026-06", r.paragraphs, 2)
+        assertEquals(listOf("First para.", "Second para."), a.paragraphs)
+        assertEquals(listOf("Third para.", "Fourth para."), b.paragraphs)
+        assertEquals("First para.\nSecond para.", a.original)
+        assertEquals("Third para.\nFourth para.", b.original)
+        assertEquals("仅排版变化", AgentDocument.difference(a.original, a.paragraphs.joinToString("\n")))
+        assertEquals("仅排版变化", AgentDocument.difference(b.original, b.paragraphs.joinToString("\n")))
+        assertEquals(listOf("p1#1", "p1#2"), a.refs)
+        assertEquals(listOf("p1#3", "p1#4"), b.refs)
+        assertEquals(mapOf("题目" to "Q1"), a.extras)
+        assertTrue(b.extras.isEmpty())
+    }
+
+    // 8. Undo / Redo clears focus so missing focused row never crashes send()
+    @Test fun undoAndRedoClearFocus() {
+        val g = Grant(destination = "default")
+        val p1 = Proposal(key = "k1", title = "A", paragraphs = listOf("Body A"))
+        val p2 = Proposal(key = "k2", title = "B", paragraphs = listOf("Body B"))
+        val plan1 = ChangeSet(grant = g, spaceVersion = "v1", rows = listOf(p1))
+        val plan2 = ChangeSet(grant = g, spaceVersion = "v1", rows = listOf(p1, p2))
+        val c = Conversation(grant = g, plan = plan2, past = listOf(plan1), focus = "k2")
+        val undone = c.undoDraft()
+        assertEquals(plan1, undone.plan)
+        assertEquals("", undone.focus)
+        val redone = undone.copy(focus = "k1").redoDraft()
+        assertEquals(plan2, redone.plan)
+        assertEquals("", redone.focus)
+    }
+
+    // 9. Conversation serialization preserves new fields for idempotent recovery
+    @Test fun conversationRoundTripPreservesNewFields() {
+        val c = Conversation(
+            lastError = "请求超时（整理）。",
+            pendingNewSpace = "四级真题",
+            pendingRenameTo = "新名称",
+            proposedPlan = "建议分成 2 篇"
+        )
+        val restored = agentJson.decodeFromString<Conversation>(agentJson.encodeToString(c))
+        assertEquals(c, restored)
+    }
+
+    // 10. Streaming finish_reason: empty string does not end stream; length reports truncation
+    @Test fun streamFinishReasonHandlesEmptyAndLength() {
+        val normal = sequenceOf(
+            """data: {"choices":[{"delta":{"content":"{\"ok\":"},"finish_reason":""}]}""",
+            """data: {"choices":[{"delta":{"content":"true}"},"finish_reason":"stop"}]}""",
+            "data: [DONE]"
+        )
+        assertEquals("""{"ok":true}""", readChat(normal) {})
+
+        val truncated = sequenceOf(
+            """data: {"choices":[{"delta":{"content":"{\"ok\":tru"},"finish_reason":"length"}]}""",
+            "data: [DONE]"
+        )
+        val truncErr = runCatching { readChat(truncated) {} }.exceptionOrNull()
+        assertTrue(truncErr is StudyTruncatedException)
+
+        val incomplete = sequenceOf(
+            """data: {"choices":[{"delta":{"content":"partial"},"finish_reason":""}]}"""
+        )
+        val incErr = runCatching { readChat(incomplete) {} }.exceptionOrNull()
+        assertTrue(incErr is StudyStreamException)
+        assertEquals("incomplete", (incErr as StudyStreamException).code)
+
+        val nonStreamTrunc = """{"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}"""
+        assertTrue(runCatching { readChatResponseJson(nonStreamTrunc) }.exceptionOrNull() is StudyTruncatedException)
+    }
+
+    // 11. SmartRules.jsonObject handles missing braces, prose braces, code fences, and string braces
+    @Test fun smartRulesJsonObjectIsRobust() {
+        assertTrue(
+            runCatching { SmartRules.jsonObject("抱歉，我无法整理这些内容") }.exceptionOrNull()
+                is SmartRules.InvalidModelOutputException
+        )
+        assertTrue(
+            runCatching { SmartRules.jsonObject("{\"summary\":\"unclosed") }.exceptionOrNull()
+                is SmartRules.InvalidModelOutputException
+        )
+        val withProseBraces = """说明 {仅供参考}：
+```json
+{"summary":"完成","note":"含 } 花括号"}
+```
+附注 {结束}"""
+        val obj = SmartRules.jsonObject(withProseBraces)
+        assertEquals("完成", obj["summary"]?.toString()?.trim('"'))
+        assertEquals("含 } 花括号", obj["note"]?.toString()?.trim('"'))
+    }
+
+    // 12. Look-first / propose-plan-and-wait intent detection and advice parsing
+    @Test fun inspectFirstIntentAndAdviceWork() {
+        assertTrue(AgentDocument.isInspectOnlyRequest("你可以先查看，然后你觉得怎么整理"))
+        assertTrue(AgentDocument.isInspectOnlyRequest("先帮我看看里面有什么内容，给个整理方案"))
+        assertTrue(AgentDocument.isInspectOnlyRequest("先别整理，说说怎么分篇比较好"))
+        assertFalse(AgentDocument.isInspectOnlyRequest("按套卷分篇，保留英文原标题，题解单放"))
+        assertFalse(AgentDocument.isInspectOnlyRequest("好，开始整理"))
+        assertFalse(AgentDocument.isInspectOnlyRequest("直接整理吧"))
+        assertFalse(AgentDocument.isInspectOnlyRequest("按这个方案生成草稿"))
+
+        val advice = AgentDocument.decodeAdvice("""{"summary":"共有 6 页四级阅读真题","plan":"建议分成 3 篇，题解单放","question":"是否按此方案开始整理？"}""")
+        val formatted = AgentDocument.formatAdvice(advice)
+        assertTrue(formatted.contains("共有 6 页四级阅读真题"))
+        assertTrue(formatted.contains("建议分成 3 篇"))
+        assertTrue(formatted.contains("是否按此方案开始整理？"))
+
+        val bigPages = (1..20).map { SmartPage("f", "doc.pdf", it, "Word ".repeat(400)) }
+        val preview = AgentDocument.inspectMaterials(AgentDocument.evidence(bigPages), 3000)
+        assertTrue(preview.length <= 3000)
+    }
+}

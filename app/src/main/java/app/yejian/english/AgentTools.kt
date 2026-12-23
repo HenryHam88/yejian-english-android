@@ -57,7 +57,9 @@ internal class AgentTools(private val d:Conversation,spaces:List<Space>,articles
             newSpace=c.newSpace.ifEmpty {prior?.newSpace.orEmpty()},renameTo=c.rename.ifEmpty {prior?.renameTo.orEmpty()},
             rows=rows+more,targetId=target,removeId=removed?.id.orEmpty(),removeStamp=removed?.stamp().orEmpty())
     }
-    suspend fun run(goal:String,ask:suspend(String)->String,trace:(String,String)->Unit):AgentDecision{
+    suspend fun run(goal:String,ask:suspend(String)->String,trace:(String,String)->Unit):AgentDecision =
+        runValidated(goal,{prompt,parse->parse(ask(prompt))},trace)
+    suspend fun runValidated(goal:String,ask:suspend(String,(String)->ToolCall)->ToolCall,trace:(String,String)->Unit):AgentDecision{
         val brief=buildJsonArray {
             drafts.forEach {(ref,p)->addJsonObject {put("ref",ref);put("title",p.title);put("group",p.group);put("locked",p.locked)}}
         }
@@ -75,7 +77,7 @@ $goal"""
         val log=StringBuilder()
         val signatures=mutableSetOf<ToolCall>()
         repeat(12){
-            val c=agentJson.decodeFromJsonElement<ToolCall>(SmartRules.jsonObject(ask(instructions+"\n工具记录\n"+log)))
+            val c=ask(instructions+"\n工具记录\n"+log){raw->agentJson.decodeFromJsonElement<ToolCall>(SmartRules.jsonObject(raw))}
             require(signatures.add(c) && c.offset>=0){"重复调用已停止，请补充具体条件"}
             val result=when(c.tool){
                 "spaces"->buildJsonArray {rooms.forEach {(ref,s)->addJsonObject {
