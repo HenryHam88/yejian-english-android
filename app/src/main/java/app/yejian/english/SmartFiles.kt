@@ -13,8 +13,8 @@ import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 
-internal class SmartFiles(val ctx:Context) {
-    val dir=File(ctx.filesDir,"smart-sources").apply { mkdirs() }
+internal class SmartFiles(val ctx:Context,folder:String="smart-sources") {
+    val dir=File(ctx.filesDir,folder).apply { mkdirs() }
     val resolver=ctx.contentResolver
     fun file(key:String):File {
         require(key.matches(Regex("[a-f0-9]{64}")))

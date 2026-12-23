@@ -34,7 +34,7 @@ private const val FOCUS_PREFIX = "focus:"
 /** 应用状态容器（阶段 1）：AI 使用明确标注的本地测试替身，尚未接入真实服务。 */
 class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val tasks = StudyTasks(ctx,viewModelScope)
-    private val db = Room.databaseBuilder(ctx, YejianDb::class.java, "yejian.db").addMigrations(app.yejian.english.data.db.MIGRATION_1_2, app.yejian.english.data.db.MIGRATION_2_3).build()
+    private val db = Room.databaseBuilder(ctx, YejianDb::class.java, "yejian.db").addMigrations(app.yejian.english.data.db.MIGRATION_1_2, app.yejian.english.data.db.MIGRATION_2_3, app.yejian.english.data.db.MIGRATION_3_4).build()
     private val repo = Repository(db.dao())
     val localStore = app.yejian.english.data.RoomLocalStore(db, ctx.filesDir)
     val docReader = app.yejian.english.data.DocumentReader(ctx)
@@ -1066,6 +1066,8 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     fun article(id: String) = articles.value.firstOrNull { it.id == id }
 
 
+    internal val agentStore by lazy { AgentStore(this,db,repo,articleLock){refreshSpaces()} }
+    internal val sessions by lazy { AgentSessions(this,getApplication(),viewModelScope) }
     private val smartWorker=lazy { SmartOrganizer(this,getApplication(),viewModelScope) }
     val organizer by smartWorker
 

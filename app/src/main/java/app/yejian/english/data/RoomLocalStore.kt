@@ -73,6 +73,7 @@ class RoomLocalStore(private val db: YejianDb, private val dataDir: File) : Loca
     }
 
     override fun replaceAll(p: BackupPayload) = db.runInTransaction {
+        db.dao().invalidateAgents()
         validate(p)
         dao.clearSpaces(); dao.clearWords(); dao.clearArticles(); dao.clearCards(); dao.clearDrafts(); dao.clearEvents(); dao.clearKv()
         val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }

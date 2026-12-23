@@ -16,16 +16,16 @@ android {
         manifestPlaceholders["yejianLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 36
-        versionCode = 33
-        versionName = "1.0.33"
+        versionCode = 34
+        versionName = "1.0.34"
     }
 
     val wordDrawPreview = providers.gradleProperty("wordDrawPreview").orNull == "true"
     buildTypes {
         if (providers.gradleProperty("levelReviewPreview").orNull == "true") {
             getByName("debug") {
-                applicationIdSuffix = ".smartimport33"
-                manifestPlaceholders["yejianLabel"] = "页间·阅读整理体验"
+                applicationIdSuffix = ".agent34"
+                manifestPlaceholders["yejianLabel"] = "页间·AI 对话导入体验"
                 versionNameSuffix = "-import-preview"
             }
         }
@@ -71,6 +71,7 @@ ksp {
 }
 
 dependencies {
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.lifecycle.viewmodel.compose)

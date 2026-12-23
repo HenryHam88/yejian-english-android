@@ -32,3 +32,9 @@ object ShelfMigration {
 val MIGRATION_2_3 = object : Migration(2, 3) {
     override fun migrate(db: SupportSQLiteDatabase) { ShelfMigration.STATEMENTS.forEach { db.execSQL(it) } }
 }
+
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db:SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS agent_log (op TEXT NOT NULL, item TEXT NOT NULL, snapshot TEXT NOT NULL, afterHash TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY(op,item))")
+    }
+}

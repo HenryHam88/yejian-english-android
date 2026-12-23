@@ -9,7 +9,7 @@ import java.util.UUID
     val batch:String="", val group:String="", val topic:String="", val difficulty:Int=3,
     val pages:List<String> = emptyList(), val attachments:Map<String,String> = emptyMap(),
     val order:Int=0, val original:String="", val links:List<String> = emptyList(),
-    val savedSpace:String="",val savedTitle:String="",val savedGroup:String="",val repairedVersion:Int=0
+    val savedSpace:String="",val savedTitle:String="",val savedGroup:String="",val repairedVersion:Int=0,val groupId:String="",val sourceRefs:List<String> = emptyList()
 )
 @Serializable data class SmartPage(
     val file:String,val name:String,val number:Int,val text:String="",val scan:Boolean=false,

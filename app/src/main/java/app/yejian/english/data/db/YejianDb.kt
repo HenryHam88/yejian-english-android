@@ -13,7 +13,14 @@ data class ArticleEntity(@PrimaryKey val id: String, val title: String, val isDe
 @Entity(tableName = "events") data class EventEntity(@PrimaryKey val eventId: String, val json: String, val isDemo: Boolean, val at: Long)
 @Entity(tableName = "kv") data class KvEntity(@PrimaryKey val k: String, val v: String)
 
+@Entity(tableName="agent_log",primaryKeys=["op","item"])
+data class AgentEntry(val op:String,val item:String,val snapshot:String,val afterHash:String,val created:Long)
+
 @Dao interface YejianDao {
+    @Insert suspend fun appendAgent(entry:AgentEntry)
+    @Query("SELECT * FROM agent_log WHERE op=:op") suspend fun receipt(op:String):List<AgentEntry>
+    @Query("DELETE FROM agent_log") fun invalidateAgents()
+
     @Query("SELECT * FROM articles ORDER BY createdAt DESC") suspend fun articles(): List<ArticleEntity>
     @Upsert suspend fun upsertArticle(a: ArticleEntity)
     @Query("DELETE FROM articles WHERE id = :id") suspend fun deleteArticle(id: String)
@@ -61,5 +68,5 @@ data class ArticleEntity(@PrimaryKey val id: String, val title: String, val isDe
     @Insert fun insertKv(a: List<KvEntity>)
 }
 
-@Database(entities = [ArticleEntity::class, SpaceEntity::class, WordMasteryEntity::class, CardEntity::class, DraftEntity::class, EventEntity::class, KvEntity::class], version = 3, exportSchema = false)
+@Database(entities = [ArticleEntity::class, SpaceEntity::class, WordMasteryEntity::class, CardEntity::class, DraftEntity::class, EventEntity::class, KvEntity::class, AgentEntry::class], version = 4, exportSchema = false)
 abstract class YejianDb : RoomDatabase() { abstract fun dao(): YejianDao }

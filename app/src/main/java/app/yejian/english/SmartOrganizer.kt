@@ -159,7 +159,7 @@ class SmartOrganizer internal constructor(private val app:AppState,ctx:Context,p
         }
     }
     fun previewImage(p:SmartPage)=files.bitmap(p,1280)
-    private fun model(key:String):CheckModel {
+    internal fun model(key:String):CheckModel {
         if(key.isBlank()){
             val r=app.aiBook.resolved(AiUse.TEXT)
             return CheckModel(requireNotNull(app.textTarget()){"请先配置通用文本模型"},r.providerId.orEmpty(),app.aiBook.concurrencyFor(AiUse.TEXT))
