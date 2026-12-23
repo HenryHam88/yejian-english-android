@@ -46,7 +46,7 @@ internal class PlanRouteState {
 internal fun ColumnScope.PlanMap(
     p: StudyPlan,
     state: PlanRouteState,
-    now: Long = System.currentTimeMillis(),
+    now: Long,
     enter: (Int) -> Unit,
     details: (Int) -> Unit,
     review: () -> Unit,

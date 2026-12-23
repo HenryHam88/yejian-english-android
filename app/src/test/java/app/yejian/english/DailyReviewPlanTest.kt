@@ -336,4 +336,89 @@ class DailyReviewPlanTest {
         // Round-trip codec check
         assertEquals(p, PlanCodec.decode(PlanCodec.encode(p)))
     }
+
+    @Test
+    fun unverifiedMissRecordedOnFutureDayIsRevertedOnNextNetworkSync() {
+        var p = makePlan()
+        val k = "w1"
+        // Trusted Day 0 first win -> due Day 1, day streak 1.
+        p = p.play(0, dayMs(0), listOf(k))
+        val before = p.stat(k)
+        assertEquals(planDay(dayMs(1)), before.effectiveDueDay(false))
+
+        // Offline after reboot, clock moved forward to Day 6: the word is missed there.
+        p = p.play(0, dayMs(6), listOf(k), wrongKeys = setOf(k), trusted = false)
+        assertEquals(1, p.unverifiedReviews.size)
+        assertTrue(p.stat(k).shortCycle)
+
+        // Network says it is still Day 0 -> the early miss must not count.
+        p = p.reconcileWithNetworkTime(dayMs(0) + 3_600_000L)
+        assertTrue(p.unverifiedReviews.isEmpty())
+        val after = p.stat(k)
+        assertEquals(before.last, after.last)
+        assertEquals(before.effectiveLastDay(), after.effectiveLastDay())
+        assertEquals(before.effectiveDueDay(false), after.effectiveDueDay(false))
+        assertEquals(before.streak, after.streak)
+        assertEquals(before.effectiveDayStreak(), after.effectiveDayStreak())
+        assertEquals(before.shortCycle, after.shortCycle)
+        assertEquals(before.hardStreak, after.hardStreak)
+        assertEquals(before.mastered, after.mastered)
+        assertEquals(before.trouble, after.trouble)
+        assertFalse(p.hard(k))
+        // Accuracy counts stay.
+        assertEquals(1, after.wrong)
+    }
+
+    @Test
+    fun unverifiedFirstTimeWordRecordedOnFutureDayIsRevertedAndLegitimateMissStays() {
+        var p = makePlan()
+        val k = "w3"
+        // Offline, clock moved forward to Day 5: brand-new word learned and spelled right.
+        p = p.play(0, dayMs(5), listOf(k), trusted = false)
+        assertEquals(1, p.unverifiedReviews.size)
+        assertEquals(planDay(dayMs(5)), p.stat(k).effectiveLastDay())
+
+        // Network says Day 1 -> the future first study must not count toward spacing.
+        p = p.reconcileWithNetworkTime(dayMs(1))
+        assertTrue(p.unverifiedReviews.isEmpty())
+        assertEquals(0L, p.stat(k).last)
+        assertNull(p.stat(k).effectiveLastDay())
+        assertNull(p.stat(k).effectiveDueDay(false))
+        assertFalse(p.stat(k).seenOn(planDay(dayMs(5))))
+
+        // Legitimate unverified miss on the real day (Day 1) stays after sync on Day 2.
+        var q = makePlan()
+        q = q.play(0, dayMs(0), listOf(k))
+        q = q.play(0, dayMs(1), listOf(k), wrongKeys = setOf(k), trusted = false)
+        val missedState = q.stat(k)
+        assertEquals(planDay(dayMs(2)), missedState.effectiveDueDay(q.hard(k)))
+        q = q.reconcileWithNetworkTime(dayMs(2))
+        assertTrue(q.unverifiedReviews.isEmpty())
+        assertEquals(missedState, q.stat(k))
+
+        // Legitimate unverified first-time word on the real day stays too.
+        var f = makePlan()
+        f = f.play(0, dayMs(3), listOf("w4"), trusted = false)
+        val firstState = f.stat("w4")
+        f = f.reconcileWithNetworkTime(dayMs(3) + 3_600_000L)
+        assertEquals(firstState, f.stat("w4"))
+    }
+
+    @Test
+    fun unverifiedReviewFollowedByFutureTamperedReviewRestoresStateAfterLegitimateReview() {
+        var p = makePlan()
+        val k = "w1"
+        p = p.play(0, dayMs(0), listOf(k))
+        // Legitimate offline review on Day 1.
+        p = p.play(0, dayMs(1), listOf(k), trusted = false)
+        val legit = p.stat(k)
+        // Then the clock is pushed to Day 9 and the word is reviewed again.
+        p = p.play(0, dayMs(9), listOf(k), trusted = false)
+        assertEquals(2, p.unverifiedReviews.size)
+        p = p.reconcileWithNetworkTime(dayMs(1) + 3_600_000L)
+        assertEquals(legit.last, p.stat(k).last)
+        assertEquals(legit.effectiveDueDay(false), p.stat(k).effectiveDueDay(false))
+        assertEquals(legit.effectiveDayStreak(), p.stat(k).effectiveDayStreak())
+    }
+
 }

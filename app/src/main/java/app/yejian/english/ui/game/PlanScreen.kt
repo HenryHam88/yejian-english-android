@@ -210,7 +210,7 @@ import kotlinx.coroutines.withContext
             "学习数据中心"->PlanDashboard(p,now)
             "导入单词"->PlanImport(s,p,overlay){save(it);page="概览"}
             "计划设置"->PlanSettings(p,{save(it);page="概览"},{s.game.dropPlan(p.id);home()})
-            "难词本","全部单词","关前预习"->PlanWords(s,p,page,index,{launch(index,p.keys(index,now),"第 ${index+1} 关")},{keys->launch(-1,keys,"专项练习")})
+            "难词本","全部单词","关前预习"->PlanWords(s,p,page,index,now,{launch(index,p.keys(index,now),"第 ${index+1} 关")},{keys->launch(-1,keys,"专项练习")})
             "关卡地图"->PlanMap(p,route,
                 now=now,
                 enter={enter(it);route.inPreview=page=="关前预习"},
@@ -316,7 +316,7 @@ internal fun gradeReason(state:AppState,w:GameWord,source:String):GradeReason {
 }
 internal fun grade(state:AppState,w:GameWord,source:String)=gradeReason(state,w,source).level
 
-@Composable private fun ColumnScope.PlanWords(s:AppState,p:StudyPlan,page:String,i:Int,start:()->Unit,train:(List<String>)->Unit){
+@Composable private fun ColumnScope.PlanWords(s:AppState,p:StudyPlan,page:String,i:Int,now:Long,start:()->Unit,train:(List<String>)->Unit){
     val preview=page=="关前预习"
     val hard=page=="难词本"
     var query by remember { mutableStateOf("") }
@@ -326,8 +326,7 @@ internal fun grade(state:AppState,w:GameWord,source:String)=gradeReason(state,w,
     var name by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var edit by remember { mutableStateOf<String?>(null) }
-    val now=System.currentTimeMillis()
-    val visible=remember(p,query,sort) {
+    val visible=remember(p,query,sort,now) {
         val all=when { preview->p.keys(i,now);hard->p.hardKeys();else->p.levels.flatten() }
         val hit=all.filter { k->k.contains(query,true) || p.words[k]?.w?.zh?.contains(query)==true }
         when(sort) {

@@ -327,7 +327,9 @@ fun planDay(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toL
             if(hard(k)) hardWords.add(k)
             val nextStat=prev.result(o,rules,now,(o.wrong-(r.mistakes[o.key]?.count ?: 0)).coerceAtLeast(0))
             updated[k]=nextStat
-            if(!trusted && prev.last>0L && o.wrong==0 && pending.none { it.key==k && it.recordedDay==day }) {
+            // Every settlement made on an unverified clock is kept so a forward-tampered day
+            // (including misses and first-time words) can be rolled back on the next network sync.
+            if(!trusted && pending.none { it.key==k && it.recordedDay==day }) {
                 pending.add(PendingReview(key=k,recordedDay=day,recordedMs=now,prevStat=prev))
             }
         }
@@ -382,7 +384,9 @@ fun planDay(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toL
                 last=prev.last,
                 firstWin=prev.firstWin,
                 mastered=prev.mastered,
-                trouble=prev.trouble || cur.trouble,
+                trouble=prev.trouble,
+                missed=prev.missed,
+                overrideHard=prev.overrideHard,
                 lastDay=prev.lastDay,
                 dueDay=prev.dueDay,
                 dayStreak=prev.dayStreak,
