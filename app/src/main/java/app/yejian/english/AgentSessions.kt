@@ -17,10 +17,10 @@ import java.util.zip.*
 import java.util.concurrent.ConcurrentHashMap
 
 @Serializable internal data class Turn(val user:Boolean,val text:String)
-@Serializable internal data class Receipt(val id:String,val ids:List<String>,val note:String="")
+@Serializable internal data class Receipt(val id:String,val ids:List<String>,val note:String="",val undone:Set<String> = emptySet(),val merged:Boolean=false)
 @Serializable internal data class Conversation(
     val id:String=fresh(),val name:String="新对话",val pinned:Boolean=false,val grant:Grant=Grant(destination="default"),
-    val epoch:Long=0,val notify:Boolean=false,val stages:Map<String,String> = emptyMap(),
+    val window:Int=25000,val epoch:Long=0,val notify:Boolean=false,val stages:Map<String,String> = emptyMap(),
     val pages:List<SmartPage> = emptyList(),val turns:List<Turn> = emptyList(),val plan:ChangeSet?=null,
     val past:List<ChangeSet> = emptyList(),val future:List<ChangeSet> = emptyList(),val receipts:List<Receipt> = emptyList(),
     val model:String="",val reviewer:String="",val effort:String="",val ocr:Boolean=true,val review:Boolean=false,
@@ -189,6 +189,19 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         if(plan!=null && app.agentStore.recorded(plan.id))finish(plan,app.agentStore.commit(plan,{d.grant}))
         if(d.pending.isNotEmpty())alert.value="上次任务中断，确认继续后可能重新计费"
     }
+    fun fork(index:Int)=task("切换中"){
+        require(index in d.turns.indices && d.turns[index].user)
+        checkpoint()
+        val id=fresh()
+        val source=sources().dir
+        withContext(Dispatchers.IO){
+            val dst=SmartFiles(context,"agent/"+id+"/files").dir
+            try {source.copyRecursively(dst,overwrite=true)}catch(e:Exception){folder(id).deleteRecursively();throw e}
+        }
+        d=d.copy(id=id,name=d.name+" · 分支",grant=Grant(destination=d.grant.destination),receipts=emptyList(),
+            turns=d.turns.take(index),draft=d.turns[index].text,plan=null,past=emptyList(),future=emptyList(),
+            focus="",cache=emptyMap(),calls=0,chars=0,scans=0,pending="",pinned=false)
+    }
     fun clearCache()=task("清理中"){
         check(d.pending.isBlank())
         withContext(Dispatchers.IO){check(sources().dir.deleteRecursively())}
@@ -223,7 +236,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
     }
     fun grant(g:Grant){
         val stamp=app.spaces.value.find {it.id==g.destination}?.stamp().orEmpty()
-        edit(d.copy(grant=g,plan=d.plan?.copy(id=fresh(),grant=g,spaceVersion=stamp,newSpace="",renameTo="",
+        edit(d.copy(grant=g,plan=d.plan?.copy(id=fresh(),grant=g,targetId=g.destination,removeId="",removeStamp="",spaceVersion=stamp,newSpace="",renameTo="",
             rows=d.plan!!.rows.filter {it.existing.isEmpty() || it.existing in g.readable}),past=emptyList(),future=emptyList(),pending=""))
     }
     fun destination(name:String){
@@ -286,7 +299,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
     private suspend fun organize(goal:String,label:String):Pair<OutlinePlan,List<Proposal>>{
         val all=withContext(Dispatchers.Default){AgentDocument.evidence(d.pages)}
         val index=all.associateBy {it.num}
-        val batches=AgentDocument.batches(all,22000)
+        val batches=AgentDocument.batches(all,(d.window-goal.length-3000).coerceIn(2400,80000))
         val parts=batches.mapIndexed {i,b->
             val adjacent=if(batches.size==1)"" else "这是第 "+(i+1)+" 批，前文尾部仅供参考："+batches.getOrNull(i-1)?.last()?.text.orEmpty().takeLast(160)+"。跨页续篇也临时列为文章。"
             val raw=ask("通读",AgentDocument.prompt(goal+adjacent,AgentDocument.text(b)),label)
@@ -350,6 +363,23 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         require(grant.until==0L || grant.until>System.currentTimeMillis()){"授权已过期"}
         val goal=d.turns.filter {it.user}.joinToString("\n"){it.text}
         val previous=d.plan
+        if(remote && d.focus.isBlank() && (previous!=null || d.pages.none {!it.exclude})){
+            val engine=AgentTools(d,app.spaces.value,app.articles.value)
+            val decision=engine.run(goal,{ask("工具规划",it,label)}){name,value->d=d.say("工具 · $name · $value")}
+            if(decision.message.isNotBlank())d=d.say(decision.message)
+            if(decision.proposal!=null){
+                d=d.revise(decision.proposal).copy(pending="").say("已生成操作草案，请核对目标和变更。尚未写入。")
+                return@task
+            }
+            if(decision.focus.isNotBlank()){
+                require(grant.body){"请授权发送所选正文"}
+                d=d.copy(focus=decision.focus)
+            }else if(!decision.full){
+                d=d.copy(pending="")
+                return@task
+            }
+            if(decision.full)require(d.pages.any {!it.exclude}){"请先添加资料"}
+        }
         val stamp=app.spaces.value.find {it.id==grant.destination}?.stamp().orEmpty()
         var outline:OutlinePlan?=null
         val rows=when{
@@ -370,7 +400,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
                 }else withContext(Dispatchers.Default){local()}
                 val fixed=previous?.rows.orEmpty().filter {it.locked}
                 val kept=fixed.flatMap {it.refs}.toSet()
-                val incoming=added+existing(goal,label,remote)
+                val incoming=added+if(remote && !grant.body)emptyList() else existing(goal,label,remote)
                 val changed=incoming.filterNot {row->fixed.any {it.original==row.original}}
                 require(changed.none {row->row.refs.any {it in kept}}){"新分篇与锁定文章重叠，请先核对边界或解锁"}
                 fixed+changed
@@ -402,19 +432,19 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
     }
     private suspend fun finish(p:ChangeSet,ids:List<String>){
         val target=app.agentStore.target(p.id)
-        val next=p.grant.copy(destination=target,create=false,rename=false,readable=p.grant.readable-p.chosen.map {it.existing}.toSet())
+        val next=p.grant.copy(destination=target,create=false,rename=false,recycle=false,remove=false,repair=false,readable=p.grant.readable-p.chosen.map {it.existing}.toSet())
         val stamp=app.spaces.value.find {it.id==target}?.stamp().orEmpty()
         val left=p.rows.filterNot {it.include}
-        d=d.copy(grant=next,receipts=d.receipts+Receipt(p.id,ids),plan=if(left.isEmpty())null else p.copy(id=fresh(),grant=next,spaceVersion=stamp,rows=left,newSpace="",renameTo=""),
+        d=d.copy(grant=next,receipts=d.receipts+Receipt(p.id,ids,merged=p.removeId.isNotEmpty()),plan=if(left.isEmpty())null else p.copy(id=fresh(),grant=next,targetId=target,removeId="",removeStamp="",spaceVersion=stamp,rows=left,newSpace="",renameTo=""),
             past=emptyList(),future=emptyList(),focus="",pending="").say("已写入并回读 "+ids.size+" 篇 · 剩余草稿 "+left.size+" 篇")
     }
-    fun commit()=task("写入中"){
+    fun commit(confirmed:String="")=task("写入中"){
         val p=requireNotNull(d.plan)
         checkpoint()
-        finish(p,app.agentStore.commit(p,{d.grant}))
+        finish(p,app.agentStore.commit(p,{d.grant},confirmed=confirmed))
     }
-    fun undo(id:String)=task("撤销中"){
-        val note=app.agentStore.undo(id)
-        d=d.copy(receipts=d.receipts.map {if(it.id==id)it.copy(note=note) else it}).say(note)
+    fun undo(id:String,only:String="")=task("撤销中"){
+        val note=app.agentStore.undo(id,only)
+        d=d.copy(receipts=d.receipts.map {if(it.id!=id)it else if(only.isEmpty())it.copy(note=note) else it.copy(undone=it.undone+only)}).say(note)
     }
 }

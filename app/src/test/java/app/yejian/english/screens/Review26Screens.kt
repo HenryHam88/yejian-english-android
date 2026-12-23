@@ -1175,6 +1175,40 @@ data: [DONE]
         assertFalse(again.spaces.value.any {it.name=="Rollback"})
         assertEquals(100,again.articles.value.size)
     }
+    @Test fun agentSensitiveMergeAndUndo(){
+        val s=state()
+        render(true){androidx.compose.material3.Text("空间合并测试")}
+        runBlocking {
+            val store=s.agentStore
+            val create=Grant(destination="",create=true)
+            val initial=ChangeSet(grant=create,spaceVersion="",newSpace="四级",rows=listOf(
+                Proposal(title="One",paragraphs=listOf("The first paragraph.")),
+                Proposal(title="Two",paragraphs=listOf("The second paragraph."))))
+            val ids=store.commit(initial,{create})
+            val from=s.spaces.value.first {it.name=="四级"}
+            val dest=s.spaces.value.first {it.id=="default"}
+            val g=Grant(destination=dest.id,readable=ids.toSet(),writable=setOf(from.id),update=true,remove=true,recycle=true)
+            val rows=s.articles.value.map {a->Proposal(title=a.title,paragraphs=listOf(a.current.fullText),version=a.stamp(),existing=a.id)}
+            val merge=ChangeSet(grant=g,spaceVersion=dest.stamp(),rows=rows,removeId=from.id,removeStamp=from.stamp())
+            assertTrue(runCatching {store.commit(merge,{g})}.isFailure)
+            val partial=merge.copy(rows=rows.take(1))
+            assertTrue(runCatching {store.commit(partial,{g},confirmed=partial.id)}.isFailure)
+            assertFalse(store.recorded(merge.id))
+            store.commit(merge,{g},confirmed=merge.id)
+            assertFalse(s.spaces.value.contains(from))
+            store.undo(merge.id)
+            assertTrue(s.spaces.value.contains(from))
+            assertTrue(s.articles.value.all {it.spaceId==from.id})
+            val trash=ChangeSet(grant=g,spaceVersion=dest.stamp(),rows=rows.map {it.copy(action="trash")})
+            store.commit(trash,{g},confirmed=trash.id)
+            assertEquals(2,s.trash.value.size)
+            store.undo(trash.id,ids.first())
+            assertEquals(1,s.trash.value.size)
+            store.undo(trash.id)
+            assertTrue(s.trash.value.isEmpty())
+            assertEquals(2,s.articles.value.size)
+        }
+    }
     private fun agentIdle(s:AppState){
         val start=System.currentTimeMillis()
         do {

@@ -63,6 +63,7 @@ import java.io.File
     val dest=rooms.find {it.id==g.destination}?.name?:if(g.destination.isBlank())"新空间" else "目标失效"
     val plan=d.plan
     var tab by rememberSaveable(d.id){mutableStateOf("")}
+    var only by rememberSaveable {mutableStateOf("")}
     var item by rememberSaveable {mutableStateOf("")}
     var input by remember {mutableStateOf("")}
     var photo by rememberSaveable {mutableStateOf("")}
@@ -112,17 +113,26 @@ import java.io.File
                                 TextButton({w.edit(d.copy(draft=q))}){Text(q)}
                             }
                         }
-                        items(d.turns){t->
+                        itemsIndexed(d.turns){index,t->
                             YCard(emphasized=t.user){
                                 Caption(if(t.user)"你" else "页间")
-                                SelectionContainer {Text(t.text)}
+                                SelectionContainer {AgentMessage(t.text)}
+                                if(t.user && idle)TextButton({item=index.toString();tab="从此处分支"}){Text("编辑并新建分支")}
                             }
                         }
                         items(d.receipts.reversed()){r->
                             YCard {
                                 Text("已保存 "+r.ids.size+" 篇")
-                                r.ids.forEach {id->articles.find {it.id==id}?.let {a->TextButton({open(id)}){Text("阅读 · "+a.title)}}}
-                                if(r.note.isBlank())TextButton({item=r.id;tab="撤销入库"}){Text("撤销本批次")}
+                                r.ids.forEach {id->
+                                    val a=articles.find {it.id==id}
+                                    SmartStrip {
+                                        if(a!=null)TextButton({open(id)}){Text("阅读 · "+a.title.take(24))}
+                                        else Caption("已移出书架 · "+id.take(8))
+                                        if(!r.merged && r.note.isEmpty() && id !in r.undone)
+                                            TextButton({item=r.id;only=id;tab="撤销入库"}){Text("撤销此篇")}
+                                    }
+                                }
+                                if(r.note.isBlank())TextButton({item=r.id;only="";tab="撤销入库"}){Text("撤销本批次")}
                                 else Caption(r.note)
                             }
                         }
@@ -223,7 +233,8 @@ import java.io.File
                     Caption("目标 · $dest · "+g.mode)
                     if(d.focus.isBlank()){
                         Text("读取 "+d.pages.count {!it.exclude}+" 页，OCR 待识别 "+d.pages.count {it.pending}+" 页")
-                        Text("将发送所选 "+g.readable.size+" 篇已有文章的标题和正文")
+                        Text("允许查询 "+g.catalog.size+" 个授权空间及目标空间，"+g.readable.size+" 篇文章的标题、分组和阅读状态"+if(g.body)"及正文" else "，不发送已有正文")
+                        Caption("可检查草稿标题、重复正文和阅读状态，每轮工具规划最多 12 步。确认后可发送本次资料和草稿内容。")
                     }else Text("只发送选中篇、原文和附属信息")
                     if(d.turns.any {it.user}){
                         var show by remember {mutableStateOf(false)}
@@ -244,9 +255,34 @@ import java.io.File
                     Caption("本地模式使用文字层，不会执行自然语言指令。")
                 }
 
+                "书架工具"->AgentScroll{
+                    Caption("读取空间会选中该空间当前的文章。授权不自动包含未来新增文章。写入仍需核对，敏感操作另行确认。")
+                    SmartToggle("允许按需读取正文",g.body){w.grant(g.copy(body=it))}
+                    if(g.mode in listOf("确认","自定义")){
+                        SmartToggle("更新已有文章",g.update){w.grant(g.copy(update=it))}
+                        SmartToggle("仅修复断句和段落",g.repair){w.grant(g.copy(repair=it,update=g.update||it))}
+                        SmartToggle("移入回收站",g.recycle){w.grant(g.copy(recycle=it,update=g.update||it))}
+                        SmartToggle("合并后移除或删除空空间",g.remove){w.grant(g.copy(remove=it))}
+                    }
+                    rooms.forEach {r->
+                        val ids=articles.filter {it.spaceId==r.id && !it.isDemo}.map {it.id}.toSet()
+                        YCard {
+                            Text(r.name+" · "+ids.size+" 篇")
+                            SmartToggle("允许检索",r.id in g.catalog){yes->
+                                w.grant(if(yes)g.copy(catalog=g.catalog+r.id,readable=g.readable+ids)
+                                    else g.copy(catalog=g.catalog-r.id,readable=g.readable-ids,writable=g.writable-r.id))
+                            }
+                            if(r.id in g.catalog && g.mode in listOf("确认","自定义"))SmartToggle("允许作为操作目标",r.id in g.writable){
+                                w.grant(g.copy(writable=if(it)g.writable+r.id else g.writable-r.id))
+                            }
+                        }
+                    }
+                    TextButton({w.grant(Grant(destination=g.destination,cloud=g.cloud));tab=""}){Text("撤销所有书架工具授权")}
+                    PrimaryButton("完成"){tab=""}
+                }
                 "权限与空间"->AgentScroll{
                     SmartChoices(listOf("只读","确认","限自动","自定义"),g.mode){
-                        w.grant(g.copy(mode=it,create=false,update=false,rename=false,until=0))
+                        w.grant(g.copy(mode=it,create=false,update=false,rename=false,until=0,repair=false,recycle=false,remove=false,writable=emptySet()))
                     }
                     Caption(when(g.mode){
                         "只读"->"只生成草稿，禁止入库"
@@ -254,6 +290,7 @@ import java.io.File
                         else->"保存前逐批确认，已有文章仅可调整标题、分组和归属"
                     })
                     SmartToggle("允许发送给配置的模型",g.cloud){w.grant(g.copy(cloud=it))}
+                    TextButton({tab="书架工具"}){Text("书架工具与可读写空间")}
                     if(g.mode in listOf("确认","自定义")){
                         SmartToggle("允许新建空间",g.create){w.grant(g.copy(create=it,destination=if(it)"" else "default"))}
                         SmartToggle("允许移动和更新所选文章",g.update){w.grant(g.copy(update=it))}
@@ -283,6 +320,8 @@ import java.io.File
                     SmartToggle("新附件优先使用 OCR",d.ocr){w.edit(d.copy(ocr=it))}
                     Caption(s.organizer.ocrLabel()+" · 在应用设置中更换 OCR 服务")
                     val models=s.aiBook.providers.flatMap {p->p.models.map {p.id+"|"+it}}
+                    Caption("每批上下文字符上限 · 按模型能力选择")
+                    SmartChoices(listOf("8000","16000","25000","48000","80000"),d.window.toString()){w.edit(d.copy(window=it.toInt()))}
                     Text("整理模型")
                     SmartChoices(listOf("跟随设置")+models,d.model.ifBlank {"跟随设置"}){w.edit(d.copy(model=if(it=="跟随设置")"" else it,effort=""))}
                     val levels=runCatching {s.organizer.model(d.model).target.let {t->chatLevels(t.kind,t.model).map {it.id}}}.getOrDefault(emptyList())
@@ -293,7 +332,7 @@ import java.io.File
                     if(d.review)SmartChoices(listOf("跟随设置")+models,d.reviewer.ifBlank {"跟随设置"}){w.edit(d.copy(reviewer=if(it=="跟随设置")"" else it))}
                     var advanced by remember {mutableStateOf(false)}
                     TextButton({advanced=!advanced}){Text("分阶段模型")}
-                    if(advanced)listOf("通读","合并目录","整理","局部修正","书架分类","空间规划").forEach {stage->
+                    if(advanced)listOf("工具规划","通读","合并目录","整理","局部修正","书架分类","空间规划").forEach {stage->
                         Caption(stage)
                         SmartChoices(listOf("继承")+models,d.stages[stage]?:"继承"){
                             w.edit(d.copy(stages=if(it=="继承")d.stages-stage else d.stages+(stage to it)))
@@ -310,11 +349,16 @@ import java.io.File
                     TextButton({tab="删除会话"}){Text("删除本次对话")}
                 }
                 "清理附件","删除会话","撤销入库"->AgentScroll{
+                    if(tab=="撤销入库" && only.isNotEmpty())Text("仅撤销所选文章 · "+only.take(8))
                     Text(if(tab=="撤销入库")"新增文章移到回收站，已有文章恢复原分组与标题。已学习或变动的内容会跳过，新建空间保留。" else "本地删除不可恢复。已存入书架的文章不受影响。")
                     PrimaryButton("确认"+tab){
-                        when(tab){"清理附件"->w.clearCache();"删除会话"->w.switch(delete=true);else->w.undo(item)}
+                        when(tab){"清理附件"->w.clearCache();"删除会话"->w.switch(delete=true);else->w.undo(item,only)}
                         tab=""
                     }
+                }
+                "从此处分支"->AgentScroll{
+                    Text("复制当前附件与此前的要求，重新编辑这条消息。原会话和已保存文章保留，分支需要重新授权。")
+                    PrimaryButton("创建分支"){w.fork(item.toInt());tab=""}
                 }
                 "历史"->{
                     val rows by w.history.collectAsState()
@@ -417,17 +461,30 @@ import java.io.File
                         }
                     }
                 }
+                "敏感操作"->if(plan!=null)AgentScroll{
+                    Text("再次确认以下操作",style=MaterialTheme.typography.titleLarge)
+                    if(plan.removeId.isNotEmpty())Text("移除空间 · "+rooms.find {it.id==plan.removeId}?.name,color=c.danger)
+                    plan.chosen.filter {it.action!="update"}.forEach {p->Text((if(p.action=="trash")"移入回收站 · " else "生成断句修复版本 · ")+p.title)}
+                    Caption("目标 · "+rooms.find {it.id==plan.targetId}?.name.orEmpty()+plan.newSpace+" · 共 "+plan.chosen.size+" 篇")
+                    PrimaryButton("确认执行本批操作",enabled=idle && item==plan.id){w.commit(item);tab=""}
+                }
                 "确认写入"->if(plan!=null)AgentScroll{
-                    Text("目标 · $dest · "+g.destination.take(8))
+                    Text("目标 · "+rooms.find {it.id==plan.targetId}?.name.orEmpty()+" · "+plan.targetId.take(8))
+                    if(plan.removeId.isNotEmpty())Text("移除空间 · "+rooms.find {it.id==plan.removeId}?.name,color=c.danger)
                     if(plan.newSpace.isNotBlank())Text("新建空间 · "+plan.newSpace)
                     if(plan.renameTo.isNotBlank())Text("空间改名为 "+plan.renameTo)
                     plan.chosen.forEach {r->
-                        if(r.existing.isNotBlank())Caption("更新 "+r.sources.joinToString()+" →")
+                        if(r.existing.isNotBlank()){
+                            val original=articles.find {it.id==r.existing}
+                            Caption("原位置 · "+rooms.find {it.id==original?.spaceId}?.name+" / "+original?.sourceInfo?.group.orEmpty()+" / "+original?.title)
+                            if(r.action=="trash")Text("移入回收站",color=c.danger)
+                            if(r.action=="repair")Text("修复断句 · 保留旧版本")
+                        }
                         Text(r.title+" · "+r.group)
                     }
                     val error=runCatching {plan.checkAccess(g,false)}.exceptionOrNull()
                     if(error!=null)Text(error.message.orEmpty(),color=c.danger)
-                    PrimaryButton("确认写入书架",Modifier.fillMaxWidth(),enabled=error==null && idle){w.commit();tab=""}
+                    PrimaryButton("确认写入书架",Modifier.fillMaxWidth(),enabled=error==null && idle){if(plan.dangerous){item=plan.id;tab="敏感操作"}else{w.commit();tab=""}}
                 }
             }
         }
