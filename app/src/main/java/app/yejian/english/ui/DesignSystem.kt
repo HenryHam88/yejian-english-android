@@ -17,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
@@ -78,9 +77,8 @@ fun YCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, padding:
     val c = LocalYejian.current
     val shape = RoundedCornerShape(Radii.card)
     Column(modifier.fillMaxWidth()
-        .shadow(if (c.isDark) 2.dp else 6.dp, shape, ambientColor = Color(0xFF8A7A5C).copy(alpha = 0.18f), spotColor = Color(0xFF8A7A5C).copy(alpha = 0.22f))
-        .clip(shape).background(if (emphasized) c.raised else c.surface, shape)
-        .border(BorderStroke(1.dp, if (emphasized) c.gold.copy(alpha = 0.55f) else c.line.copy(alpha = 0.65f)), shape)
+        .clip(shape).background(if (emphasized) c.sageSoft else c.surface, shape)
+        .border(BorderStroke(1.dp, if (emphasized) c.selection else c.line.copy(alpha = 0.48f)), shape)
         .let { if (onClick != null) it.clickable(onClick = onClick) else it }.animateContentSize().padding(padding), content = content)
 }
 
@@ -95,8 +93,7 @@ fun SettingsGroup(title: String? = null, description: String? = null, modifier: 
         } else Spacer(Modifier.height(14.dp))
         val shape = RoundedCornerShape(Radii.card)
         Column(Modifier.fillMaxWidth()
-            .shadow(if (c.isDark) 2.dp else 6.dp, shape, ambientColor = Color(0xFF8A7A5C).copy(alpha = 0.18f), spotColor = Color(0xFF8A7A5C).copy(alpha = 0.22f))
-            .clip(shape).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), shape), content = content)
+            .clip(shape).background(c.surface).border(1.dp, c.line.copy(alpha = 0.45f), shape), content = content)
     }
 }
 
@@ -125,7 +122,7 @@ fun Pill(text: String, tone: Tone = Tone.NEUTRAL, modifier: Modifier = Modifier)
     val (bg, fg, border) = when (tone) {
         Tone.NEUTRAL -> Triple(c.track, c.text2, c.line.copy(alpha = 0.6f))
         Tone.STRONG -> Triple(c.hero, c.onHero, c.hero)
-        Tone.ACCENT -> Triple(c.goldSoft, c.text, c.gold.copy(alpha = 0.5f))
+        Tone.ACCENT -> Triple(c.selection, c.primary, c.selection)
         Tone.WARN -> Triple(c.roseSoft, c.warn, c.warn.copy(alpha = 0.45f))
         Tone.OUTLINE -> Triple(c.surface.copy(alpha = 0.7f), c.text2, c.line)
     }
@@ -176,8 +173,7 @@ fun StatTile(value: String, label: String, modifier: Modifier = Modifier, dot: C
     val c = LocalYejian.current
     val shape = RoundedCornerShape(Radii.card)
     Column(modifier
-        .shadow(if (c.isDark) 2.dp else 5.dp, shape, ambientColor = Color(0xFF8A7A5C).copy(alpha = 0.16f), spotColor = Color(0xFF8A7A5C).copy(alpha = 0.2f))
-        .clip(shape).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), shape)
+        .clip(shape).background(c.surface).border(1.dp, c.line.copy(alpha = 0.45f), shape)
         .let { if (onClick != null) it.clickable(onClick = onClick) else it }
         .heightIn(min = 84.dp).padding(horizontal = 10.dp, vertical = 14.dp).semantics(mergeDescendants = true) {}) {
         Text(value, style = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Serif, fontSize = 27.sp, fontWeight = FontWeight.Bold), color = c.text, maxLines = 1)

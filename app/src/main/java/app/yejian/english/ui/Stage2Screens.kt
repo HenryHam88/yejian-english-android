@@ -77,30 +77,7 @@ private fun yChipColors() = FilterChipDefaults.filterChipColors(
     selectedContainerColor = LocalYejian.current.hero, selectedLabelColor = LocalYejian.current.onHero,
 )
 
-/** 词库行首徽章：莫兰迪实色圆角矩形 + 奶油衬线字（考试词库按设计图定色，其余按名称稳定取色）。 */
-@Composable
-private fun BankBadge(bank: WordBank) {
-    val c = LocalYejian.current
-    val key = (bank.id + " " + bank.name).uppercase()
-    val (label, color) = when {
-        "TEM-8" in key || "专业八级" in key -> "TEM-8" to c.plum
-        "TEM-4" in key || "专业四级" in key -> "TEM-4" to c.brown
-        "CET-6" in key || "CET6" in key || "六级" in key -> "CET-6" to c.sage
-        "CET-4" in key || "CET4" in key || "四级" in key -> "CET-4" to c.hero
-        "考研" in key -> "考研" to c.clay
-        "IELTS" in key || "雅思" in key -> "IELTS" to c.slate
-        "TOEFL" in key || "托福" in key -> "TOEFL" to c.brown
-        "GRE" in key -> "GRE" to c.slate
-        bank.status == BankStatus.PERSONAL -> "自建" to c.sage
-        else -> bank.name.replace(" ", "").take(4) to
-            listOf(c.hero, c.sage, c.brown, c.plum, c.clay, c.slate)[(bank.name.hashCode() and Int.MAX_VALUE) % 6]
-    }
-    Box(Modifier.width(84.dp).height(52.dp).clip(RoundedCornerShape(16.dp)).background(color), contentAlignment = Alignment.Center) {
-        Text(label, color = if (c.isDark && color != c.hero) Color(0xFF2A2118) else c.onHero, style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 15.sp), maxLines = 1)
-    }
-}
-
-/** 词库分组卡行：徽章 + 名称 + 副行 + 右箭头。 */
+/** 编号仅用于当前组内的展示。 */
 @Composable
 private fun BankRow(index: Int, bank: WordBank, subtitle: String, onClick: () -> Unit) {
     val c = LocalYejian.current
@@ -109,7 +86,7 @@ private fun BankRow(index: Int, bank: WordBank, subtitle: String, onClick: () ->
             fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = c.primary)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(listOf("CET-4 ", "CET-6 ", "TEM-4 ", "TEM-8 ", "IELTS ").fold(bank.name) { n, pre -> n.removePrefix(pre) }, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 17.sp), color = c.text)
+            Text(bank.name, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 17.sp), color = c.text)
             Spacer(Modifier.height(2.dp))
             Text(subtitle, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = c.text2)
         }
@@ -291,9 +268,6 @@ fun BankDetail(state: AppState, bank: WordBank, tick: Int, onBack: () -> Unit) {
     androidx.activity.compose.BackHandler(onBack = onBack)
     BackToBanks(onBack)
     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text((index+1).toString().padStart(2, '0'), fontFamily = FontFamily.Serif, fontSize = 24.sp,
-            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = c.primary)
-        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(bank.name, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 28.sp, fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.semantics { heading() })
             Caption("${bank.status.zh} · 来源：${bank.source} · 版本 ${bank.version}")

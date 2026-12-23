@@ -211,7 +211,15 @@ private fun AppRootContent(state: AppState) {
             val wide = maxWidth >= 600.dp
             Box(Modifier.fillMaxSize().padding(horizontal = edge).let { if (wide) it.widthIn(max = 760.dp).align(Alignment.TopCenter) else it }) {
                 when (top) {
-                    Top.TODAY -> TodayScreen(state, onImport = importInbox, onOpen = { openArticle = it })
+                    Top.TODAY -> TodayScreen(state, onImport = {
+                        val selected = state.selectedSpace.value
+                        importTarget = if (selected == app.yejian.english.domain.space.ALL_SPACES)
+                            app.yejian.english.domain.space.DEFAULT_SPACE_ID else state.spaceBook.resolve(selected)
+                        importing = true
+                    }, onOpen = { openArticle = it }, onPlans = {
+                        state.game.go(app.yejian.english.game.GameScreen.Plans())
+                        top = Top.GAME
+                    })
                     Top.ARTICLES -> shelfState.SaveableStateProvider("shelf") {
                         var spaces by rememberSaveable { mutableStateOf(false) }
                         if (spaces) {

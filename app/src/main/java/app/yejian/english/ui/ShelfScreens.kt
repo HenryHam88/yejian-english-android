@@ -177,6 +177,7 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
     val v by state.cardsVersion.collectAsState()
     val isAll = spaceId == ALL_SPACES
     var mode by rememberSaveable(spaceId) { mutableStateOf("全部") }
+    var filtersOpen by rememberSaveable(spaceId) { mutableStateOf(false) }
     var compact by rememberSaveable { mutableStateOf(false) }
     var bulk by rememberSaveable { mutableStateOf(false) }
     var undo by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -300,34 +301,44 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
                             }
                         }
                     }
-                    if(groups.isNotEmpty()) SmartChoices(listOf("全部分组")+groups,group.ifBlank {"全部分组"}){
-                        group=if(it=="全部分组")"" else it
-                        clearHidden()
-                    }
-                    if (inBin) Caption("可随时恢复。保留满 30 天后提示清理，不自动删除。")
-                    if (!inBin && !selecting) Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton({ compact = !compact }) { Text(if (compact) "卡片视图" else "紧凑视图") }
-                        TextButton({ onImport(target) }) { Text("批量导入") }
-                        TextButton({ bulk = true }) { Text("旧版") }
-                        Spacer(Modifier.weight(1f))
-                        HelpButton(state)
-                    }
                     if (warning != null) TextButton({ state.storageWarning.value = null }) { Text(warning!!, color = c.danger) }
-                    ShelfSearchField(q, { clearHidden(); q = it }, if (isAll) "搜标题、正文、标签或空间" else "在「" + title + "」中搜索")
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) {
-                            GhostButton((status?.zh ?: "全部状态") + " · " + shown.size, icon = Icons.Default.ArrowDropDown) { statusMenu = true }
-                            DropdownMenu(statusMenu, { statusMenu = false }, containerColor = c.raised) {
-                                DropdownMenuItem({ Text("全部状态 · " + searched.size) }, { clearHidden(); statusName = null; statusMenu = false })
-                                ReadingStatus.entries.forEach { st ->
-                                    DropdownMenuItem({ Text(st.zh + " · " + searched.count { it.status == st }) }, { clearHidden(); statusName = st.name; statusMenu = false })
+                    if (!selecting) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton({ filtersOpen = !filtersOpen }) {
+                            Icon(Icons.Default.Search, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(if (filtersOpen) "收起筛选" else if (q.isNotEmpty() || status != null || group.isNotEmpty()) "已筛选 · ${shown.size} 篇" else "搜索与筛选")
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (!inBin) TextButton({ onImport(target) }) { Text("批量导入") }
+                    }
+                    if (filtersOpen || selecting) {
+                        if(groups.isNotEmpty()) SmartChoices(listOf("全部分组")+groups,group.ifBlank {"全部分组"}){
+                            group=if(it=="全部分组")"" else it
+                            clearHidden()
+                        }
+                        if (inBin) Caption("可随时恢复。保留满 30 天后提示清理，不自动删除。")
+                        if (!inBin && !selecting) Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton({ compact = !compact }) { Text(if (compact) "卡片视图" else "紧凑视图") }
+                            TextButton({ bulk = true }) { Text("旧版") }
+                            Spacer(Modifier.weight(1f))
+                            HelpButton(state)
+                        }
+                        ShelfSearchField(q, { clearHidden(); q = it }, if (isAll) "搜标题、正文、标签或空间" else "在「" + title + "」中搜索")
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) {
+                                GhostButton((status?.zh ?: "全部状态") + " · " + shown.size, icon = Icons.Default.ArrowDropDown) { statusMenu = true }
+                                DropdownMenu(statusMenu, { statusMenu = false }, containerColor = c.raised) {
+                                    DropdownMenuItem({ Text("全部状态 · " + searched.size) }, { clearHidden(); statusName = null; statusMenu = false })
+                                    ReadingStatus.entries.forEach { st ->
+                                        DropdownMenuItem({ Text(st.zh + " · " + searched.count { it.status == st }) }, { clearHidden(); statusName = st.name; statusMenu = false })
+                                    }
                                 }
                             }
-                        }
-                        Box {
-                            GhostButton(sort.zh, icon = Icons.Default.ArrowDropDown) { sortMenu = true }
-                            DropdownMenu(sortMenu, { sortMenu = false }, containerColor = c.raised) {
-                                ArticleSort.entries.forEach { s -> DropdownMenuItem({ Text(s.zh + if (s == sort) "  ✓" else "") }, { sortName = s.name; sortMenu = false }) }
+                            Box {
+                                GhostButton(sort.zh, icon = Icons.Default.ArrowDropDown) { sortMenu = true }
+                                DropdownMenu(sortMenu, { sortMenu = false }, containerColor = c.raised) {
+                                    ArticleSort.entries.forEach { s -> DropdownMenuItem({ Text(s.zh + if (s == sort) "  ✓" else "") }, { sortName = s.name; sortMenu = false }) }
+                                }
                             }
                         }
                     }

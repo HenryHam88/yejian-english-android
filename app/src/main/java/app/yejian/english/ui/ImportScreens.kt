@@ -68,7 +68,7 @@ fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, i
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
     androidx.activity.compose.BackHandler { if (!saving) onCancel() }
-    // 从空间内进入 → 预选该空间；从书架/今天进入 → 默认书架
+    // 空间详情和今天预选当前空间，全部空间回退到默认书架
     var target by rememberSaveable { mutableStateOf(state.spaceBook.resolve(initialTarget)) }
     fun saveNew(d: app.yejian.english.domain.text.ImportDraft) {
         if (saving) return

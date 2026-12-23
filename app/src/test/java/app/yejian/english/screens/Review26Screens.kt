@@ -550,6 +550,11 @@ class Review26Screens {
         article(s, "Trees")
         render(false) { SpaceDetailScreen(s, app.yejian.english.domain.space.ALL_SPACES, {}, {}, {}, {}) }
         save("review26-shelf.png")
+        rule.onNodeWithText("搜索与筛选").performClick()
+        settle()
+        rule.onNodeWithText("紧凑视图").performClick()
+        rule.onNodeWithText("收起筛选").performClick()
+        settle()
         rule.onNodeWithText("批量").performClick()
         rule.onNodeWithText("River").performClick()
         rule.onNodeWithText("已选 1 篇").assertExists()
@@ -1574,4 +1579,25 @@ data: [DONE]
             }
         }
     }
+    @Test fun paperLibraryToReader() {
+        val s = state()
+        s.online = false
+        val work = article(s, "Why Do Americans Work So Much?")
+        article(s, "A Day in Kyoto")
+        article(s, "The Future of Cities")
+        s.markOpened(work.id)
+        navigation { AppRoot(s) }
+        settle()
+        save("review26-paper-today.png")
+        rule.onNodeWithText("文章").performClick()
+        settle()
+        save("review26-paper-shelf.png")
+        rule.onNodeWithText("搜索与筛选").performClick()
+        rule.onNodeWithText("搜标题、正文、标签或空间").performTextInput("Kyoto")
+        settle()
+        rule.onNodeWithText("A Day in Kyoto").performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("逐句精读").assertExists()
+    }
+
 }

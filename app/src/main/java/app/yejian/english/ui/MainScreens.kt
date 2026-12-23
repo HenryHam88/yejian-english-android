@@ -56,7 +56,7 @@ fun articleCardCount(state: AppState, a: Article) = state.book.cards.values.coun
 
 // ———————————— 今天 ————————————
 @Composable
-fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit) {
+fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit, onPlans: (() -> Unit)? = null) {
     val c = LocalYejian.current
     var studyHistory by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     if (studyHistory) StudyWindow(state, jump = {
@@ -109,11 +109,21 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
     }
     Column(Modifier.verticalScroll(rememberScrollState())) {
         Spacer(Modifier.height(18.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) { Text(dateLine(), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = c.text2, modifier = Modifier.weight(1f)); IconButton({ studyHistory = true }) { StudyClock() }; HelpButton(state); SpaceFilterPill(state) }
-        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Icon(androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_mark),
+                null, Modifier.size(30.dp), tint = c.primary)
+            Text("页间", Modifier.weight(1f).padding(start = 6.dp), style = MaterialTheme.typography.titleLarge)
+            SpaceFilterPill(state)
+            IconButton(onImport) { Icon(Icons.Default.Add, "导入文章") }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(dateLine(), Modifier.weight(1f), color = c.text2, style = MaterialTheme.typography.bodyMedium)
+            IconButton({ studyHistory = true }) { StudyClock() }
+            HelpButton(state)
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (real.isEmpty()) greeting() else "今天", Modifier.weight(1f).semantics { heading() },
-                style = MaterialTheme.typography.headlineLarge, color = c.text)
+            Text(if (real.isEmpty()) greeting() else "今日学习", Modifier.weight(1f).semantics { heading() },
+                style = if (real.isEmpty()) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.titleMedium, color = c.text)
             TextButton({ state.tasks.show = true }) {
                 val count = state.tasks.items.count { it.status=="进行中" || it.status=="等待确认" }
                 Text(if (count > 0) "任务中心 · $count 项待处理" else "任务中心")
@@ -172,6 +182,17 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         Spacer(Modifier.height(12.dp))
         ReviewEntry(state,"到期 ${dueIds.size} 张 · 新卡 ${newIds.size} 张 · 学习日志")
         Spacer(Modifier.height(14.dp))
+        if (onPlans != null) {
+            val plans by state.game.plans.collectAsState()
+            if (plans.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onPlans),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("长期闯关", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Caption("${plans.size} 个计划")
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                }
+            }
+        }
         val now = System.currentTimeMillis()
         val due = dueIds.size
         val sugs = remember(sugTick, v, real) { state.suggestions.summary().filter { s ->
