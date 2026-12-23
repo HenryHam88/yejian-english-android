@@ -60,6 +60,9 @@ fun DashedPickCard(icon: ImageVector, label: String, modifier: Modifier = Modifi
 @Composable
 fun ImportScreen(state: AppState, initialTarget: String, onCancel: () -> Unit, initialMode: ImportMode = ImportMode.PASTE, initialUrl: String = "", onDone: (String) -> Unit) {
     val c = LocalYejian.current
+    var route by rememberSaveable {mutableStateOf(if(initialMode==ImportMode.PASTE && initialUrl.isBlank())"选择" else "普通")}
+    if(route=="选择"){AgentEntrySheet(onCancel){route=it};return}
+    if(route=="对话"){AgentScreen(state,initialTarget,onCancel,onDone);return}
     val saveScope = rememberCoroutineScope()
     var smart by rememberSaveable {mutableStateOf(initialMode==ImportMode.PASTE && initialUrl.isBlank())}
     var saving by remember { mutableStateOf(false) }

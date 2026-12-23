@@ -85,6 +85,7 @@ class Review26Screens {
             settle(180)
         }
         rule.onNodeWithText("导入第一篇").performScrollTo().performClick()
+            rule.onNodeWithText("普通导入").performClick()
         smartIdle(s)
         rule.onNodeWithText("更多设置").performScrollTo().performClick()
         rule.onNodeWithText("使用旧版导入").performScrollTo().performClick()
@@ -298,6 +299,7 @@ class Review26Screens {
         navigation { AppRoot(s) }
         repeat(2) { i ->
             rule.onNodeWithText("导入第一篇").performScrollTo().performClick()
+            rule.onNodeWithText("普通导入").performClick()
             smartIdle(s)
             rule.onNodeWithText("粘贴文字").assertExists()
             if (i == 0) systemBack() else rule.onNodeWithContentDescription("取消导入").performClick()
@@ -1134,6 +1136,57 @@ data: [DONE]
         settle()
         rule.onNodeWithText("开始第 51 关").assertExists()
     }
+    private fun agentIdle(s:AppState){
+        val start=System.currentTimeMillis()
+        do {
+            shadowOf(Looper.getMainLooper()).idleFor(40,java.util.concurrent.TimeUnit.MILLISECONDS)
+            Thread.sleep(20)
+            if(System.currentTimeMillis()-start>30000)fail(s.sessions.busy.value)
+        }while(s.sessions.busy.value.isNotEmpty())
+        settle(180)
+        assertEquals("",s.sessions.alert.value)
+    }
+    @Test fun agentCreateReadReopenUndo(){
+        val s=state()
+        render(true){ImportScreen(s,"default",{}){}}
+        rule.onNodeWithText("AI 对话导入").performClick()
+        settle()
+        rule.onNodeWithText("想整理什么资料？").assertExists()
+        save("review26-agent.png")
+        val w=s.sessions
+        smartIdle(s)
+        rule.runOnIdle {
+            s.organizer.testChat={q->if("paragraphs" in q)"""{"paragraphs":["Time is a valuable resource."]}""" else
+                """{"summary":"发现一篇文章","suggestedSpace":"阅读练习","articles":[{"number":1,"title":"Time","group":"June","body":[2,3],"other":{"标题":[1],"题目":[4]}}]}"""}
+            w.grant(w.current.value.grant.copy(destination="",create=true))
+            w.paste("Time\nTime is a\nvaluable resource.\n1. What is valuable?")
+        }
+        rule.onNodeWithText("发送").performClick()
+        rule.onNodeWithText("确认发送").performScrollTo().performClick()
+        agentIdle(s)
+        assertTrue(s.articles.value.isEmpty())
+        rule.onNodeWithText("查看整理结果 · 1 篇").performClick()
+        settle()
+        save("review26-agent-result.png")
+        rule.onNodeWithText("核对入库 · 1 篇").performClick()
+        rule.onNodeWithText("确认写入书架").performScrollTo().performClick()
+        agentIdle(s)
+        val a=s.articles.value.single()
+        assertEquals("Time",a.title)
+        assertEquals("阅读练习",s.spaces.value.single {it.id==a.spaceId}.name)
+        assertEquals("June",a.sourceInfo!!.group)
+        assertEquals("1. What is valuable?",a.sourceInfo!!.attachments["题目"])
+        val restored=state()
+        assertEquals(a,restored.articles.value.single())
+        val id=w.current.value.id
+        rule.runOnIdle {restored.sessions.switch(id)}
+        agentIdle(restored)
+        val op=restored.sessions.current.value.receipts.single().id
+        rule.runOnIdle {restored.sessions.undo(op)}
+        agentIdle(restored)
+        assertTrue(restored.articles.value.isEmpty())
+        assertEquals(a.id,restored.trash.value.single().id)
+    }
     private fun smartIdle(s:AppState){
         val start=System.currentTimeMillis()
         do {
@@ -1146,6 +1199,7 @@ data: [DONE]
     @Test fun smartUiPasteCorrectSaveRestartUndo(){
         val s=state()
         render(true){ ImportScreen(s,"default",{}){} }
+        rule.onNodeWithText("普通导入").performClick()
         rule.onNodeWithText("导入学习资料").assertExists()
         smartIdle(s)
         save("review26-smart-home.png")

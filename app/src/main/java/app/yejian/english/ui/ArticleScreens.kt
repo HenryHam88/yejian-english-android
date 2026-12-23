@@ -341,7 +341,7 @@ fun TranslateBar(state: AppState, article: Article) {
     val k = state.translationKey(article); val tr = trAll[k]; val busy = busyAll[k]; val n = article.current.paragraphs.size
     val sb = senseAll[k]
     val doneCount = tr?.count { !it.isNullOrBlank() } ?: 0
-    val cacheStatus = remember(k, sb, wv, av) { state.senseCacheStatus(article) }
+    val cacheStatus = if (sb?.running == true) 0 to 0 else remember(k, wv, av) { state.senseCacheStatus(article) }
     var hint by remember { mutableStateOf(false) }
     val conc = remember(av) { state.aiBook.concurrencyFor(app.yejian.english.ai.config.AiUse.TEXT) }
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp).shadow(if (c.isDark) 1.dp else 4.dp, RoundedCornerShape(26.dp), ambientColor = c.clay.copy(alpha = 0.16f), spotColor = c.clay.copy(alpha = 0.2f)).clip(RoundedCornerShape(26.dp)).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), RoundedCornerShape(26.dp)).padding(16.dp)) {

@@ -1,0 +1,360 @@
+package app.yejian.english.ui
+
+import android.net.Uri
+import androidx.activity.compose.*
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import app.yejian.english.*
+import app.yejian.english.ai.*
+import app.yejian.english.domain.importer.*
+import app.yejian.english.ui.theme.LocalYejian
+import java.io.File
+
+@Composable internal fun AgentEntrySheet(close:()->Unit,pick:(String)->Unit){
+    BackHandler {close()}
+    val c=LocalYejian.current
+    Surface(Modifier.fillMaxSize(),color=c.bg,contentColor=c.text){
+        Box(Modifier.fillMaxSize().systemBarsPadding().padding(20.dp),contentAlignment=Alignment.BottomCenter){
+            Column(verticalArrangement=Arrangement.spacedBy(14.dp)){
+                Text("导入文章",style=MaterialTheme.typography.headlineMedium)
+                YCard(emphasized=true){
+                    Text("发资料，说说你想怎么整理。",style=MaterialTheme.typography.titleMedium)
+                    Caption("可一次导入多份试卷、图片和答案，也可以整理书架。")
+                    Spacer(Modifier.height(14.dp))
+                    PrimaryButton("AI 对话导入",Modifier.fillMaxWidth()){pick("对话")}
+                }
+                SecondaryButton("普通导入",Modifier.fillMaxWidth()){pick("普通")}
+                TextButton(close,Modifier.fillMaxWidth()){Text("取消")}
+            }
+        }
+    }
+}
+
+@Composable private fun AgentScroll(content:@Composable ColumnScope.()->Unit){
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom=24.dp),
+        verticalArrangement=Arrangement.spacedBy(10.dp),content=content)
+}
+
+@Composable internal fun AgentScreen(s:AppState,target:String,close:()->Unit,open:(String)->Unit){
+    val w=s.sessions
+    val d by w.current.collectAsState()
+    val busy by w.busy.collectAsState()
+    val alert by w.alert.collectAsState()
+    val rooms by s.spaces.collectAsState()
+    val articles by s.articles.collectAsState()
+    val ctx=LocalContext.current
+    val c=LocalYejian.current
+    val idle=busy.isBlank()
+    val g=d.grant
+    val dest=rooms.find {it.id==g.destination}?.name?:if(g.destination.isBlank())"新空间" else "目标失效"
+    val plan=d.plan
+    var tab by rememberSaveable(d.id){mutableStateOf("")}
+    var item by rememberSaveable {mutableStateOf("")}
+    var input by remember {mutableStateOf("")}
+    var photo by rememberSaveable {mutableStateOf("")}
+    var retry by remember {mutableStateOf(false)}
+    val documents=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){if(it.isNotEmpty())w.attach(it)}
+    val tree=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){if(it!=null)w.attach(listOf(it),true)}
+    val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){if(it)w.attach(listOf(Uri.parse(photo)))}
+    LaunchedEffect(Unit){w.start(target)}
+    fun back(){when(tab){""->close();"核对文章","确认写入"->tab="整理结果";"校对"->tab="资料";else->tab=""}}
+    BackHandler {back()}
+    Surface(Modifier.fillMaxSize(),color=c.bg,contentColor=c.text){
+        Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal=16.dp)){
+            Row(verticalAlignment=Alignment.CenterVertically){
+                TextButton({back()}){Text("返回")}
+                Text(tab.ifEmpty {"AI 对话导入"},Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                if(tab==""){
+                    TextButton({w.refresh();tab="历史"}){Text("历史")}
+                    TextButton({tab="设置"}){Text("设置")}
+                }
+            }
+            if(alert.isNotEmpty())TextButton({w.alert.value=""}){Text(alert,color=c.danger)}
+            if(!idle){
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Text(busy,Modifier.weight(1f))
+                    if(busy !in listOf("写入中","撤销中","切换中"))TextButton({w.pause()}){Text("暂停")}
+                }
+            }
+            when(tab){
+                ""->{
+                    SmartStrip {
+                        YChip("存入 · $dest",true){tab="权限与空间"}
+                        YChip(g.mode,false){tab="权限与空间"}
+                        if(d.pages.isNotEmpty())YChip(""+d.pages.size+" 页",false){tab="资料"}
+                        if(g.readable.isNotEmpty())YChip("书架 "+g.readable.size,false){tab="书架"}
+                    }
+                    val list=rememberLazyListState()
+                    LaunchedEffect(d.turns.size){if(d.turns.isNotEmpty() && !list.isScrollInProgress)list.scrollToItem(d.turns.lastIndex)}
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=16.dp)){
+                        if(d.turns.isEmpty())item{
+                            Spacer(Modifier.height(34.dp))
+                            Text("想整理什么资料？",style=MaterialTheme.typography.headlineSmall)
+                            Caption("点左下角添加资料，或选书架里的文章。")
+                            Spacer(Modifier.height(20.dp))
+                            listOf("按套卷分篇，保留英文原标题，题解单放","把选中的文章按主题分组").forEach {q->
+                                TextButton({w.edit(d.copy(draft=q))}){Text(q)}
+                            }
+                        }
+                        items(d.turns){t->
+                            YCard(emphasized=t.user){
+                                Caption(if(t.user)"你" else "页间")
+                                SelectionContainer {Text(t.text)}
+                            }
+                        }
+                        items(d.receipts.reversed()){r->
+                            YCard {
+                                Text("已保存 "+r.ids.size+" 篇")
+                                r.ids.forEach {id->articles.find {it.id==id}?.let {a->TextButton({open(id)}){Text("阅读 · "+a.title)}}}
+                                if(r.note.isBlank())TextButton({item=r.id;tab="撤销入库"}){Text("撤销本批次")}
+                                else Caption(r.note)
+                            }
+                        }
+                    }
+                    if(idle && d.pending.isNotBlank())TextButton({retry=true;tab="发送确认"}){Text("继续上次任务")}
+                    if(plan!=null && idle)PrimaryButton("查看整理结果 · "+plan.rows.size+" 篇",Modifier.fillMaxWidth()){tab="整理结果"}
+                    if(d.focus.isNotEmpty())TextButton({w.edit(d.copy(focus=""))}){Text("只改选中篇 · 取消")}
+                    OutlinedTextField(d.draft,{w.edit(d.copy(draft=it))},Modifier.fillMaxWidth(),enabled=idle,
+                        placeholder={Text("告诉我怎么整理…")},maxLines=4,colors=yFieldColors())
+                    Row(verticalAlignment=Alignment.CenterVertically){
+                        TextButton({tab="添加资料"},enabled=idle){Text("＋ 添加")}
+                        TextButton({tab="设置"},enabled=idle){Text(d.effort.ifBlank {"默认思考"})}
+                        Spacer(Modifier.weight(1f))
+                        TextButton({retry=false;tab="发送确认"},enabled=idle){Text("发送")}
+                    }
+                }
+                "添加资料"->AgentScroll{
+                    listOf("拍照","相册","文档","文件夹","粘贴文字","网页链接","书架","资料").forEach {option->
+                        SecondaryButton(option,Modifier.fillMaxWidth()){
+                            tab=""
+                            runCatching {
+                                when(option){
+                                    "文档"->documents.launch(arrayOf("*/*"))
+                                    "相册"->documents.launch(arrayOf("image/*"))
+                                    "文件夹"->tree.launch(null)
+                                    "拍照"->{
+                                        val dir=File(ctx.cacheDir,"smart-camera").apply {mkdirs()}
+                                        val uri=androidx.core.content.FileProvider.getUriForFile(ctx,ctx.packageName+".smartcamera",File.createTempFile("page",".jpg",dir))
+                                        photo=uri.toString();camera.launch(uri)
+                                    }
+                                    else->{input="";tab=option}
+                                }
+                            }.onFailure {w.alert.value="无法打开，请检查系统应用和权限"}
+                        }
+                    }
+                    Caption("支持 PDF、DOCX、TXT、Markdown 和图片。文件夹会读取子目录。")
+                }
+                "粘贴文字","网页链接"->AgentScroll{
+                    SmartInput(input,tab,12){input=it}
+                    PrimaryButton(if(tab=="网页链接")"访问并读取网页" else "添加到对话",enabled=input.isNotBlank()){
+                        if(tab=="网页链接")w.web(input) else w.paste(input)
+                        input="";tab=""
+                    }
+                }
+                "书架"->SmartLibrary(articles){w.grant(g.copy(readable=it));tab=""}
+                "资料"->LazyColumn {
+                    item{
+                        Caption("按当前顺序处理 · 排除页不会发送")
+                        TextButton({w.edit(d.copy(pages=d.pages.map {if(it.text.isNotBlank())it.copy(selected=false) else it}))}){Text("有文字的页改用文字层")}
+                    }
+                    itemsIndexed(d.pages,key={_,p->p.id}){i,p->
+                        YCard {
+                            Text(p.source)
+                            Caption(if(p.pending)"待识别" else p.raw.take(100))
+                            SmartStrip {
+                                TextButton({item=p.id;input=p.raw;tab="校对"}){Text("校对")}
+                                TextButton({w.edit(d.copy(pages=d.pages.toMutableList().apply {set(i,p.copy(exclude=!p.exclude))}))}){Text(if(p.exclude)"恢复" else "排除")}
+                                if(i>0)TextButton({w.edit(d.copy(pages=d.pages.toMutableList().apply {add(i-1,removeAt(i))}))}){Text("上移")}
+                                TextButton({w.edit(d.copy(pages=d.pages-p))}){Text("移除")}
+                            }
+                        }
+                    }
+                }
+                "校对"->AgentScroll{
+                    val p=d.pages.firstOrNull {it.id==item}
+                    if(p!=null){
+                        Text(p.source);Caption(p.warning)
+                        SmartInput(input,"页面文字",16){input=it}
+                        PrimaryButton("采用文字",enabled=input.isNotBlank()){
+                            w.edit(d.copy(pages=d.pages.map {if(it.id==item)p.copy(text=input,selected=false) else it}));back()
+                        }
+                        if(p.image || p.name.endsWith(".pdf",true))TextButton({
+                            w.edit(d.copy(pages=d.pages.map {if(it.id==item)p.copy(selected=true,result=null) else it}));back()
+                        }){Text("下次重新识别此页")}
+                    }
+                }
+                "发送确认"->AgentScroll{
+                    val label=w.services()
+                    Text(if(retry)d.pending else d.draft.ifBlank {"按原文整理，题解单放"})
+                    Caption("目标 · $dest · "+g.mode)
+                    if(d.focus.isBlank()){
+                        Text("读取 "+d.pages.count {!it.exclude}+" 页，OCR 待识别 "+d.pages.count {it.pending}+" 页")
+                        Text("将发送所选 "+g.readable.size+" 篇已有文章的标题和正文")
+                    }else Text("只发送选中篇、原文和附属信息")
+                    Caption("包含本会话历次要求。服务可能计费，中断后重试可能重复计费。")
+                    Caption("OCR / 整理 / 复核\n"+label)
+                    if(g.mode=="限自动")Text("无风险新增将直接存入 $dest")
+                    PrimaryButton("确认发送",Modifier.fillMaxWidth(),enabled=g.cloud && idle){
+                        w.send(if(retry)d.pending else d.draft,true,label,retry);tab=""
+                    }
+                    if(d.focus.isBlank())SecondaryButton("仅本地分篇与归类",Modifier.fillMaxWidth()){
+                        w.send(if(retry)d.pending else d.draft,false,label,retry);tab=""
+                    }
+                    Caption("本地模式使用文字层，不会执行自然语言指令。")
+                }
+
+                "权限与空间"->AgentScroll{
+                    SmartChoices(listOf("只读","确认","限自动","自定义"),g.mode){
+                        w.grant(g.copy(mode=it,create=false,update=false,rename=false,until=0))
+                    }
+                    Caption(when(g.mode){
+                        "只读"->"只生成草稿，禁止入库"
+                        "限自动"->"仅限指定空间新增无风险文章，其他操作需确认"
+                        else->"保存前逐批确认，已有文章仅可调整标题、分组和归属"
+                    })
+                    SmartToggle("允许发送给配置的模型",g.cloud){w.grant(g.copy(cloud=it))}
+                    if(g.mode in listOf("确认","自定义")){
+                        SmartToggle("允许新建空间",g.create){w.grant(g.copy(create=it,destination=if(it)"" else "default"))}
+                        SmartToggle("允许移动和更新所选文章",g.update){w.grant(g.copy(update=it))}
+                        if(g.destination.isNotEmpty())SmartToggle("允许改名当前目标空间",g.rename){w.grant(g.copy(rename=it))}
+                    }
+                    if(g.mode=="自定义" || g.mode=="限自动"){
+                        Caption("每批篇数上限")
+                        SmartChoices(listOf("1","5","20","100"),g.limit.toString()){w.grant(g.copy(limit=it.toInt()))}
+                        TextButton({w.grant(g.copy(until=if(g.until==0L)System.currentTimeMillis()+900000L else 0))}){Text(if(g.until==0L)"改为仅授权 15 分钟" else "已限时 · 取消时限")}
+                    }
+                    Text("存入 · $dest")
+                    rooms.forEach {r->TextButton({w.grant(g.copy(destination=r.id,create=false,rename=false))}){Text(r.name+" · "+r.id.take(8))}}
+                    TextButton({tab="书架"}){Text("选择可读取的文章 · "+g.readable.size)}
+                    if(g.readable.isNotEmpty())TextButton({w.grant(g.copy(readable=emptySet()))}){Text("取消书架授权")}
+                    if(g.create || g.rename){
+                        SmartInput(if(g.create)plan?.newSpace.orEmpty() else plan?.renameTo.orEmpty(),if(g.create)"新建空间名称" else "改名为"){w.destination(it)}
+                    }
+                    PrimaryButton("完成",Modifier.fillMaxWidth()){back()}
+                }
+                "设置"->AgentScroll{
+                    SmartToggle("新附件优先使用 OCR",d.ocr){w.edit(d.copy(ocr=it))}
+                    Caption(s.organizer.ocrLabel()+" · 在应用设置中更换 OCR 服务")
+                    val models=s.aiBook.providers.flatMap {p->p.models.map {p.id+"|"+it}}
+                    Text("整理模型")
+                    SmartChoices(listOf("跟随设置")+models,d.model.ifBlank {"跟随设置"}){w.edit(d.copy(model=if(it=="跟随设置")"" else it,effort=""))}
+                    val levels=runCatching {s.organizer.model(d.model).target.let {t->chatLevels(t.kind,t.model).map {it.id}}}.getOrDefault(emptyList())
+                    Text("思考程度")
+                    SmartChoices(listOf("默认")+levels,d.effort.ifBlank {"默认"}){w.edit(d.copy(effort=if(it=="默认")"" else it))}
+                    if(levels.isEmpty())Caption("当前模型没有可用档位，只发送默认参数")
+                    SmartToggle("增加一次 AI 复核",d.review){w.edit(d.copy(review=it))}
+                    if(d.review)SmartChoices(listOf("跟随设置")+models,d.reviewer.ifBlank {"跟随设置"}){w.edit(d.copy(reviewer=if(it=="跟随设置")"" else it))}
+                    Caption("文本请求 "+d.calls+" 次 · 输入输出约 "+d.chars+" 字符 · OCR "+d.scans+" 页次。实际费用以服务商为准。")
+                    TextButton({tab="权限与空间"}){Text("权限与空间")}
+                    TextButton({tab="资料"}){Text("查看资料")}
+                    TextButton({tab="清理附件"}){Text("清理附件与请求缓存")}
+                    TextButton({tab="删除会话"}){Text("删除本次对话")}
+                }
+                "清理附件","删除会话","撤销入库"->AgentScroll{
+                    Text(if(tab=="撤销入库")"新增文章移到回收站，已有文章恢复原分组与标题。已学习或变动的内容会跳过，新建空间保留。" else "本地删除不可恢复。已存入书架的文章不受影响。")
+                    PrimaryButton("确认"+tab){
+                        when(tab){"清理附件"->w.clearCache();"删除会话"->w.switch(delete=true);else->w.undo(item)}
+                        tab=""
+                    }
+                }
+                "历史"->{
+                    val rows by w.history.collectAsState()
+                    var query by remember {mutableStateOf("")}
+                    SmartInput(query,"查找对话"){query=it}
+                    SmartStrip{
+                        TextButton({w.switch();tab=""},enabled=idle){Text("新对话")}
+                        TextButton({w.edit(d.copy(pinned=!d.pinned));tab=""}){Text(if(d.pinned)"取消置顶" else "置顶当前")}
+                        TextButton({input=d.name;tab="会话名称"}){Text("重命名")}
+                    }
+                    LazyColumn {items(rows.filter {it.name.contains(query,true)}){r->
+                        TextButton({if(d.id!=r.id)w.switch(r.id);tab=""},enabled=idle){
+                            Text((if(r.pinned)"★ " else "")+r.name+" · "+r.bytes/1024+" KB")
+                        }
+                    }}
+                }
+                "会话名称"->AgentScroll{
+                    SmartInput(input,"会话名称"){input=it}
+                    PrimaryButton("确定",enabled=input.isNotBlank()){w.edit(d.copy(name=input.take(60)));tab=""}
+                }
+                "整理结果"->if(plan!=null){
+                    SmartStrip{
+                        TextButton({tab="权限与空间"}){Text("存入 · $dest")}
+                        if(d.past.isNotEmpty())TextButton({w.edit(d.copy(plan=d.past.last(),past=d.past.dropLast(1),future=d.future+plan))}){Text("撤销")}
+                        if(d.future.isNotEmpty())TextButton({w.edit(d.copy(plan=d.future.last(),future=d.future.dropLast(1),past=d.past+plan))}){Text("重做")}
+                    }
+                    LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                        items(plan.rows,key={it.key}){r->
+                            YCard {
+                                SmartToggle(r.title,r.include){yes->w.edit(d.revise(plan.copy(rows=plan.rows.map {if(it.key==r.key)r.copy(include=yes) else it})))}
+                                Caption(r.group+" · "+r.topic+" · "+r.sources.take(2).joinToString())
+                                Text(r.paragraphs.firstOrNull().orEmpty().take(160),fontFamily=FontFamily.Serif)
+                                if(r.issues.isNotEmpty())Caption(if(r.verified)"已人工核对" else r.issues.joinToString(" · "))
+                                SmartStrip {
+                                    TextButton({item=r.key;tab="核对文章"}){Text("查看全文")}
+                                    if(!r.locked && r.existing.isBlank())TextButton({w.edit(d.copy(focus=r.key));tab=""}){Text("只改这篇")}
+                                    TextButton({w.edit(d.revise(plan.copy(rows=plan.rows.map {if(it.key==r.key)r.copy(locked=!r.locked) else it})))}){Text(if(r.locked)"解锁" else "锁定")}
+                                }
+                            }
+                        }
+                        items(d.excluded.keys.toList()){reason->
+                            var show by remember {mutableStateOf(false)}
+                            TextButton({show=!show}){Text("排除 · $reason")}
+                            if(show)SelectionContainer {Text(d.excluded.getValue(reason))}
+                        }
+                    }
+                    PrimaryButton("核对入库 · "+plan.chosen.size+" 篇",Modifier.fillMaxWidth(),enabled=g.mode!="只读"){tab="确认写入"}
+                }
+                "核对文章"->plan?.rows?.find {it.key==item}?.let {r->
+                    var title by remember(r.key){mutableStateOf(r.title)}
+                    var group by remember(r.key){mutableStateOf(r.group)}
+                    var body by remember(r.key){mutableStateOf(r.paragraphs.joinToString("\n"))}
+                    var verified by remember(r.key){mutableStateOf(r.verified)}
+                    AgentScroll{
+                        SmartInput(title,"标题"){title=it}
+                        SmartInput(group,"分组"){group=it}
+                        Caption(r.sources.joinToString())
+                        if(r.existing.isEmpty())SmartInput(body,"正文 · 每段一行",14){body=it;verified=false}
+                        else Text(body,fontFamily=FontFamily.Serif)
+                        r.extras.forEach {(label,value)->Text(label,style=MaterialTheme.typography.titleLarge);Text(value)}
+                        Text("原文对照",style=MaterialTheme.typography.titleLarge)
+                        SelectionContainer {Text(r.original,fontFamily=FontFamily.Serif)}
+                        val changed=body!=r.paragraphs.joinToString("\n")
+                        val issues=if(changed)(r.issues+AgentDocument.verify(r.original,body)+"手动修改正文").distinct() else r.issues
+                        if(issues.isNotEmpty()){
+                            Text(issues.joinToString("\n"),color=c.danger)
+                            SmartToggle("我已核对这些差异",verified){verified=it}
+                        }
+                        PrimaryButton("更新草稿",enabled=title.isNotBlank() && body.isNotBlank()){
+                            val row=r.copy(title=title,group=group,paragraphs=body.lines().filter {it.isNotBlank()},verified=verified,issues=issues)
+                            w.edit(d.revise(plan.copy(rows=plan.rows.map {if(it.key==item)row else it})));back()
+                        }
+                    }
+                }
+                "确认写入"->if(plan!=null)AgentScroll{
+                    Text("目标 · $dest · "+g.destination.take(8))
+                    if(plan.newSpace.isNotBlank())Text("新建空间 · "+plan.newSpace)
+                    if(plan.renameTo.isNotBlank())Text("空间改名为 "+plan.renameTo)
+                    plan.chosen.forEach {r->
+                        if(r.existing.isNotBlank())Caption("更新 "+r.sources.joinToString()+" →")
+                        Text(r.title+" · "+r.group)
+                    }
+                    val error=runCatching {plan.checkAccess(g,false)}.exceptionOrNull()
+                    if(error!=null)Text(error.message.orEmpty(),color=c.danger)
+                    PrimaryButton("确认写入书架",Modifier.fillMaxWidth(),enabled=error==null && idle){w.commit();tab=""}
+                }
+            }
+        }
+    }
+}

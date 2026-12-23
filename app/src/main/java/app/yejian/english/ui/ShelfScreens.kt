@@ -307,7 +307,8 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
                     if (inBin) Caption("可随时恢复。保留满 30 天后提示清理，不自动删除。")
                     if (!inBin && !selecting) Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton({ compact = !compact }) { Text(if (compact) "卡片视图" else "紧凑视图") }
-                        TextButton({ bulk = true }) { Text("批量导入") }
+                        TextButton({ onImport(target) }) { Text("批量导入") }
+                        TextButton({ bulk = true }) { Text("旧版") }
                         Spacer(Modifier.weight(1f))
                         HelpButton(state)
                     }
