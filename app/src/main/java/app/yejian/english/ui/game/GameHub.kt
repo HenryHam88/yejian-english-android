@@ -159,18 +159,20 @@ fun GameHub(state: AppState) {
                 }
             }
         }
-        SecondaryButton("长期闯关 · 我的计划",Modifier.fillMaxWidth()){ state.game.go(GameScreen.Plans()) }
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.sageSoft)
+            .clickable { state.game.go(GameScreen.Plans()) }) {
+            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_coast),
+                null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                alignment = Alignment.CenterEnd, alpha = if (c.isDark) .15f else .85f)
+            Text("长期闯关 · 我的计划", Modifier.fillMaxWidth(.7f).padding(horizontal=18.dp, vertical=36.dp),
+                color=c.text, style=MaterialTheme.typography.titleLarge)
+        }
         Spacer(Modifier.height(12.dp))
         val latest = lists.firstOrNull()
-        // 词单闯关 hero：深鼠尾草绿大卡 + 关卡路径（全部真实数据；关数多时以当前关为中心开 10 关窗口）
         val heroShape = RoundedCornerShape(28.dp)
         Box(Modifier.fillMaxWidth()
-            .shadow(8.dp, heroShape, ambientColor = c.hero.copy(alpha = 0.28f), spotColor = c.hero.copy(alpha = 0.34f))
-            .clip(heroShape)
-            .background(Brush.linearGradient(listOf(c.hero, c.hero, c.sage.copy(alpha = 0.85f))))
+            .clip(heroShape).background(c.hero)
             .clickable { if (lists.isEmpty()) state.game.go(GameScreen.Picker("list")) else if (lists.size == 1) state.game.go(GameScreen.Map(lists[0].id)) else state.game.go(GameScreen.Lists) }) {
-            Box(Modifier.align(Alignment.TopEnd).offset(x = 56.dp, y = (-64).dp).size(176.dp).clip(CircleShape).background(c.onHero.copy(alpha = 0.07f)))
-            Box(Modifier.align(Alignment.TopEnd).offset(x = 18.dp, y = (-30).dp).size(104.dp).clip(CircleShape).background(c.gold.copy(alpha = 0.12f)))
             Column(Modifier.fillMaxWidth().padding(22.dp)) {
                 Text("词单闯关", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold), color = c.onHero)
                 Spacer(Modifier.height(8.dp))
@@ -789,7 +791,7 @@ internal fun LevelNode(i:Int, wordCount:Int, p:ListProgress, cur:Int,
     val stars = p.stars[i] ?: 0
     val isCur = i == cur
     val node = 58.dp; val rowH = 104.dp
-    val lineColor = if (stars > 0) c.gold.copy(alpha = 0.7f) else c.line
+    val lineColor = c.text2.copy(alpha = .78f)
     BoxWithConstraints(Modifier.fillMaxWidth().height(rowH)) {
         val wPx = constraints.maxWidth.toFloat()
         Canvas(Modifier.fillMaxSize()) {
@@ -798,23 +800,27 @@ internal fun LevelNode(i:Int, wordCount:Int, p:ListProgress, cur:Int,
                 fun cx(b: Float) = (b + 1f) / 2f * (wPx - n) + n / 2f
                 val x0 = cx(BIAS[(position - 1) % 4]); val x1 = cx(BIAS[position % 4])
                 val y0 = -h + n + 25.dp.toPx(); val y1 = 0f
-                drawLine(lineColor, Offset(x0, y0), Offset(x1, y1), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 6.dp.toPx())))
+                val route = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(x0, y0)
+                    cubicTo(x0, (y0+y1)/2, x1, (y0+y1)/2, x1, y1)
+                }
+                drawPath(route, lineColor, style = androidx.compose.ui.graphics.drawscope.Stroke(
+                    width = 1.5.dp.toPx(), cap = StrokeCap.Round,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx()))))
             }
         }
         Column(Modifier.align(androidx.compose.ui.BiasAlignment(BIAS[position % 4], -1f)), horizontalAlignment = Alignment.CenterHorizontally) {
             val shape = CircleShape
             Box(Modifier.size(node)
-                .shadow(if (isCur) 7.dp else 4.dp, shape, ambientColor = c.brown.copy(alpha = 0.2f), spotColor = c.brown.copy(alpha = 0.24f))
-                .clip(shape).background(if (isCur) c.hero else if (stars > 0) c.goldSoft else c.track)
-                .border(if (isCur) 3.dp else 1.5.dp, if (isCur) c.sageSoft else if (stars > 0) c.gold.copy(alpha = 0.7f) else c.line, shape)
+                .clip(shape).background(if (isCur) c.primary else if (unlocked) c.bg else c.track)
+                .border(1.5.dp, if (isCur) c.primary else if (unlocked) c.text else c.line, shape)
                 .then(if (unlocked) Modifier.clickable(onClick = onClick) else Modifier), contentAlignment = Alignment.Center) {
                 if (!unlocked) Icon(Icons.Default.Lock, "未解锁", tint = c.text2, modifier = Modifier.size(20.dp))
-                else Text((i + 1).toString(), fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = if(i>=999) 16.sp else 20.sp, color = if (isCur) c.onHero else c.text)
+                else Text((i + 1).toString(), fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = if(i>=999) 16.sp else 20.sp, color = if (isCur) c.onPrimary else c.text)
             }
             Spacer(Modifier.height(3.dp))
             Text(if (stars > 0) "★".repeat(stars) + "☆".repeat(3 - stars) else if (isCur) "当前" else if (unlocked) "☆☆☆" else if(showLockedNumber) "第 ${i+1} 关" else "$wordCount 词",
-                color = if (stars > 0) c.gold else c.text2, fontSize = 12.sp, maxLines = 1)
+                color = if (stars > 0) c.text else c.text2, fontSize = 12.sp, maxLines = 1)
         }
     }
 }

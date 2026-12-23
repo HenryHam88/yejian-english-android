@@ -102,10 +102,12 @@ private fun BankBadge(bank: WordBank) {
 
 /** 词库分组卡行：徽章 + 名称 + 副行 + 右箭头。 */
 @Composable
-private fun BankRow(bank: WordBank, subtitle: String, onClick: () -> Unit) {
+private fun BankRow(index: Int, bank: WordBank, subtitle: String, onClick: () -> Unit) {
     val c = LocalYejian.current
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        BankBadge(bank); Spacer(Modifier.width(14.dp))
+        Text((index+1).toString().padStart(2, '0'), fontFamily = FontFamily.Serif, fontSize = 24.sp,
+            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = c.primary)
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(listOf("CET-4 ", "CET-6 ", "TEM-4 ", "TEM-8 ", "IELTS ").fold(bank.name) { n, pre -> n.removePrefix(pre) }, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 17.sp), color = c.text)
             Spacer(Modifier.height(2.dp))
@@ -232,20 +234,28 @@ fun BanksScreen(state: AppState) {
             SpaceFilterPill(state); Spacer(Modifier.width(8.dp))
             FilledTonalButton({ importing = true }, Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(Radii.pill), colors = ButtonDefaults.filledTonalButtonColors(containerColor = c.hero, contentColor = c.onHero)) { Text("导入词表", fontWeight = FontWeight.SemiBold) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val selSp by state.selectedSpace.collectAsState(); val arts by state.articles.collectAsState()
-            val scoped = remember(selSp, arts, cardsVer) { app.yejian.english.domain.space.SpaceScope.cardsIn(state.book.cards.values.filter { !it.isDemo }, app.yejian.english.domain.space.SpaceScope.articleIds(arts, selSp)) }
-            StatTile(fmtCount(scoped.size), if (selSp == app.yejian.english.domain.space.ALL_SPACES) "我的卡片" else "本空间卡片", Modifier.weight(1f)) { history = true }
-            StatTile(fmtCount(state.banks.banks.values.sumOf { it.entries.size }), "词库词条", Modifier.weight(1f))
-            StatTile(fmtCount(state.banks.banks.size), "词库", Modifier.weight(1f))
+        val selSp by state.selectedSpace.collectAsState()
+        val arts by state.articles.collectAsState()
+        val scope = remember(selSp, arts) { app.yejian.english.domain.space.SpaceScope.articleIds(arts, selSp) }
+        val scoped = remember(scope, cardsVer) {
+            app.yejian.english.domain.space.SpaceScope.cardsIn(state.book.cards.values.filter { !it.isDemo }, scope)
         }
-        Text(buildAnnotatedString {
-            append("入库  "); withStyle(SpanStyle(color = c.clay)) { append("≠") }; append("  制卡  ")
-            withStyle(SpanStyle(color = c.clay)) { append("≠") }; append("  掌握")
-        }, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif, letterSpacing = 2.sp), color = c.text2,
-            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp))
-        ReviewEntry(state)
-        TextButton({ history = true }) { Text("查我的卡片、义项和原句") }
+        val today = reviewNow(state)
+        val due = remember(scope, cardsVer, today) { state.dueQueue(scope, today).size }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(c.sageSoft).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(fmtCount(due), style = MaterialTheme.typography.displaySmall.copy(
+                    fontSize = 46.sp, lineHeight = 54.sp, fontFamily = FontFamily.Serif,
+                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic), color = c.primary)
+                Text("张待复习", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(8.dp))
+                ReviewEntry(state)
+            }
+            PaperArt(app.yejian.english.R.drawable.paper_cards, Modifier.fillMaxWidth(.37f).aspectRatio(1f), small = true)
+        }
+        TextButton({ history = true }) { Text("我的卡片 ${fmtCount(scoped.size)} 张 · 查看义项与原句") }
+        Caption("${fmtCount(state.banks.banks.size)} 个词库 · ${fmtCount(state.banks.banks.values.sumOf { it.entries.size })} 词条 · 入库不等于掌握")
         OutlinedTextField(bq, { bq = it }, Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 56.dp),
             placeholder = { Text("检索词库名称") }, singleLine = true, shape = RoundedCornerShape(28.dp), colors = bankFieldColors(),
             leadingIcon = { Icon(Icons.Default.Search, null, tint = c.text2, modifier = Modifier.size(22.dp)) })
@@ -254,13 +264,13 @@ fun BanksScreen(state: AppState) {
             val exam = state.banks.banks.values.filter { it.status != BankStatus.PERSONAL && match(it) }
             if (exam.isEmpty()) Caption("没有匹配的词库", Modifier.padding(18.dp))
             exam.forEachIndexed { i, b -> if (i > 0) GroupDivider()
-                BankRow(b, fmtCount(b.entries.size) + " 词 · " + (if (b.status == BankStatus.BUNDLED) "已内置" else b.status.zh) + " · " + b.source) { open = b.id } }
+                BankRow(i, b, fmtCount(b.entries.size) + " 词 · " + (if (b.status == BankStatus.BUNDLED) "已内置" else b.status.zh) + " · " + b.source) { open = b.id } }
         }
         val personal = state.banks.banks.values.filter { it.status == BankStatus.PERSONAL && match(it) }
         SettingsGroup("自建词库") {
             if (personal.isEmpty()) SettingsRow("还没有自建词库", "支持粘贴 / TXT / CSV / TSV / xlsx / PDF / Word，导入前预览列映射与冲突", Icons.Default.Add, onClick = { importing = true })
             personal.forEachIndexed { i, b -> if (i > 0) GroupDivider()
-                BankRow(b, fmtCount(b.entries.size) + " 词 · " + b.status.zh + if (b.source.isNotBlank()) " · " + b.source else "") { open = b.id } }
+                BankRow(i, b, fmtCount(b.entries.size) + " 词 · " + b.status.zh + if (b.source.isNotBlank()) " · " + b.source else "") { open = b.id } }
         }
         Spacer(Modifier.height(32.dp))
     }
@@ -281,7 +291,9 @@ fun BankDetail(state: AppState, bank: WordBank, tick: Int, onBack: () -> Unit) {
     androidx.activity.compose.BackHandler(onBack = onBack)
     BackToBanks(onBack)
     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        BankBadge(bank); Spacer(Modifier.width(14.dp))
+        Text((index+1).toString().padStart(2, '0'), fontFamily = FontFamily.Serif, fontSize = 24.sp,
+            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic, color = c.primary)
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(bank.name, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 28.sp, fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.semantics { heading() })
             Caption("${bank.status.zh} · 来源：${bank.source} · 版本 ${bank.version}")

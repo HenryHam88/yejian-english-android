@@ -10,28 +10,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/**
- * 页间新视觉（v1.0.23）：暖米白纸面 + 奶油卡片 + 深鼠尾草绿 + 陶土/金点缀。
- * 深色为暖炭色（非纯黑）。所有界面只引用这里的 token，不再写死黑白。
- *
- * 旧字段语义保持不变（bg/bgAlt/surface/text/text2/line/primary/onPrimary/selection/warn/track/raised/danger），
- * 新增 hero/gold/clay/sage 等供 hero 卡、进度、徽章与图标底使用。
- */
+/** 纸面、墨色、蓝色交互。沿用旧字段名以兼容阅读、复习和游戏。 */
 data class YejianColors(
     val bg: Color, val bgAlt: Color, val surface: Color, val text: Color, val text2: Color, val line: Color,
     val primary: Color, val onPrimary: Color, val selection: Color, val warn: Color,
     /** 分段控件/胶囊的暖米轨道、浮起层、危险操作色。 */
     val track: Color = Color(0xFFE9E0CF), val raised: Color = Color(0xFFFFFDF8), val danger: Color = Color(0xFFB23A2E),
-    /** 深鼠尾草绿 hero 面与上面的文字。 */
+    /** 主操作 面与上面的文字。 */
     val hero: Color = Color(0xFF2E4238), val onHero: Color = Color(0xFFFBF6EA), val heroMuted: Color = Color(0xFFC9D2C4),
     /** 金（进度/星星/已过关卡）与陶土（点缀/书封）。 */
     val gold: Color = Color(0xFFC9A24B), val clay: Color = Color(0xFFB97A56),
-    /** 鼠尾草中绿（开关/进度/次级强调）。 */
+    /** 强调色（开关/进度/次级强调）。 */
     val sage: Color = Color(0xFF5F7A68),
     val isDark: Boolean = false,
 ) {
-    // 莫兰迪浅底/实色组按深浅派生（不进主构造器，避免 Color 值类参数过多时编译器截断后段参数）
-    val sageSoft: Color get() = if (isDark) Color(0xFF39473C) else Color(0xFFDCE5D8)
+    // 浅底/实色组按深浅派生（不进主构造器，避免 Color 值类参数过多时编译器截断后段参数）
+    val sageSoft: Color get() = if (isDark) Color(0xFF203D5A) else Color(0xFFE3F1FF)
     val claySoft: Color get() = if (isDark) Color(0xFF4C3B2E) else Color(0xFFF0DFCF)
     val goldSoft: Color get() = if (isDark) Color(0xFF4E4330) else Color(0xFFF3E7C8)
     val plumSoft: Color get() = if (isDark) Color(0xFF443B4C) else Color(0xFFE4DCE8)
@@ -43,22 +37,22 @@ data class YejianColors(
 }
 
 val LightYejian = YejianColors(
-    bg = Color(0xFFEDE6DA), bgAlt = Color(0xFFE6DCC9), surface = Color(0xFFFBF8F1),
-    text = Color(0xFF22261F), text2 = Color(0xFF6E6759), line = Color(0xFFDDD2BE),
-    primary = Color(0xFF2E4238), onPrimary = Color(0xFFFBF6EA), selection = Color(0xFFE9DDBE),
-    warn = Color(0xFFB4553A), track = Color(0xFFE9E0CF), raised = Color(0xFFFFFDF8), danger = Color(0xFFB23A2E),
-    hero = Color(0xFF2E4238), onHero = Color(0xFFFBF6EA), heroMuted = Color(0xFFC9D2C4),
-    gold = Color(0xFFC9A24B), clay = Color(0xFFB97A56), sage = Color(0xFF5F7A68),
+    bg = Color(0xFFFFFBF7), bgAlt = Color(0xFFF7F4EF), surface = Color(0xFFFFFFFF),
+    text = Color(0xFF191918), text2 = Color(0xFF61615F), line = Color(0xFFE1DFDA),
+    primary = Color(0xFF095ABB), onPrimary = Color(0xFFFFFFFF), selection = Color(0xFFDCEEFF),
+    warn = Color(0xFFA24422), track = Color(0xFFF3F0EB), raised = Color(0xFFFFFFFF), danger = Color(0xFFB1232B),
+    hero = Color(0xFF17181B), onHero = Color(0xFFFFFFFF), heroMuted = Color(0xFFD5DCE5),
+    gold = Color(0xFF966314), clay = Color(0xFF82543B), sage = Color(0xFF185FA9),
     isDark = false,
 )
 
 val DarkYejian = YejianColors(
-    bg = Color(0xFF211D18), bgAlt = Color(0xFF2A251F), surface = Color(0xFF322C24),
-    text = Color(0xFFF2EBDD), text2 = Color(0xFFBCAE99), line = Color(0xFF4A4236),
-    primary = Color(0xFFA9C6B4), onPrimary = Color(0xFF1E2B23), selection = Color(0xFF4A4030),
-    warn = Color(0xFFE09A7E), track = Color(0xFF3A342A), raised = Color(0xFF3D372C), danger = Color(0xFFF08A76),
-    hero = Color(0xFF2C4034), onHero = Color(0xFFFBF6EA), heroMuted = Color(0xFFB9C8B8),
-    gold = Color(0xFFD9B45F), clay = Color(0xFFCE9268), sage = Color(0xFF8FAE99),
+    bg = Color(0xFF15191F), bgAlt = Color(0xFF191F28), surface = Color(0xFF202731),
+    text = Color(0xFFF4F2EF), text2 = Color(0xFFB9C4D0), line = Color(0xFF38434F),
+    primary = Color(0xFF8BC6FF), onPrimary = Color(0xFF0D263C), selection = Color(0xFF233F60),
+    warn = Color(0xFFFFA88D), track = Color(0xFF282F39), raised = Color(0xFF2A3340), danger = Color(0xFFFF9494),
+    hero = Color(0xFFD8EAFF), onHero = Color(0xFF101923), heroMuted = Color(0xFF2C4259),
+    gold = Color(0xFFFFD584), clay = Color(0xFFF8B197), sage = Color(0xFF86BEFF),
     isDark = true,
 )
 
@@ -85,14 +79,14 @@ fun YejianTheme(dark: Boolean, content: @Composable () -> Unit) {
         surfaceContainer = c.surface, surfaceContainerHigh = c.raised, surfaceContainerHighest = c.raised,
         surfaceContainerLow = c.bgAlt, surfaceContainerLowest = c.surface,
         inverseSurface = c.hero, inverseOnSurface = c.onHero, inversePrimary = c.goldSoft,
-        scrim = Color(0xFF2A2118),
+        scrim = Color(0xFF101318),
     )
     val sans = FontFamily.SansSerif
     val typo = Typography(
-        displaySmall = TextStyle(fontFamily = sans, fontSize = 36.sp, lineHeight = 44.sp, fontWeight = FontWeight.Bold),
-        headlineLarge = TextStyle(fontFamily = sans, fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold),
-        headlineMedium = TextStyle(fontFamily = sans, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold),
-        headlineSmall = TextStyle(fontFamily = sans, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold),
+        displaySmall = TextStyle(fontFamily = sans, fontSize = 36.sp, lineHeight = 44.sp, fontWeight = FontWeight.SemiBold),
+        headlineLarge = TextStyle(fontFamily = sans, fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.SemiBold),
+        headlineMedium = TextStyle(fontFamily = sans, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold),
+        headlineSmall = TextStyle(fontFamily = sans, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold),
         titleLarge = TextStyle(fontFamily = sans, fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
         titleMedium = TextStyle(fontFamily = sans, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
         titleSmall = TextStyle(fontFamily = sans, fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),

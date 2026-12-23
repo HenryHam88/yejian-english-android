@@ -216,7 +216,7 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
                 val text = remember(pl, statuses, filter, c, mySel) { pl.annotated(statuses.getValue(p.id), filter, c, mySel) }
                 var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
                 val zh = if (showTr) tr?.getOrNull(pi) else null
-                Column(Modifier.padding(bottom = 14.dp).shadow(if (c.isDark) 1.dp else 4.dp, RoundedCornerShape(26.dp), ambientColor = c.clay.copy(alpha = 0.16f), spotColor = c.clay.copy(alpha = 0.2f)).clip(RoundedCornerShape(26.dp)).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), RoundedCornerShape(26.dp)).padding(horizontal = 20.dp, vertical = 18.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp)) {
                 Text(text, style = style, onTextLayout = { layout = it },
                     modifier = Modifier.semantics { contentDescription = pl.text }.pointerInput(pl) {
                         detectTapGestures { pos ->

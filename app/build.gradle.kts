@@ -16,17 +16,17 @@ android {
         manifestPlaceholders["yejianLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 36
-        versionCode = 34
-        versionName = "1.0.34"
+        versionCode = 35
+        versionName = "1.0.35"
     }
 
     val wordDrawPreview = providers.gradleProperty("wordDrawPreview").orNull == "true"
     buildTypes {
         if (providers.gradleProperty("levelReviewPreview").orNull == "true") {
             getByName("debug") {
-                applicationIdSuffix = ".agent34"
-                manifestPlaceholders["yejianLabel"] = "页间·AI 对话导入体验"
-                versionNameSuffix = "-import-preview"
+                applicationIdSuffix = ".paper35"
+                manifestPlaceholders["yejianLabel"] = "页间·纸页体验"
+                versionNameSuffix = "-paper-preview"
             }
         }
         if (wordDrawPreview) {

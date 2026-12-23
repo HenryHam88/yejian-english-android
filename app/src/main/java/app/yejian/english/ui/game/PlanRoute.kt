@@ -1,6 +1,11 @@
 package app.yejian.english.ui.game
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.rememberScrollState
@@ -97,7 +102,11 @@ internal class PlanRouteState {
             if(all)"已过 $passed / ${p.levels.size}" else "匹配 ${visible.size} 关")
     } else Caption("没有匹配的关卡，点「定位当前」清除筛选。")
     if(note.isNotEmpty()) Caption(note)
-    LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=scroll,contentPadding=PaddingValues(vertical=10.dp)){
+    Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(24.dp))) {
+        if (map) Image(painterResource(app.yejian.english.R.drawable.paper_coast), null,
+            Modifier.matchParentSize(), contentScale = ContentScale.FillBounds,
+            alpha = if (colors.isDark) .14f else .7f)
+        LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(vertical=10.dp)){
         itemsIndexed(visible,key={_,i->i}) { pos,i->
             val ok=p.rules.skip || p.progress.unlocked(i)
             val number=i+1
@@ -138,6 +147,7 @@ internal class PlanRouteState {
                 }
             }
         }
+    }
     }
     if(map && all){
         Row(Modifier.fillMaxWidth().padding(vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){

@@ -178,30 +178,28 @@ private fun AppRootContent(state: AppState) {
     val importInbox = { importTarget = app.yejian.english.domain.space.DEFAULT_SPACE_ID; importing = true }
     val settingsSub by state.settingsSubPage.collectAsState()
     val gameSub by state.game.subPage.collectAsState()
-    // 暖米白纸面底（固定渐变，滚动内容在其上）
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c.bg, c.bgAlt, c.bg)))) {
+    // 纸面背景
+    Box(Modifier.fillMaxSize().background(c.bg)) {
     Scaffold(containerColor = Color.Transparent, contentColor = c.text, bottomBar = {
         if (!(top == Top.SETTINGS && settingsSub) && !(top == Top.GAME && gameSub)) {
-            // 悬浮玻璃底栏：半透明奶油大圆角容器 + 选中项深绿胶囊（设计图同款）
+            // 悬浮底栏
             Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
                 val navShape = RoundedCornerShape(30.dp)
                 Row(Modifier.widthIn(max = 760.dp).fillMaxWidth()
-                    .shadow(10.dp, navShape, ambientColor = Color(0xFF8A7A5C).copy(alpha = 0.25f), spotColor = Color(0xFF8A7A5C).copy(alpha = 0.3f))
-                    .clip(navShape).background(c.surface.copy(alpha = if (c.isDark) 0.94f else 0.92f))
-                    .border(1.dp, c.line.copy(alpha = 0.7f), navShape).padding(6.dp),
+                    .clip(navShape).background(c.track).padding(4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Top.entries.forEach { t ->
-                        val icon = when (t) { Top.TODAY -> Icons.Default.Home; Top.ARTICLES -> Icons.AutoMirrored.Filled.List; Top.VOCAB -> Icons.Default.Star; Top.GAME -> Icons.Default.PlayArrow; Top.SETTINGS -> Icons.Default.Settings }
+                        val icon = when (t) { Top.TODAY -> app.yejian.english.R.drawable.paper_today; Top.ARTICLES -> app.yejian.english.R.drawable.paper_articles; Top.VOCAB -> app.yejian.english.R.drawable.paper_vocab; Top.GAME -> app.yejian.english.R.drawable.paper_game; Top.SETTINGS -> app.yejian.english.R.drawable.paper_settings }
                         val sel = top == t
                         Column(Modifier.weight(1f).heightIn(min = 56.dp).padding(vertical = 1.dp).clip(RoundedCornerShape(21.dp))
-                            .background(if (sel) c.hero else Color.Transparent)
+                            .background(if (sel) c.selection else Color.Transparent)
                             .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { top = t }
                             .semantics { role = Role.Tab; selected = sel },
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                            Icon(icon, null, tint = if (sel) c.onHero else c.text2, modifier = Modifier.size(24.dp))
+                            Icon(androidx.compose.ui.res.painterResource(icon), null, tint = if (sel) c.primary else c.text, modifier = Modifier.size(24.dp))
                             Spacer(Modifier.height(3.dp))
                             Text(t.zh, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium),
-                                color = if (sel) c.onHero else c.text2)
+                                color = if (sel) c.primary else c.text)
                         }
                     }
                 }

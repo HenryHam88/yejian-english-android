@@ -154,8 +154,10 @@ import java.io.File
                             }
                         }
                         itemsIndexed(d.turns){index,t->
-                            YCard(emphasized=t.user){
-                                Caption(if(t.user)"你" else "页间")
+                            Column(Modifier.fillMaxWidth().padding(start = if (t.user) 30.dp else 0.dp)
+                                .clip(RoundedCornerShape(24.dp)).background(if (t.user) c.track else c.bg)
+                                .padding(if (t.user) 16.dp else 4.dp)) {
+                                if (!t.user) Text("页间", style=MaterialTheme.typography.labelLarge, color=c.primary)
                                 SelectionContainer {AgentMessage(t.text)}
                                 if(t.user && idle)TextButton({item=index.toString();tab="从此处分支"}){Text("编辑并新建分支")}
                             }
@@ -185,7 +187,7 @@ import java.io.File
                     if(d.focus.isNotEmpty())TextButton({w.edit(d.copy(focus=""))}){Text("只改选中篇 · 取消")}
                     val queued by w.queued.collectAsState()
                     OutlinedTextField(if(idle)d.draft else queued,{if(idle)w.edit(d.copy(draft=it)) else w.queued.value=it},Modifier.fillMaxWidth(),enabled=idle || d.pending.isNotEmpty(),
-                        placeholder={Text("告诉我怎么整理…")},maxLines=4,colors=yFieldColors())
+                        shape=RoundedCornerShape(26.dp),placeholder={Text(if(plan==null)"告诉我怎么整理…" else "继续调整…")},maxLines=4,colors=yFieldColors())
                     Row(verticalAlignment=Alignment.CenterVertically){
                         TextButton({tab="添加资料"},enabled=idle){Text("＋ 添加")}
                         TextButton({tab="设置"},enabled=idle){Text(d.effort.ifBlank {"默认思考"})}
@@ -457,8 +459,12 @@ import java.io.File
                         if(d.future.isNotEmpty())TextButton({w.edit(d.copy(plan=d.future.last(),future=d.future.dropLast(1),past=d.past+plan))}){Text("重做")}
                     }
                     LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                        items(plan.rows,key={it.key}){r->
-                            YCard {
+                        itemsIndexed(plan.rows,key={_, row -> row.key}){position,r->
+                            Column(Modifier.fillMaxWidth().padding(vertical=6.dp)) {
+                                HorizontalDivider(color=c.line)
+                                Text((position+1).toString().padStart(2,'0'), color=c.primary,
+                                    style=MaterialTheme.typography.titleLarge.copy(fontFamily=androidx.compose.ui.text.font.FontFamily.Serif,
+                                        fontStyle=androidx.compose.ui.text.font.FontStyle.Italic))
                                 SmartToggle(r.title,r.include){yes->w.edit(d.revise(plan.copy(rows=plan.rows.map {if(it.key==r.key)r.copy(include=yes) else it})))}
                                 Caption(r.group+" · "+r.topic+" · "+r.sources.take(2).joinToString())
                                 Text(r.paragraphs.firstOrNull().orEmpty().take(160),fontFamily=FontFamily.Serif)

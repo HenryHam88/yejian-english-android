@@ -111,15 +111,19 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         Spacer(Modifier.height(18.dp))
         Row(verticalAlignment = Alignment.CenterVertically) { Text(dateLine(), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = c.text2, modifier = Modifier.weight(1f)); IconButton({ studyHistory = true }) { StudyClock() }; HelpButton(state); SpaceFilterPill(state) }
         Spacer(Modifier.height(10.dp))
-        Text(greeting(), style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, fontWeight = FontWeight.Bold), color = c.text, modifier = Modifier.semantics { heading() })
-        TextButton({ state.tasks.show=true }) {
-            val count=state.tasks.items.count { it.status=="进行中" || it.status=="等待确认" }
-            Text(if(count>0) "任务中心 · $count 项待处理" else "任务中心")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (real.isEmpty()) greeting() else "今天", Modifier.weight(1f).semantics { heading() },
+                style = MaterialTheme.typography.headlineLarge, color = c.text)
+            TextButton({ state.tasks.show = true }) {
+                val count = state.tasks.items.count { it.status=="进行中" || it.status=="等待确认" }
+                Text(if (count > 0) "任务中心 · $count 项待处理" else "任务中心")
+            }
         }
-        Text("把今天读完，就是实实在在的进步。", style = MaterialTheme.typography.bodyLarge, color = c.text2, modifier = Modifier.padding(top = 6.dp))
-        Spacer(Modifier.height(20.dp))
-        ReviewEntry(state,"到期 ${dueIds.size} 张 · 新卡 ${newIds.size} 张 · 学习日志")
         Spacer(Modifier.height(12.dp))
+        if (real.isEmpty()) {
+            ReviewEntry(state,"到期 ${dueIds.size} 张 · 新卡 ${newIds.size} 张 · 学习日志")
+            Spacer(Modifier.height(12.dp))
+        }
         if (real.isEmpty() && dueIds.isNotEmpty()) PrimaryButton("到期复习 · " + dueIds.size + " 张", Modifier.fillMaxWidth()) { reviewing = dueIds }
         if (real.isEmpty() && retry.isNotEmpty()) QuietButton("待改译文 · ${retry.size}") { openCorrection(false) }
         if (real.isEmpty() && practice.isNotEmpty()) QuietButton("待再练 · ${practice.size}") { openCorrection(true) }
@@ -144,37 +148,29 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         }
         val cont = real.firstOrNull { it.id == last && it.status != ReadingStatus.COMPLETED } ?: real.firstOrNull { it.status != ReadingStatus.COMPLETED } ?: real.first()
         val p = progress[cont.id] ?: 0f
-        val heroShape = RoundedCornerShape(28.dp)
-        Box(Modifier.fillMaxWidth().shadow(10.dp, heroShape).clip(heroShape).background(c.hero).clickable { state.openTab = 0; onOpen(cont.id) }) {
-            // 纯视觉装饰：右上半透明大圆（token alpha，无硬编码色）
-            Box(Modifier.align(Alignment.TopEnd).offset(x = 56.dp, y = (-72).dp).size(190.dp).clip(RoundedCornerShape(999.dp)).background(c.onHero.copy(alpha = 0.07f)))
-            Box(Modifier.align(Alignment.TopEnd).offset(x = 96.dp, y = (-96).dp).size(190.dp).clip(RoundedCornerShape(999.dp)).border(1.dp, c.onHero.copy(alpha = 0.10f), RoundedCornerShape(999.dp)))
-            Column(Modifier.fillMaxWidth().padding(22.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (cont.status == ReadingStatus.COMPLETED) "回顾已完成文章" else if (cont.lastOpenedAt == 0L) "开始阅读" else "继续上次", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = Color(0xFF2E4238),
-                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xFFF3E7C8)).padding(horizontal = 14.dp, vertical = 7.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text("已读 " + (p * 100).toInt() + "%", style = MaterialTheme.typography.bodyMedium, color = c.heroMuted)
-                }
-                Spacer(Modifier.height(18.dp))
-                Text(cont.title, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 29.sp, lineHeight = 36.sp), color = c.onHero, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(cont.current.segments.firstOrNull()?.text ?: "", style = MaterialTheme.typography.bodyLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, lineHeight = 25.sp), color = c.heroMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
-                Spacer(Modifier.height(20.dp)); ThinProgress(p, height = 5.dp, color = c.gold, trackColor = c.onHero.copy(alpha = 0.25f))
-                Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf(Triple("阅读", 0, Icons.AutoMirrored.Filled.List), Triple("闪卡", 1, Icons.Default.Star), Triple("翻译", 2, Icons.Default.Edit), Triple("练习", 3, Icons.Default.CheckCircle)).forEach { (l, t, icon) ->
-                        val sel = t == 0
-                        Column(Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(20.dp))
-                            .background(if (sel) Color(0xFFFBF6EA) else Color.Transparent)
-                            .border(1.dp, if (sel) Color.Transparent else c.onHero.copy(alpha = 0.28f), RoundedCornerShape(20.dp))
-                            .clickable { state.openTab = t; onOpen(cont.id) }.padding(vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                            Icon(icon, null, tint = if (sel) Color(0xFF2E4238) else c.onHero, modifier = Modifier.size(21.dp))
-                            Text(l, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = if (sel) Color(0xFF2E4238) else c.onHero, modifier = Modifier.padding(top = 5.dp))
-                        }
-                    }
-                }
+        Column(Modifier.fillMaxWidth().clickable { state.openTab = 0; onOpen(cont.id) }) {
+            Text(cont.title, style = MaterialTheme.typography.headlineMedium.copy(
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontWeight = FontWeight.Medium,
+                fontSize = 30.sp, lineHeight = 37.sp), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(14.dp))
+            PaperArt(coverFor(cont.title), Modifier.fillMaxWidth().aspectRatio(2.25f))
+            Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(when {
+                    cont.status == ReadingStatus.COMPLETED -> "回顾已完成文章"
+                    cont.lastOpenedAt == 0L -> "开始阅读"
+                    else -> "继续上次"
+                }, Modifier.weight(1f), color = c.primary, style = MaterialTheme.typography.titleMedium)
+                Caption("已读 " + (p * 100).toInt() + "%")
             }
         }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            listOf("阅读", "闪卡", "翻译", "练习").forEachIndexed { tab, label ->
+                TextButton({ state.openTab = tab; onOpen(cont.id) }, Modifier.weight(1f)) { Text(label) }
+            }
+        }
+        Hairline()
+        Spacer(Modifier.height(12.dp))
+        ReviewEntry(state,"到期 ${dueIds.size} 张 · 新卡 ${newIds.size} 张 · 学习日志")
         Spacer(Modifier.height(14.dp))
         val now = System.currentTimeMillis()
         val due = dueIds.size
@@ -250,4 +246,3 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit)
         Spacer(Modifier.height(32.dp))
     }
 }
-

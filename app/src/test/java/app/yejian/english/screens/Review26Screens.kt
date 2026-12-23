@@ -1,5 +1,6 @@
 package app.yejian.english.screens
 
+import androidx.compose.ui.graphics.luminance
 import android.app.Application
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -1558,5 +1559,19 @@ data: [DONE]
         assertEquals(a.current,loaded.article(a.id)!!.versions.first())
         assertEquals("Birds fly over large rivers.",loaded.resolveOccurrence(o))
         assertEquals(.5f,loaded.readProgress.value.getValue(a.id),.001f)
+    }
+
+    @Test fun paperCoversAndThemeContrast() {
+        assertEquals(app.yejian.english.R.drawable.paper_clock, app.yejian.english.ui.coverFor("WORK and time"))
+        assertEquals(app.yejian.english.R.drawable.paper_city, app.yejian.english.ui.coverFor("The Future of Cities"))
+        assertEquals(app.yejian.english.R.drawable.paper_kyoto, app.yejian.english.ui.coverFor("京都"))
+        for (c in listOf(app.yejian.english.ui.theme.LightYejian, app.yejian.english.ui.theme.DarkYejian)) {
+            for ((fg,bg) in listOf(c.text to c.bg, c.text2 to c.bg, c.primary to c.selection,
+                c.onPrimary to c.primary, c.onHero to c.hero, c.primary to c.bg)) {
+                val a = fg.luminance()
+                val b = bg.luminance()
+                check((maxOf(a,b)+.05f)/(minOf(a,b)+.05f) >= 4.5f)
+            }
+        }
     }
 }

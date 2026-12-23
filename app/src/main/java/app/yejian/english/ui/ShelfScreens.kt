@@ -76,7 +76,7 @@ fun ShelfHome(state: AppState, onImport: () -> Unit, onOpenSpace: (String) -> Un
                     Spacer(Modifier.weight(1f))
                     YButton("新建空间", kind = ButtonKind.SECONDARY, icon = Icons.Default.Add, compact = true) { creating = true }
                     Spacer(Modifier.width(8.dp))
-                    YButton("导入", kind = ButtonKind.PRIMARY, icon = Icons.Default.Add, compact = true, onClick = onImport)
+                    YButton("导入", kind = ButtonKind.GHOST, icon = Icons.Default.Add, compact = true, onClick = onImport)
                 }
                 toast?.let { Caption(it, Modifier.padding(top = 8.dp)) }
             }
@@ -269,13 +269,13 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
             } else {
                 if (manageSpaces == null) IconActionButton(Icons.AutoMirrored.Filled.ArrowBack, "返回书架", onClick = onBack)
                 Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 21.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 24.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(inSpace.size.toString() + " 篇" + if (mode == "全部") " · " + due + " 张待复习" else " · " + mode, style = MaterialTheme.typography.bodySmall, color = c.text2)
                 }
                 if (manageSpaces != null) GhostButton("空间", onClick = manageSpaces)
                 if (!inBin) GhostButton("批量", enabled = inSpace.isNotEmpty()) { selecting = true }
                 Spacer(Modifier.width(4.dp))
-                YButton("导入", kind = ButtonKind.PRIMARY, icon = Icons.Default.Add, compact = true) { onImport(target) }
+                YButton("导入", kind = ButtonKind.GHOST, icon = Icons.Default.Add, compact = true) { onImport(target) }
                 Spacer(Modifier.width(8.dp))
             }
         }
@@ -350,7 +350,7 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
                             TextButton({ state.recover(setOf(a.id)); toast = if (a.archived) "已恢复到归档" else "已恢复到原书架" }) { Text("恢复") }
                             TextButton({ clearing = a }) { Text("永久删除", color = c.danger) }
                         }
-                    } else ArticleShelfCard(state, a, snippet = snippets[a.id], compact = compact, showSpace = isAll, selecting = selecting, checked = checked,
+                    } else ArticleShelfCard(state, a, lead = a.id == shown.firstOrNull()?.id, snippet = snippets[a.id], compact = compact, showSpace = isAll, selecting = selecting, checked = checked,
                         onClick = { if (selecting) selected = if (checked) selected - a.id else selected + a.id else onOpen(a.id) },
                         onLongClick = { if (!selecting) { selecting = true; selected = setOf(a.id) } else selected = if (checked) selected - a.id else selected + a.id },
                         onMove = { moving = setOf(a.id) }, onDelete = { deletingIds = setOf(a.id) })
@@ -394,7 +394,7 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting: Boolean, checked: Boolean, compact: Boolean = false, snippet: String? = null, onClick: () -> Unit, onLongClick: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit) {
+fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting: Boolean, checked: Boolean, lead: Boolean = false, compact: Boolean = false, snippet: String? = null, onClick: () -> Unit, onLongClick: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit) {
     val c = LocalYejian.current
     val v by state.cardsVersion.collectAsState()
     var editing by remember { mutableStateOf(false) }
@@ -414,15 +414,18 @@ fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting:
     val cards = remember(v, a.id) { articleCardCount(state, a) }
     var menu by remember { mutableStateOf(false) }
     val now = System.currentTimeMillis()
-    Row(Modifier.fillMaxWidth().shadow(if (c.isDark) 2.dp else 5.dp, CardShape).clip(CardShape).background(if (checked) c.sageSoft else c.surface).border(1.dp, if (checked) c.sage else c.line.copy(alpha = 0.7f), CardShape)
+    val showCover = !selecting && !compact
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+        .background(if (checked) c.selection else c.bg)
         .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "多选")
-        .semantics { if (selecting) stateDescription = if (checked) "已选" else "未选" }
-        .padding(start = if (selecting) 6.dp else 18.dp, top = if (compact) 6.dp else 16.dp, bottom = if (compact) 6.dp else 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        .semantics { if (selecting) stateDescription = if (checked) "已选" else "未选" }) {
+        if (lead && showCover) PaperArt(coverFor(a.title), Modifier.fillMaxWidth().aspectRatio(2.45f))
+        Row(Modifier.fillMaxWidth().padding(vertical = if (compact) 6.dp else 12.dp), verticalAlignment = Alignment.CenterVertically) {
         if (selecting) Checkbox(checked, { onClick() }, colors = CheckboxDefaults.colors(checkedColor = c.hero, checkmarkColor = c.onHero, uncheckedColor = c.text2))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (a.isPinned) Pill("置顶", Tone.ACCENT)
-                Text((if (a.favorite) "★ " else "") + a.title, style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = if (compact) 16.sp else 18.sp, lineHeight = 24.sp), color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text((if (a.favorite) "★ " else "") + a.title, style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = if (compact) 16.sp else if (lead) 25.sp else 19.sp, lineHeight = if (lead && !compact) 31.sp else 24.sp), color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (!compact) Row(Modifier.padding(top = 9.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Pill(statusLabel(a.status), statusTone(a.status))
@@ -436,6 +439,7 @@ fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting:
             Text("已读 " + percent + "% · " + a.current.segments.size.toString() + " 句 · " + cards + " 张卡 · " + (if (a.lastOpenedAt > 0) "学习于 " + Shelf.relative(a.lastOpenedAt, now) else "导入于 " + Shelf.relative(a.createdAt, now)),
                 style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 8.dp))
         }
+        if (showCover && !lead) PaperArt(coverFor(a.title), Modifier.padding(start = 8.dp).width(72.dp).height(74.dp), small = true)
         if (!selecting) Box {
             IconActionButton(Icons.Default.MoreVert, "文章操作：" + a.title, tint = c.text2) { menu = true }
             DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
@@ -449,6 +453,8 @@ fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting:
                 DropdownMenuItem({ Text("删除", color = c.danger) }, { menu = false; onDelete() }, leadingIcon = { Icon(Icons.Default.Delete, null, tint = c.danger) })
             }
         }
+    }
+        Hairline()
     }
 }
 

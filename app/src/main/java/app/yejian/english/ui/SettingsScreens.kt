@@ -52,8 +52,8 @@ fun SubPage(title: String, onBack: () -> Unit, help: String? = null, content: @C
 fun NavRow(label: String, summary: String? = null, icon: ImageVector? = null, onClick: () -> Unit) {
     val c = LocalYejian.current
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) { IconBadge(icon, label); Spacer(Modifier.width(14.dp)) }
-        Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 16.5.sp), color = c.text, modifier = Modifier.weight(1f))
+        if (icon != null) { Icon(icon, null, tint = c.primary, modifier = Modifier.size(21.dp)); Spacer(Modifier.width(14.dp)) }
+        Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 16.sp), color = c.text, modifier = Modifier.weight(1f))
         if (summary != null) Text(summary, style = MaterialTheme.typography.bodyMedium, color = c.text2, maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
         Spacer(Modifier.width(4.dp))
