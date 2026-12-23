@@ -42,6 +42,13 @@ enum class Top(val zh: String) { TODAY("今天"), ARTICLES("文章"), VOCAB("词
 
 @Composable
 fun AppRoot(state: AppState) {
+    CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides LocalYejian.current.text) {
+        ThemedAppRoot(state)
+    }
+}
+
+@Composable
+private fun ThemedAppRoot(state: AppState) {
     val ready by state.loaded.collectAsState()
     val error by state.loadError.collectAsState()
     if (!ready) {
@@ -173,10 +180,10 @@ private fun AppRootContent(state: AppState) {
     val gameSub by state.game.subPage.collectAsState()
     // 暖米白纸面底（固定渐变，滚动内容在其上）
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c.bg, c.bgAlt, c.bg)))) {
-    Scaffold(containerColor = Color.Transparent, bottomBar = {
+    Scaffold(containerColor = Color.Transparent, contentColor = c.text, bottomBar = {
         if (!(top == Top.SETTINGS && settingsSub) && !(top == Top.GAME && gameSub)) {
             // 悬浮玻璃底栏：半透明奶油大圆角容器 + 选中项深绿胶囊（设计图同款）
-            Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 12.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
                 val navShape = RoundedCornerShape(30.dp)
                 Row(Modifier.widthIn(max = 760.dp).fillMaxWidth()
                     .shadow(10.dp, navShape, ambientColor = Color(0xFF8A7A5C).copy(alpha = 0.25f), spotColor = Color(0xFF8A7A5C).copy(alpha = 0.3f))
@@ -186,7 +193,7 @@ private fun AppRootContent(state: AppState) {
                     Top.entries.forEach { t ->
                         val icon = when (t) { Top.TODAY -> Icons.Default.Home; Top.ARTICLES -> Icons.AutoMirrored.Filled.List; Top.VOCAB -> Icons.Default.Star; Top.GAME -> Icons.Default.PlayArrow; Top.SETTINGS -> Icons.Default.Settings }
                         val sel = top == t
-                        Column(Modifier.weight(1f).height(64.dp).clip(RoundedCornerShape(24.dp))
+                        Column(Modifier.weight(1f).heightIn(min = 56.dp).padding(vertical = 1.dp).clip(RoundedCornerShape(21.dp))
                             .background(if (sel) c.hero else Color.Transparent)
                             .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { top = t }
                             .semantics { role = Role.Tab; selected = sel },

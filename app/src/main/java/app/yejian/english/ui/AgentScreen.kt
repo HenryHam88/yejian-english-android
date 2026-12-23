@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -76,12 +80,28 @@ import java.io.File
     val camera=rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()){if(it)w.attach(listOf(Uri.parse(photo)))}
     LaunchedEffect(Unit){w.start(target)}
     fun back(){when(tab){""->close();"核对文章","确认写入"->tab="整理结果";"校对"->tab="资料";else->tab=""}}
+    fun addSource(option:String){
+        tab=""
+        runCatching {
+            when(option){
+                "文档"->documents.launch(arrayOf("*/*"))
+                "相册"->documents.launch(arrayOf("image/*"))
+                "文件夹"->tree.launch(null)
+                "拍照"->{
+                    val dir=File(ctx.cacheDir,"smart-camera").apply {mkdirs()}
+                    val uri=androidx.core.content.FileProvider.getUriForFile(ctx,ctx.packageName+".smartcamera",File.createTempFile("page",".jpg",dir))
+                    photo=uri.toString();camera.launch(uri)
+                }
+                else->{input="";tab=option}
+            }
+        }.onFailure {w.alert.value="无法打开，请检查系统应用和权限"}
+    }
     BackHandler {back()}
     Surface(Modifier.fillMaxSize(),color=c.bg,contentColor=c.text){
         Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().padding(horizontal=16.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){
                 TextButton({back()}){Text("返回")}
-                Text(tab.ifEmpty {"AI 对话导入"},Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                Text(if(tab=="资料")"已添加的资料" else tab.ifEmpty {"AI 对话导入"},Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                 if(tab==""){
                     TextButton({w.refresh();tab="历史"}){Text("历史")}
                     TextButton({tab="设置"}){Text("设置")}
@@ -101,7 +121,7 @@ import java.io.File
                 ""->{
                     SmartStrip {
                         YChip("存入 · $dest",true){tab="权限与空间"}
-                        YChip(g.mode,false){tab="权限与空间"}
+                        YChip("权限 · "+if(g.mode=="确认")"保存前确认" else g.mode,false){tab="权限与空间"}
                         if(d.pages.isNotEmpty())YChip(""+d.pages.size+" 页",false){tab="资料"}
                         if(g.readable.isNotEmpty())YChip("书架 "+g.readable.size,false){tab="书架"}
                     }
@@ -109,10 +129,26 @@ import java.io.File
                     LaunchedEffect(d.turns.size){if(d.turns.isNotEmpty() && !list.isScrollInProgress && (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index?:d.turns.lastIndex)>=d.turns.lastIndex-2)list.scrollToItem(d.turns.lastIndex)}
                     LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=16.dp)){
                         if(d.turns.isEmpty())item{
-                            Spacer(Modifier.height(34.dp))
+                            Spacer(Modifier.height(18.dp))
                             Text("想整理什么资料？",style=MaterialTheme.typography.headlineSmall)
-                            Caption("点左下角添加资料，或选书架里的文章。")
-                            Spacer(Modifier.height(20.dp))
+                            Spacer(Modifier.height(6.dp))
+                            Caption("先选资料，再告诉我怎么整理。发送前可以核对。")
+                            Spacer(Modifier.height(18.dp))
+                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                listOf("拍照" to Icons.Default.CameraAlt,"相册" to Icons.Default.PhotoLibrary,
+                                    "文档" to Icons.Default.Description,"粘贴文字" to Icons.Default.ContentPaste).forEach {(name,icon)->
+                                    Column(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(c.surface)
+                                        .clickable(enabled=idle){addSource(name)}.padding(vertical=16.dp),
+                                        horizontalAlignment=Alignment.CenterHorizontally){
+                                        Icon(icon,null,tint=c.primary,modifier=Modifier.size(24.dp))
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(if(name=="粘贴文字")"粘贴" else name,style=MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                            }
+                            TextButton({addSource("书架")},enabled=idle){Text("从书架选择已有文章  ›")}
+                            Spacer(Modifier.height(18.dp))
+                            Caption("试试这样说")
                             listOf("按套卷分篇，保留英文原标题，题解单放","把选中的文章按主题分组").forEach {q->
                                 TextButton({w.edit(d.copy(draft=q))}){Text(q)}
                             }
@@ -141,6 +177,9 @@ import java.io.File
                             }
                         }
                     }
+                    if(idle && d.pendingPages().isNotEmpty())TextButton({tab="资料"}){
+                        Text("待整理 "+d.pendingPages().size+" 页 · 查看或移除")
+                    }
                     if(idle && d.pending.isNotBlank())TextButton({retry=true;tab="发送确认"}){Text("继续上次任务")}
                     if(plan!=null && idle)PrimaryButton("查看整理结果 · "+plan.rows.size+" 篇",Modifier.fillMaxWidth()){tab="整理结果"}
                     if(d.focus.isNotEmpty())TextButton({w.edit(d.copy(focus=""))}){Text("只改选中篇 · 取消")}
@@ -151,7 +190,9 @@ import java.io.File
                         TextButton({tab="添加资料"},enabled=idle){Text("＋ 添加")}
                         TextButton({tab="设置"},enabled=idle){Text(d.effort.ifBlank {"默认思考"})}
                         Spacer(Modifier.weight(1f))
-                        if(idle)TextButton({retry=false;tab="发送确认"}){Text("发送")}
+                        if(idle)YButton("发送",compact=true,enabled=d.draft.isNotBlank() || d.pages.isNotEmpty() || g.readable.isNotEmpty() || d.focus.isNotBlank()){
+                            retry=false;tab="发送确认"
+                        }
                         else TextButton({w.supplement()},enabled=queued.isNotBlank()){Text("暂停并补充")}
                     }
                 }
@@ -165,24 +206,14 @@ import java.io.File
                     }
                 }
                 "添加资料"->AgentScroll{
-                    listOf("拍照","相册","文档","文件夹","粘贴文字","网页链接","书架","资料").forEach {option->
-                        SecondaryButton(option,Modifier.fillMaxWidth()){
-                            tab=""
-                            runCatching {
-                                when(option){
-                                    "文档"->documents.launch(arrayOf("*/*"))
-                                    "相册"->documents.launch(arrayOf("image/*"))
-                                    "文件夹"->tree.launch(null)
-                                    "拍照"->{
-                                        val dir=File(ctx.cacheDir,"smart-camera").apply {mkdirs()}
-                                        val uri=androidx.core.content.FileProvider.getUriForFile(ctx,ctx.packageName+".smartcamera",File.createTempFile("page",".jpg",dir))
-                                        photo=uri.toString();camera.launch(uri)
-                                    }
-                                    else->{input="";tab=option}
-                                }
-                            }.onFailure {w.alert.value="无法打开，请检查系统应用和权限"}
+                    Caption("可分多次添加，重复的文件会跳过")
+                    listOf("拍照","相册","文档","文件夹","粘贴文字","网页链接").chunked(2).forEach {pair->
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                            pair.forEach {option->SecondaryButton(option,Modifier.weight(1f)){addSource(option)}}
                         }
                     }
+                    SecondaryButton("从书架选择已有文章",Modifier.fillMaxWidth()){addSource("书架")}
+                    if(d.pages.isNotEmpty())TextButton({tab="资料"}){Text("管理已添加的资料 · "+d.pages.size+" 页")}
                     Caption("支持 PDF、DOCX、TXT、Markdown 和图片。文件夹会读取子目录。")
                 }
                 "粘贴文字","网页链接"->AgentScroll{
@@ -400,7 +431,7 @@ import java.io.File
                     }
                     LazyColumn {items(rows.filter {it.name.contains(query,true)}){r->
                         TextButton({if(d.id!=r.id)w.switch(r.id);tab=""},enabled=idle){
-                            Text((if(r.pinned)"★ " else "")+r.name+" · "+r.bytes/1024+" KB")
+                            Text((if(r.pinned)"★ " else "")+r.name+" · "+if(r.bytes<1024)"不足 1 KB" else ""+r.bytes/1024+" KB")
                         }
                     }}
                 }

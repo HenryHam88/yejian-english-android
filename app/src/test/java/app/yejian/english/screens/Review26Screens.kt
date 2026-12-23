@@ -88,6 +88,7 @@ class Review26Screens {
                 androidx.compose.ui.semantics.SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Tab
             )).performClick()
             settle(180)
+            save("review26-main-"+listOf("今天","文章","词库","游戏","设置").indexOf(tab)+".png")
         }
         rule.onNodeWithText("导入第一篇").performScrollTo().performClick()
             rule.onNodeWithText("普通导入").performClick()
