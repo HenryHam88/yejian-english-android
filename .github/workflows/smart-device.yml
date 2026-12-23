@@ -1,7 +1,7 @@
 name: Smart APK install check
 on:
   push:
-    branches: [feature/yejian-1.0.34]
+    branches: [feature/yejian-1.0.35]
     paths: ['.github/workflows/smart-device.yml']
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 51284526597
+          run-id: 51292966405
           name: yejian-level-review-debug
           path: candidate
       - uses: actions/setup-java@v4
@@ -50,7 +50,7 @@ jobs:
           packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools emulator system-images;android-${{ matrix.api }};google_apis;x86_64'
       - name: Verify both original APKs
         run: |
-          echo "30ecdd6b82c23b658fea92888855039b962ec9d5537d2ea17092768e27cd6106  candidate/app-debug.apk" | sha256sum -c -
+          echo "b254c40b7623d00317adc419a40042b3d12f87086874ba27150f2b14685ca5a8  candidate/app-debug.apk" | sha256sum -c -
           for p in baseline candidate; do
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$p/app-debug.apk"
           done
@@ -75,7 +75,7 @@ jobs:
           mkdir -p evidence
           python3 - <<'PY'
           import subprocess as sp,time,xml.etree.ElementTree as ET,re,glob
-          pkg='app.yejian.english.agent34'
+          pkg='app.yejian.english.paper35'
           def adb(*args): return sp.check_output(['adb',*args]).decode().strip()
           def shell(*args): return adb('shell',*args)
           def shot(name):
@@ -111,7 +111,7 @@ jobs:
           adb('install','candidate/app-debug.apk')
           old='app.yejian.english.smartimport33'
           assert 'package:' in shell('pm','path',old)
-          assert 'versionCode=34' in shell('dumpsys','package',pkg)
+          assert 'versionCode=35' in shell('dumpsys','package',pkg)
           launch()
           find('导入第一篇',True)
           find('AI 对话导入',True)
@@ -219,6 +219,7 @@ jobs:
           find('外观主题')
           find('词库',True)
           find('导入词表')
+          find('张待复习')
           shot('banks')
           find('导入词表',True)
           find('← 返回词库')
@@ -236,6 +237,12 @@ jobs:
           find('文章',True)
           find('批量导入')
           shot('articles')
+          find('搜索与筛选',True)
+          find('紧凑视图',True)
+          find('卡片视图')
+          shot('filters')
+          find('收起筛选',True)
+          find('搜索与筛选')
           find('今天',True)
           find('任务中心',prefix=True)
           shot('today-dark')
