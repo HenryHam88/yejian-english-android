@@ -107,7 +107,10 @@ fun planIndices(text:String,count:Int):Set<Int>? {
 
         if(sameDay) {
             // Same calendar day repeat: keep today's scheduled next review day without skipping intervals.
-            val curDue=(dueDay ?: (today+1L)).coerceAtLeast(today+1L)
+            // Saves from v1.0.35 and earlier have no dueDay; keep the due day derived from the old record
+            // instead of shortening it to tomorrow.
+            val legacyDue=if(dueDay==null) effectiveDueDay(wasHard) else null
+            val curDue=(dueDay ?: legacyDue ?: (today+1L)).coerceAtLeast(today+1L)
             val nextTrouble=trouble && !(learned && !wasShort)
             return copy(
                 right=right+o.correct,wrong=wrong+o.wrong,streak=wins,recent=history,last=now,firstWin=start,

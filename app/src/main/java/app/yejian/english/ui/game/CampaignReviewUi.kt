@@ -321,6 +321,7 @@ internal fun CampaignResults(state: AppState, req: PlayRequest, r: GameResult, e
             exit()
             state.game.go(GameScreen.Plans(plan.id))
         }
+        else if (plan != null && meta.mode == "plan" && i in plan.levels.indices) restartPlanLevel(state, plan.id, i, req)
         else if (list == null) state.game.playing.value = req.copy(nonce = System.nanoTime(), resume = null)
         else if (next) enterLevel(state, list, i + 1)
         else startCampaignLevel(state, list, i)
@@ -396,3 +397,31 @@ internal fun CampaignResults(state: AppState, req: PlayRequest, r: GameResult, e
         PictureLayer(state, picture) { picture = null }
     }
 }
+
+/**
+ * 计划模式某一关未通关后「再练一遍」：和从关卡地图重新开始这一关一样，
+ * 按当天的复习规则重新计算本关的词（复习词不写进关卡）。暂停存档仍在时不重开。
+ */
+internal fun restartPlanLevel(state: AppState, planId: String, i: Int, req: PlayRequest) {
+    val p = state.game.plans.value[planId] ?: return
+    if (i !in p.levels.indices) return
+    if (state.game.planSessions.value[planId] != null) {
+        state.game.playing.value = null
+        state.game.go(GameScreen.Plans(planId))
+        return
+    }
+    val now = state.game.now()
+    val items = planLevelWords(p, i, now)
+    if (items.isEmpty()) return
+    state.game.savePlan(p.start(i, now))
+    state.game.playing.value = req.copy(
+        words = items,
+        meta = req.meta.copy(startedAt = now),
+        resume = null,
+        nonce = System.nanoTime(),
+    )
+}
+
+/** 与 PlanScreen 开局 launch() 相同的取词方式：p.keys(i, now) 去重后取词，并标出新词。 */
+internal fun planLevelWords(p: StudyPlan, i: Int, now: Long): List<GameWord> =
+    p.keys(i, now).distinct().mapNotNull { k -> p.words[k]?.w?.copy(isNew = p.stat(k).last == 0L) }
