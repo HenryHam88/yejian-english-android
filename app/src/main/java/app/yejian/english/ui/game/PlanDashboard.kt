@@ -29,14 +29,14 @@ private fun PlanDay.measured(value:String)=when {
     val due=remember(p,now){p.due(now)}
     val hard=remember(p){p.hardKeys()}
     val errors=remember(p){p.errorsToTrain()}
-    val rounds=p.stageCount()
-    val every=p.rules.every
-    val passed=p.clearedOrder().size
+    val stageWords=remember(p,now){p.stageWords(now)}
+    val stageDays=p.rules.effectiveStageDays()
+    val waitDays=remember(p,now){p.daysUntilNextStage(now)}
     val stage=when {
-        every<=0 -> "已关闭"
-        rounds>0 -> "待练 $rounds 轮"
-        passed==p.levels.size && passed>0 -> "暂无待练"
-        else -> "还差 ${every-passed%every} 关"
+        stageDays<=0 -> "已关闭"
+        stageWords.isNotEmpty() -> "已并入闯关 · ${stageWords.size} 词"
+        waitDays!=null -> "还差 $waitDays 天"
+        else -> "每 $stageDays 天自动加入"
     }
     var hint by remember(p,paused,due.size){mutableStateOf("")}
     fun sizeText(total:Int,limit:Int)=if(total>limit) "$total 词 · 本次 $limit" else "$total 词"
@@ -55,7 +55,7 @@ private fun PlanDay.measured(value:String)=when {
     }
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         tile("到期复习",sizeText(due.size,30)){
-            runWords(-1,due.take(30),"到期复习","暂时没有到期词。答错后可立即复习，首次答对后间隔 1 天。")
+            runWords(-1,due.take(30),"到期复习","暂时没有到期词。当天学过或拼错的词最早明天再复习，会自动加进闯关。")
         }
         tile("难词强化",sizeText(hard.size,50)){
             runWords(-1,p.practiceBatch(hard),"难词强化","可在全部单词里勾选并加入难词，或在计划设置中开启自动收集。")
@@ -66,10 +66,9 @@ private fun PlanDay.measured(value:String)=when {
             runWords(-1,p.practiceBatch(errors),"错词重练","本计划暂无答错且尚未掌握的词。")
         }
         tile("阶段复习",stage){
-            runWords(-2,p.stageWords(now),"阶段复习",when {
-                every<=0 -> "在计划设置中把阶段复习间隔调到 1 以上即可开启。"
-                passed==p.levels.size && passed>0 -> "当前没有待练阶段，可继续练习到期词。"
-                else -> "每首次通过 $every 关增加一轮，重打不重复计入。"
+            runWords(-2,stageWords,"阶段复习",when {
+                stageDays<=0 -> "在计划设置中把阶段复习周期调到 1 天以上即可开启。"
+                else -> "每 $stageDays 天会把这一周学过且到期或偏难的词自动加入闯关，难词优先。"
             })
         }
     }

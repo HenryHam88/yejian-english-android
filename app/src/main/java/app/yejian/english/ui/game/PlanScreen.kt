@@ -126,10 +126,13 @@ import kotlinx.coroutines.withContext
         }
         return
     }
-    val now by produceState(System.currentTimeMillis(),page,p) {
+    val clockTick by s.game.clockVersion.collectAsState()
+    LaunchedEffect(Unit) { s.game.syncTrustedTime() }
+    val now by produceState(s.game.now(),page,p,clockTick) {
         while(true){
-            value=System.currentTimeMillis()
-            kotlinx.coroutines.delay(60000L-value%60000L)
+            value=s.game.now()
+            val rem=60000L-(value%60000L).let { if(it<0) it+60000L else it }
+            kotlinx.coroutines.delay(rem.coerceIn(1000L,60000L))
         }
     }
     val today=planDay(now)
@@ -189,9 +192,10 @@ import kotlinx.coroutines.withContext
                 style = MaterialTheme.typography.bodyMedium, color = c.text2, modifier = Modifier.padding(bottom = 12.dp))
             PlanMap(
                 p, route,
+                now = now,
                 enter = { enter(it); route.inPreview = page == "关前预习" },
                 details = { route.inPreview = true; index = it; page = "关前预习" },
-                review = { launch(-2, p.stageWords(System.currentTimeMillis()), "阶段复习") },
+                review = { launch(-2, p.stageWords(now), "阶段复习") },
                 openHardWords = { page = "难词本" },
                 openDashboard = { page = "学习数据中心" }
             )
@@ -208,9 +212,10 @@ import kotlinx.coroutines.withContext
             "计划设置"->PlanSettings(p,{save(it);page="概览"},{s.game.dropPlan(p.id);home()})
             "难词本","全部单词","关前预习"->PlanWords(s,p,page,index,{launch(index,p.keys(index,now),"第 ${index+1} 关")},{keys->launch(-1,keys,"专项练习")})
             "关卡地图"->PlanMap(p,route,
+                now=now,
                 enter={enter(it);route.inPreview=page=="关前预习"},
                 details={route.inPreview=true;index=it;page="关前预习"},
-                review={launch(-2,p.stageWords(System.currentTimeMillis()),"阶段复习")})
+                review={launch(-2,p.stageWords(now),"阶段复习")})
             else->Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 val d=p.days[today] ?: PlanDay()
                 val passed=p.clearedOrder().size
@@ -267,7 +272,7 @@ internal val orders=listOf("由易到难","由难到易","原始序号","个人�
         NumberControl("每日新词目标",r.newGoal,1..500){r=r.copy(newGoal=it)}
         NumberControl("每关附加复习",r.reviews,0..30){r=r.copy(reviews=it)}
         NumberControl("每关附加难词",r.difficult,0..30){r=r.copy(difficult=it)}
-        NumberControl("每几关阶段复习（0 关闭）",r.every,0..30){r=r.copy(every=it)}
+        NumberControl("阶段复习周期（天，0 关闭）",r.effectiveStageDays(),0..30){r=r.copy(stageDays=it,every=it)}
         NumberControl("默认预生成关数",r.pictures,1..30){r=r.copy(pictures=it)}
         Caption("游戏速度与入关方式")
         PlanChoices(Difficulty.entries.map{it.title},r.speed.title){v->r=r.copy(speed=Difficulty.entries.first { it.title==v })}
@@ -276,7 +281,7 @@ internal val orders=listOf("由易到难","由难到易","原始序号","个人�
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(r.skip,{r=r.copy(skip=it)});Text("允许跳关")}
         Row(verticalAlignment=Alignment.CenterVertically){Checkbox(r.automatic,{r=r.copy(automatic=it)});Text("自动收集难词")}
         if(r.automatic){
-            Caption("满足任一条件或掌握后再次出错即收录。连续三次正确且跨天后自动降频，置顶词除外。")
+            Caption("满足任一条件或隔了较久又拼错即收录为难词。难词按 1、2、4 天短周期巩固，连续在不同日期拼对后回到普通间隔，置顶词除外。")
             NumberControl("累计错误",r.threshold,1..30){r=r.copy(threshold=it)}
             NumberControl("连续出错局数",r.consecutive,1..5){r=r.copy(consecutive=it)}
             NumberControl("近 5 局出错",r.recentLimit,1..5){r=r.copy(recentLimit=it)}
@@ -330,7 +335,7 @@ internal fun grade(state:AppState,w:GameWord,source:String)=gradeReason(state,w,
             "错误率"->hit.sortedByDescending { k->p.stat(k).let {it.wrong.toDouble()/(it.wrong+it.right).coerceAtLeast(1)} }
             "难度"->hit.sortedByDescending(p::personal)
             "近期易错"->hit.sortedByDescending { p.stat(it).recent.count { c->c=='x' } }
-            "到期"->hit.filter { p.stat(it).due(now) }
+            "到期"->hit.filter { p.stat(it).due(now,p.hard(it)) }
             "未掌握"->hit.filterNot { p.stat(it).mastered }
             else->hit
         }

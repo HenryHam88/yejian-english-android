@@ -18,8 +18,9 @@ class Review26Plans {
         assertFalse(b.hard("apple"))
         assertEquals(14,a.fresh())
         assertEquals(15,b.fresh())
-        assertEquals(1,a.due(100L).size)
-        assertTrue(b.due(100L).isEmpty())
+        assertTrue(a.due(100L).isEmpty())
+        assertEquals(1,a.due(100L+WordDraw.DAY_MS).size)
+        assertTrue(b.due(100L+WordDraw.DAY_MS).isEmpty())
         assertEquals(1,a.progress.failures[0])
         assertTrue(b.progress.failures.isEmpty())
         assertEquals(a,GameJson.json.decodeFromString(StudyPlan.serializer(),GameJson.json.encodeToString(StudyPlan.serializer(),a)))
@@ -111,9 +112,11 @@ class Review26Plans {
     @Test fun noWrongWordsOrReviewsCrossPlanBoundaries() {
         val a=base("A").record(0,miss,100L)
         val b=base("B")
-        assertTrue("apple" in a.keys(1,200L))
-        assertFalse("apple" in b.keys(1,200L))
-        assertEquals(1,a.window(0,3,200L).count { it.answer=="apple" })
-        assertEquals(a.current(),a.start(1,200L).current())
+        assertFalse("apple" in a.keys(1,200L))
+        val nextDay=100L+WordDraw.DAY_MS
+        assertTrue("apple" in a.keys(1,nextDay))
+        assertFalse("apple" in b.keys(1,nextDay))
+        assertEquals(1,a.window(0,3,nextDay).count { it.answer=="apple" })
+        assertEquals(a.current(),a.start(1,nextDay).current())
     }
 }

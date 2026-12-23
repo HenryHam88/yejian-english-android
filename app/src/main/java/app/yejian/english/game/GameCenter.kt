@@ -60,6 +60,7 @@ class GameCenter(
     private val io: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
     private val flushDelayMs: Long = 300,
     imageModel: (suspend () -> app.yejian.english.ai.ImageModel?)? = null,
+    val clock: TrustedClock = TrustedClock(),
 ) {
     /** 由 AppState 设置：补中文释义。 */
     @Volatile var meaningFiller: (List<app.yejian.english.domain.game.GameWord>) -> List<app.yejian.english.domain.game.GameWord> = { it }
@@ -138,6 +139,27 @@ class GameCenter(
 
     /** preload 完成后为 true（之前的改动会被存储里的数据覆盖，界面在这之前只读）。 */
     val loaded = MutableStateFlow(false)
+    val clockVersion = MutableStateFlow(0)
+    private var syncJob: Job? = null
+    fun now(): Long = clock.now().epochMs
+    fun clockReading(): ClockReading = clock.now()
+    fun syncTrustedTime(force: Boolean = false) {
+        if (clock.networkFetcher == null) return
+        if (syncJob?.isActive == true) return
+        if (!force && !clock.shouldSync()) return
+        syncJob = scope.launch(io) {
+            val netMs = clock.syncFromNetwork(force) ?: return@launch
+            write(TrustedClock.KV_KEY, TrustedClock.encode(clock.snapshot()))
+            reconcilePlansWithNetworkTime(netMs)
+            clockVersion.value++
+        }
+    }
+    fun reconcilePlansWithNetworkTime(realNowMs: Long) {
+        plans.value.values.forEach { p ->
+            val fixed = p.reconcileWithNetworkTime(realNowMs)
+            if (fixed != p) savePlan(fixed)
+        }
+    }
     val plans=MutableStateFlow<Map<String,StudyPlan>>(emptyMap())
     val planSessions=MutableStateFlow<Map<String,GameSnapshot>>(emptyMap())
     private val perList=mutableMapOf<String,SpellBook>()
@@ -179,7 +201,9 @@ class GameCenter(
         depictCache.clear(); depictCache.putAll(GameKv.decDepict(kv[GameKv.DEPICT]))
         loadDraws(kv)
         zhSaved.clear(); kv[ZH_KEY]?.let { s -> runCatching { kotlinx.serialization.json.Json.decodeFromString(kotlinx.serialization.builtins.MapSerializer(kotlinx.serialization.serializer<String>(), kotlinx.serialization.serializer<String>()), s) }.getOrNull()?.let { zhSaved.putAll(it) } }
+        clock.restore(TrustedClock.decode(kv[TrustedClock.KV_KEY]))
         loaded.value = true
+        syncTrustedTime()
     }
 
     // ———— 合并批写 ————
@@ -267,24 +291,26 @@ class GameCenter(
 
     // ———— 一局结束 ————
     /** 记结果：历史 + 每个词的拼写记录 + 闯关星星 / 最高分；清掉暂停存档。全部合并批写。 */
-    fun recordResult(meta: SessionMeta, r: GameResult, now: Long = System.currentTimeMillis()): HistoryEntry {
-        val h = HistoryEntry("h" + now.toString(36) + UUID.randomUUID().toString().take(4), now, meta.mode, meta.title, r.score, r.accuracy, r.durationMs, r.stars, r.cleared,
+    fun recordResult(meta: SessionMeta, r: GameResult, now: Long? = null): HistoryEntry {
+        val reading = if (now != null) ClockReading(now, trusted = true) else clock.now()
+        val ts = reading.epochMs
+        val h = HistoryEntry("h" + ts.toString(36) + UUID.randomUUID().toString().take(4), ts, meta.mode, meta.title, r.score, r.accuracy, r.durationMs, r.stars, r.cleared,
             r.correct, r.missed, r.wrongWords.map { it.word }, if (meta.mode == SessionMeta.MODE_CAMPAIGN) meta.levelIndex + 1 else r.level)
         history.value = (history.value + h).takeLast(GameKv.HISTORY_CAP); write(GameKv.HIST, GameKv.encHist(history.value))
         val pid=meta.listId
         val plan=plans.value[pid]
         if(plan!=null) {
-            savePlan(plan.record(if(meta.mode=="plan") meta.levelIndex else -1,r,now))
+            savePlan(plan.record(if(meta.mode=="plan") meta.levelIndex else -1,r,ts,trusted=reading.trusted))
             clearPlanSession(plan.id)
             return h
         }
         if(pid!=null && list(pid)!=null && r.perWord.isNotEmpty()) {
             val local=localSpell(pid)
             local.masterStreak=prefs.value.masterStreak
-            local.apply(r.perWord,now)
+            local.apply(r.perWord,ts)
             write("game:local:"+pid,local.encode())
         }
-        if (r.perWord.isNotEmpty()) { spell.apply(r.perWord, now); spellVersion.value++; write(GameKv.SPELL, spell.encode()) }
+        if (r.perWord.isNotEmpty()) { spell.apply(r.perWord, ts); spellVersion.value++; write(GameKv.SPELL, spell.encode()) }
         if (meta.mode == SessionMeta.MODE_CAMPAIGN && meta.listId != null) {
             val p = progressOf(meta.listId).record(meta.levelIndex, r); progress.value = progress.value + (meta.listId to p); write(GameKv.PROG + meta.listId, GameKv.encProg(p))
         }

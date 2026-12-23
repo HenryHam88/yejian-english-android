@@ -43,18 +43,15 @@ class Review26Dashboard {
         assertTrue(d.goalText(3).contains("400%"))
         assertEquals(120,d.fresh)
         assertEquals(120,p.calendar(noon)[1])
-        assertEquals(2,p.stageCount())
-        val a=p.stageWords(noon)
-        p=p.round(-2,noon+900000,a,false)
-        assertEquals(2,p.stageCount())
-        p=p.round(-2,noon+930000,a)
-        val b=p.stageWords(noon)
-        assertTrue(a.intersect(b.toSet()).isEmpty())
-        p=p.round(-2,noon+960000,b)
-        assertEquals(0,p.stageCount())
-        assertEquals(2,p.days.getValue(day).stages)
+        // 7-day stage review triggers after 7 days rather than same-day after 5 levels.
+        assertEquals(0,p.stageCount(noon))
+        val weekLater=noon+7*WordDraw.DAY_MS
+        assertEquals(1,p.stageCount(weekLater))
+        val a=p.stageWords(weekLater)
+        assertTrue(a.isNotEmpty())
+        p=p.round(-2,weekLater,a)
+        assertEquals(1,p.days.getValue(day+7).stages)
         assertEquals(12,p.current())
-        assertEquals(40,p.days.getValue(day).reviewed.size)
         assertEquals(p,PlanCodec.decode(PlanCodec.encode(p)))
     }
     @Test fun failureRetryFiveReplaysAndMidnight(){
@@ -114,19 +111,19 @@ class Review26Dashboard {
         p=p.round(-1,noon+1000,one)
         assertEquals(one.toSet(),p.days.getValue(day).reinforced)
         for(i in listOf(7,2,4,6,9,9)) p=p.round(i,noon+2000,p.levels[i])
-        assertEquals(1,p.stageCount())
+        val weekLater=noon+7*WordDraw.DAY_MS
+        assertEquals(1,p.stageCount(weekLater))
         assertEquals(5,p.clearedOrder().size)
         assertEquals(0,p.current())
-        assertEquals(0,p.copy(rules=p.rules.copy(every=0)).stageCount())
+        assertEquals(0,p.copy(rules=p.rules.copy(every=0)).stageCount(weekLater))
     }
-    @Test fun reviewsCoverAllFiveLessonsAndRotateLargeHardPools(){
+    @Test fun weeklyStagePrioritizesHardAndRotatesLargeHardPools(){
         var p=plan()
         repeat(5){p=p.round(it,noon,p.levels[it])}
-        val sample=p.stageWords(noon)
-        for(i in 0..4) assertEquals(4,p.levels[i].count { it in sample })
         val hardest=p.levels[4].last()
-        p=p.round(-1,noon+1,listOf(hardest),false)
-        assertEquals(hardest,p.stageWords(noon+1).first())
+        repeat(3){p=p.round(-1,noon+1+it,listOf(hardest),false)}
+        val weekLater=noon+7*WordDraw.DAY_MS
+        assertEquals(hardest,p.stageWords(weekLater).first())
         val pool=p.words.keys.take(120)
         p=p.copy(stats=pool.associateWith { PlanStat(pin=true) })
         val used=mutableSetOf<String>()
@@ -146,9 +143,9 @@ class Review26Dashboard {
             "word3" to PlanStat(last=noon,streak=2),
             "word4" to PlanStat(last=noon,streak=3),
             "word5" to PlanStat(pin=true)))
-        assertEquals(listOf("word1"),p.due(noon))
+        // Both word1 (missed yesterday) and word2 (1-day interval from yesterday) are due today by calendar day.
+        assertEquals(setOf("word1","word2"),p.due(noon).toSet())
         assertEquals(listOf(2,0,0,1,0,0,0),p.calendar(noon))
-        assertEquals(2,p.due(noon+3600000L).size)
     }
     @Test fun targetAndActualUseRemainingProgressAndRestDays(){
         var p=plan(180)
@@ -168,7 +165,7 @@ class Review26Dashboard {
         for(i in 6..9) p=p.round(i,noon,p.levels[i])
         assertEquals(10,p.days.getValue(day).passed)
         assertEquals(4,p.days.getValue(day).tracked)
-        assertEquals(1,p.stageCount())
-        assertEquals(10,p.nextStageEnd())
+        assertEquals(0,p.stageCount(noon))
+        assertEquals(1,p.stageCount(noon+7*WordDraw.DAY_MS))
     }
 }

@@ -737,7 +737,13 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     },
         app.yejian.english.ai.GameImageService(gameImageCache, { gameImageModel() }, viewModelScope),
         app.yejian.english.ai.DepictabilityChecker({ kotlinx.coroutines.withContext(app.yejian.english.ai.AiDispatch.io) { gameTextModel() } }),
-        imageModel = { gameImageModel() }).also { it.meaningFiller = { w -> fillGameMeanings(w) } }
+        imageModel = { gameImageModel() },
+        clock = app.yejian.english.domain.game.TrustedClock(
+            wallClock = { System.currentTimeMillis() },
+            elapsedClock = { android.os.SystemClock.elapsedRealtime() },
+            bootCountProvider = { runCatching { android.provider.Settings.Global.getInt(ctx.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1) }.getOrDefault(-1) },
+            networkFetcher = { app.yejian.english.domain.game.NetworkTimeFetcher.fetchEpochMs() },
+        )).also { it.meaningFiller = { w -> fillGameMeanings(w) } }
     /** 只看配置（不读密钥）：有没有选「生图」模型。 */
     fun gameImageConfigured(): Boolean = aiBook.resolved(app.yejian.english.ai.config.AiUse.IMAGE).let { it.providerId != null && it.model.isNotEmpty() }
     fun gameImageLabel(): String { val r = aiBook.resolved(app.yejian.english.ai.config.AiUse.IMAGE); return aiBook.providerById(r.providerId)?.labelOf(r.model) ?: r.model }

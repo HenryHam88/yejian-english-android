@@ -6,41 +6,84 @@ import java.time.LocalDate
 fun StudyPlan.clearedOrder():List<Int> = firstPassOrder.ifEmpty {
     progress.stars.filterValues { it>0 }.keys.sorted()
 }
-fun StudyPlan.stageCount():Int = if(rules.every<=0) 0 else
-    (clearedOrder().size/rules.every-lastStage/rules.every).coerceAtLeast(0)
-fun StudyPlan.nextStageEnd():Int? = if(stageCount()==0) null else (lastStage/rules.every+1)*rules.every
-fun StudyPlan.stageWords(now:Long):List<String> {
-    val end=nextStageEnd() ?: return emptyList()
-    val lessons=clearedOrder().subList(end-rules.every,end).map { levels[it] }
-    val priority=compareByDescending<String> { stat(it).due(now) }
-        .thenByDescending { hard(it) }.thenByDescending { stat(it).wrong }
-    // Interleave ties so a 20-word round covers all five standard lessons.
-    val ranked=lessons.map { it.sortedWith(priority) }
-    val group=linkedSetOf<String>()
-    for(slot in 0 until (ranked.maxOfOrNull { it.size } ?: 0))
-        for(lesson in ranked) lesson.getOrNull(slot)?.let { group.add(it) }
-    return group.sortedWith(priority).take(20)
+
+fun StudyPlan.stageAnchorDay():Long? {
+    if(lastStageDay!=null) return lastStageDay
+    val fromDays=days.keys.minOrNull()
+    val fromStats=stats.values.mapNotNull { it.effectiveLastDay() }.minOrNull()
+    return listOfNotNull(fromDays,fromStats).minOrNull()
 }
+
+fun StudyPlan.weeklyStageCandidates(today:Long):List<String> {
+    val period=rules.effectiveStageDays()
+    if(period<=0) return emptyList()
+    val anchor=stageAnchorDay() ?: return emptyList()
+    if(today-anchor<period.toLong()) return emptyList()
+    val windowStart=today-period.toLong()
+    val priority=compareByDescending<String> { hard(it) }
+        .thenByDescending { stat(it).dueOn(today,hard(it)) }
+        .thenByDescending { stat(it).wrong }
+        .thenBy { stat(it).effectiveDueDay(hard(it)) ?: Long.MAX_VALUE }
+        .thenBy { stat(it).last }
+    return stats.keys.filter { k->
+        if(k !in words) return@filter false
+        val a=stat(k)
+        val ld=a.effectiveLastDay() ?: return@filter false
+        if(ld<windowStart || ld>=today) return@filter false
+        a.dueOn(today,hard(k)) || hard(k) || (a.wrong>0 && !a.mastered) || personal(k)>=4
+    }.sortedWith(priority)
+}
+
+fun StudyPlan.activeStagePool(today:Long):List<String> {
+    if(rules.effectiveStageDays()<=0) return emptyList()
+    val priority=compareByDescending<String> { hard(it) }
+        .thenByDescending { stat(it).dueOn(today,hard(it)) }
+        .thenByDescending { stat(it).wrong }
+        .thenBy { stat(it).effectiveDueDay(hard(it)) ?: Long.MAX_VALUE }
+        .thenBy { stat(it).last }
+    val queued=stageQueue.filter { it in words && !stat(it).seenOn(today) }
+    val freshWeekly=weeklyStageCandidates(today)
+    return (queued+freshWeekly).distinct().sortedWith(priority)
+}
+
+fun StudyPlan.stageWords(now:Long):List<String> = activeStagePool(planDay(now)).take(20)
+
+fun StudyPlan.stageCount(now:Long=System.currentTimeMillis()):Int =
+    if(stageWords(now).isNotEmpty()) 1 else 0
+
+fun StudyPlan.daysUntilNextStage(now:Long):Int? {
+    val period=rules.effectiveStageDays()
+    if(period<=0) return null
+    val today=planDay(now)
+    if(activeStagePool(today).isNotEmpty()) return 0
+    val anchor=stageAnchorDay() ?: return period
+    return (period.toLong()-(today-anchor)).coerceAtLeast(1L).toInt()
+}
+
 fun StudyPlan.errorsToTrain()=stats.filterValues { it.wrong>0 && !it.mastered }
     .keys.sortedByDescending { stat(it).wrong }
+
 // Practise unseen or least recently attempted candidates before repeating a full batch.
 fun StudyPlan.practiceBatch(keys:List<String>,limit:Int=50)=
     if(keys.size<=limit) keys else keys.sortedBy { stat(it).last }.take(limit)
+
 fun PlanDay.accuracyText()=if(good+bad==0) "—" else "${100L*good/(good+bad)}%"
 fun PlanDay.goalText(goal:Int):String {
     val pct=100L*passed/goal.coerceAtLeast(1)
     return "新关目标 $pct%"+if(passed>goal) " · 超额 ${passed-goal} 关" else ""
 }
+
 fun StudyPlan.calendar(now:Long):List<Int> {
     val today=planDay(now)
     val bins=IntArray(7)
-    for(a in stats.values) if(a.last>0){
-        val date=planDay(a.last+WordDraw.reviewIntervalMs(a.streak))
+    for((k,a) in stats) if(a.last>0) {
+        val date=a.effectiveDueDay(hard(k)) ?: continue
         val offset=(date-today).coerceAtLeast(0)
         if(offset<7) bins[offset.toInt()]++
     }
     return bins.toList()
 }
+
 data class PlanForecast(val goal:LocalDate?,val pace:LocalDate?,val sample:Int,val passes:Int)
 fun StudyPlan.forecast(today:Long):PlanForecast {
     val left=levels.size-clearedOrder().size

@@ -46,6 +46,7 @@ internal class PlanRouteState {
 internal fun ColumnScope.PlanMap(
     p: StudyPlan,
     state: PlanRouteState,
+    now: Long = System.currentTimeMillis(),
     enter: (Int) -> Unit,
     details: (Int) -> Unit,
     review: () -> Unit,
@@ -78,8 +79,7 @@ internal fun ColumnScope.PlanMap(
         }
     }
     val scroll = state.scroll
-    val every = p.rules.every
-    val ready = p.nextStageEnd()
+    val stageWords = remember(p, now) { p.stageWords(now) }
     val passed = p.clearedOrder().size
     var note by remember { mutableStateOf("") }
     val height = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
@@ -113,7 +113,7 @@ internal fun ColumnScope.PlanMap(
             listOf("全部", "未满星", "易错").forEach { f ->
                 YChip(f, filter == f) { if (f != filter) { state.positioned = false; state.filter = f; note = "" } }
             }
-            if (ready != null) TextButton(review) { Text("待复习 ${p.stageCount()} 轮") }
+            if (stageWords.isNotEmpty()) TextButton(review) { Text("阶段复习 ${stageWords.size} 词") }
         }
         val first = visible.getOrNull(scroll.firstVisibleItemIndex) ?: visible.firstOrNull()
         if (first != null) {
@@ -159,28 +159,7 @@ internal fun ColumnScope.PlanMap(
                         next = positions.lastOrNull()?.let { lp -> if (lp + 1 < visible.size) MapEntry(visible[lp + 1], lp + 1) else null },
                         lastPage = pg == pages - 1,
                     ) { enter(it) }
-                    if (state.showTools && all && every > 0) positions.map { visible[it] }.filter { (it + 1) % every == 0 }.forEach { i ->
-                        val number = i + 1
-                        val status = when {
-                            number <= p.lastStage -> "已完成"
-                            number == ready -> "开始复习"
-                            number <= passed -> "排队中"
-                            else -> "还差 ${number - passed} 关"
-                        }
-                        YCard(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), onClick = {
-                            if (number == ready) review()
-                            else note = when {
-                                number <= p.lastStage -> "本轮已完成，可从首页选择自由练习。"
-                                number <= passed -> "请先完成第 ${(ready ?: number) / every} 轮复习。"
-                                else -> "累计通过 $number 个不同关卡后开启，不影响继续闯关。"
-                            }
-                        }, padding = 12.dp, emphasized = number == ready) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("阶段复习 · 第 ${number / every} 轮", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                                Text(status, color = if (number == ready) colors.primary else colors.text2)
-                            }
-                        }
-                    }
+
                 }
             }
         }
