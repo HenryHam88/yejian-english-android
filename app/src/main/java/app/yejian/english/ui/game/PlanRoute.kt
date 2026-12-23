@@ -21,6 +21,11 @@ import app.yejian.english.domain.game.*
 import app.yejian.english.ui.*
 import app.yejian.english.ui.theme.LocalYejian
 
+private fun paging0(visible: List<Int>, current: Int): Int {
+    val anchor = visible.indexOf(current).let { if (it >= 0) it else visible.indexOfFirst { i -> i >= current } }.let { if (it < 0) 0 else it }
+    return MapPaging(anchor).page(anchor)
+}
+
 internal class PlanRouteState {
     var inPreview = false
     var map by mutableStateOf(true)
@@ -81,7 +86,7 @@ internal fun ColumnScope.PlanMap(
     val contextRows = when { height < 620 -> 0; height < 760 -> 1; else -> 2 }
     LaunchedEffect(query, filter, state.locate, next) {
         if (!state.positioned && visible.isNotEmpty()) {
-            scroll.scrollToItem(if (all) (current - contextRows).coerceAtLeast(0) else 0)
+            if (map) scroll.scrollToItem(if (all) paging0(visible, current) else 0) else scroll.scrollToItem(if (all) (current - contextRows).coerceAtLeast(0) else 0)
         }
         state.positioned = true
     }
@@ -118,26 +123,16 @@ internal fun ColumnScope.PlanMap(
         } else Caption("没有匹配的关卡，点「定位当前」清除筛选。")
     }
     if (note.isNotEmpty()) Caption(note)
-    Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(colors.sageSoft)) {
-        if (map) Image(
-            painterResource(app.yejian.english.R.drawable.paper_coast),
-            null,
-            Modifier.matchParentSize(),
-            alignment = Alignment.BottomEnd,
-            contentScale = ContentScale.Crop,
-            alpha = if (colors.isDark) .28f else .92f
-        )
-        LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(vertical = 12.dp, horizontal = 8.dp)) {
+    val anchor = visible.indexOf(current).let { if (it >= 0) it else visible.indexOfFirst { i -> i >= current } }.let { if (it < 0) 0 else it }
+    val paging = MapPaging(anchor)
+    Box(Modifier.weight(1f, fill = false).fillMaxWidth().then(if (map) Modifier.aspectRatio(0.99f) else Modifier).clip(RoundedCornerShape(26.dp)).background(if (map) colors.sageSoft else colors.bg)) {
+        if (!map) LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(vertical = 12.dp, horizontal = 8.dp)) {
             itemsIndexed(visible, key = { _, i -> i }) { pos, i ->
                 val ok = p.rules.skip || p.progress.unlocked(i)
                 val number = i + 1
-                val milestone = all && every > 0 && number % every == 0
                 if (pos > 0 && visible[pos - 1] / 50 != i / 50)
                     Text("第 ${i / 50 + 1} 章", Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.titleMedium)
-                if (map) LevelNode(
-                    i, p.levels[i].size, p.progress, next, ok, pos, pos > 0, showLockedNumber = true
-                ) { enter(i) }
-                else YCard(Modifier.padding(bottom = 8.dp), onClick = if (ok) ({ enter(i) }) else null, padding = 12.dp) {
+                YCard(Modifier.padding(bottom = 8.dp), onClick = if (ok) ({ enter(i) }) else null, padding = 12.dp) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         val st = p.progress.stars[i] ?: 0
                         Text("第 $number 关 · ${p.levels[i].size} 词" + if (st > 0) " · " + "★".repeat(st) else "",
@@ -147,24 +142,43 @@ internal fun ColumnScope.PlanMap(
                         TextButton({ enter(i) }, enabled = ok) { Text(if (ok) "挑战" else "未解锁") }
                     }
                 }
-                if (milestone && map && state.showTools) {
-                    val status = when {
-                        number <= p.lastStage -> "已完成"
-                        number == ready -> "开始复习"
-                        number <= passed -> "排队中"
-                        else -> "还差 ${number - passed} 关"
-                    }
-                    YCard(Modifier.padding(bottom = 12.dp), onClick = {
-                        if (number == ready) review()
-                        else note = when {
-                            number <= p.lastStage -> "本轮已完成，可从首页选择自由练习。"
-                            number <= passed -> "请先完成第 ${(ready ?: number) / every} 轮复习。"
-                            else -> "累计通过 $number 个不同关卡后开启，不影响继续闯关。"
+            }
+        } else {
+            val pages = paging.pages(visible.size)
+            LazyColumn(Modifier.fillMaxSize(), state = scroll) {
+                items(pages) { pg ->
+                    val positions = visible.indices.filter { paging.page(it) == pg }
+                    val entries = positions.map { MapEntry(visible[it], it) }
+                    val firstPos = positions.firstOrNull() ?: 0
+                    if (firstPos > 0 && visible[firstPos - 1] / 50 != visible[firstPos] / 50 || positions.any { it > 0 && visible[it - 1] / 50 != visible[it] / 50 })
+                        Text("第 ${visible[firstPos] / 50 + 1} 章", Modifier.padding(start = 12.dp, top = 8.dp), style = MaterialTheme.typography.titleMedium)
+                    MapPage(
+                        page = pg, paging = paging, entries = entries, progress = p.progress, cur = next,
+                        unlocked = { i -> p.rules.skip || p.progress.unlocked(i) },
+                        prev = if (firstPos > 0) MapEntry(visible[firstPos - 1], firstPos - 1) else null,
+                        next = positions.lastOrNull()?.let { lp -> if (lp + 1 < visible.size) MapEntry(visible[lp + 1], lp + 1) else null },
+                        lastPage = pg == pages - 1,
+                    ) { enter(it) }
+                    if (state.showTools && all && every > 0) positions.map { visible[it] }.filter { (it + 1) % every == 0 }.forEach { i ->
+                        val number = i + 1
+                        val status = when {
+                            number <= p.lastStage -> "已完成"
+                            number == ready -> "开始复习"
+                            number <= passed -> "排队中"
+                            else -> "还差 ${number - passed} 关"
                         }
-                    }, padding = 12.dp, emphasized = number == ready) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("阶段复习 · 第 ${number / every} 轮", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                            Text(status, color = if (number == ready) colors.primary else colors.text2)
+                        YCard(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), onClick = {
+                            if (number == ready) review()
+                            else note = when {
+                                number <= p.lastStage -> "本轮已完成，可从首页选择自由练习。"
+                                number <= passed -> "请先完成第 ${(ready ?: number) / every} 轮复习。"
+                                else -> "累计通过 $number 个不同关卡后开启，不影响继续闯关。"
+                            }
+                        }, padding = 12.dp, emphasized = number == ready) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("阶段复习 · 第 ${number / every} 轮", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                                Text(status, color = if (number == ready) colors.primary else colors.text2)
+                            }
                         }
                     }
                 }

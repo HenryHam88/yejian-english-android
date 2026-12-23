@@ -760,17 +760,23 @@ fun LevelMapScreen(state: AppState, listId: String) {
             CampaignControls(state, cur)
             ChipRowPlain("每关词数") { listOf(5, 10, 15, 20).forEach { n -> YChip(n.toString(), l.levelSize == n) { if (n != l.levelSize) { if (l.id in progressAll || state.game.session.value?.meta?.listId == l.id) resize = n else state.game.setLevelSize(l.id,n) } } } }
         }
-        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(c.sageSoft)) {
-            androidx.compose.foundation.Image(
-                androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_coast),
-                null,
-                Modifier.matchParentSize(),
-                alignment = Alignment.BottomEnd,
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                alpha = if (c.isDark) 0.28f else 0.92f
-            )
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp, horizontal = 8.dp)) {
-                items(l.levelCount) { i -> LevelNode(i, Rounds.level(l.words,l.levelSize,i).size, p, cur) { enterLevel(state, l, i) } }
+        val paging = MapPaging(cur.coerceIn(0, (l.levelCount - 1).coerceAtLeast(0)))
+        val pages = paging.pages(l.levelCount)
+        val mapScroll = remember(listId) { androidx.compose.foundation.lazy.LazyListState(paging.page(cur.coerceIn(0, (l.levelCount - 1).coerceAtLeast(0)))) }
+        Box(Modifier.weight(1f, fill = false).fillMaxWidth().aspectRatio(0.99f).clip(RoundedCornerShape(26.dp)).background(c.sageSoft)) {
+            LazyColumn(Modifier.fillMaxSize(), state = mapScroll) {
+                items(pages) { pg ->
+                    val positions = (0 until l.levelCount).filter { paging.page(it) == pg }
+                    val entries = positions.map { MapEntry(it, it) }
+                    val firstPos = positions.firstOrNull() ?: 0
+                    MapPage(
+                        page = pg, paging = paging, entries = entries, progress = p, cur = cur,
+                        unlocked = { i -> p.unlocked(i) },
+                        prev = if (firstPos > 0) MapEntry(firstPos - 1, firstPos - 1) else null,
+                        next = positions.lastOrNull()?.let { lp -> if (lp + 1 < l.levelCount) MapEntry(lp + 1, lp + 1) else null },
+                        lastPage = pg == pages - 1,
+                    ) { enterLevel(state, l, it) }
+                }
                 item {
                     PictureWindow(state,l.id+l.updatedAt,l.levelCount,cur,hide=state.game.prefs.collectAsState().value.entry==EntryMode.DIRECT){ a,b->
                         (a until a+b).flatMap { Rounds.level(l.words,l.levelSize,it) }
