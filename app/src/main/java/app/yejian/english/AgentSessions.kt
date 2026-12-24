@@ -575,7 +575,9 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
                 }
             }.awaitAll()
         }
-        val outline=AgentDocument.mergeOutlines(parts, index)
+        val mergedOutline=AgentDocument.mergeOutlines(parts, index)
+        // 跨批合并后再次把误入正文的题目行（如跨批续接片段里只含题目行的情况）移回题目
+        val outline=mergedOutline.copy(articles=mergedOutline.articles.map { AgentDocument.detachQuestionLinesFromBody(it, index) })
         AgentDocument.validate(outline,all)
         d=d.copy(excluded=outline.excluded.mapValues {(_,ids)->ids.map(index::getValue).joinToString("\n"){it.text}}).sayOnce(outline.summary)
         checkpoint()

@@ -149,8 +149,9 @@ $materials"""
         return result
     }
     fun difference(before:String,after:String):String{
-        val left=before.replace(Regex("""\s+""")," ").trim()
-        val right=after.replace(Regex("""\s+""")," ").trim()
+        // 行尾连字符换行属于排版：long- distance 与 long-distance 视为相同
+        val left=before.replace(Regex("""\s+""")," ").replace(Regex("""([A-Za-z0-9])- ([a-z])"""),"$1-$2").trim()
+        val right=after.replace(Regex("""\s+""")," ").replace(Regex("""([A-Za-z0-9])- ([a-z])"""),"$1-$2").trim()
         if(left==right)return "仅排版变化"
         val i=left.commonPrefixWith(right).length
         val start=(i-22).coerceAtLeast(0)
@@ -201,6 +202,47 @@ $materials"""
     fun decode(raw:String)=agentJson.decodeFromJsonElement<OutlinePlan>(SmartRules.jsonObject(raw))
 
     private val otherPriority=listOf("标题","题目","答案","解析","原文翻译","注释","来源","插图")
+
+    // 题目空位（如 "6 …………"、"3 ______"）：题目行的特征，正文里不会出现
+    private val questionBlankRegex = Regex("""\d{1,3}\s*(?:[…]{2,}|[.]{3,}|．{3,}|_{2,}|[—_]{3,})|(?:[…]{2,}|[.]{4,}|_{3,})\s*\d{1,3}(?!\d)""")
+    private val questionBulletStart = Regex("""^\s*[•·▪◦]\s*""")
+    private val questionInstructionLine = Regex("""(?i)^\s*(?:questions?\s+\d|complete the (?:notes|summary|sentences?|table|flow)|choose (?:one|two|three|no more)|write your answers|do the following)""")
+
+    private fun continuesQuestion(prev:String, next:String):Boolean {
+        val p=prev.trim(); val n=next.trim()
+        if(p.isEmpty() || n.isEmpty()) return false
+        if(questionInstructionLine.containsMatchIn(n) || questionBulletStart.containsMatchIn(n)) return false
+        return p.last() !in sentenceEndChars && (n.first().isLowerCase() || questionBlankRegex.containsMatchIn(n))
+    }
+
+    /**
+     * 模型偶尔把紧跟正文之后的题目行（带空位的项目符号题、跨行续行）放进 body。
+     * 这里按原文行确定性地把这些题目行从 body 移到该篇的 other["题目"]，不改动其他内容。
+     */
+    fun detachQuestionLinesFromBody(a:OutlineRef, byNum:Map<Int,Evidence>):OutlineRef {
+        if(a.body.isEmpty()) return a
+        val body=a.body
+        val text={id:Int->byNum[id]?.text.orEmpty()}
+        val move=mutableSetOf<Int>()
+        for(i in body.indices){
+            if(!questionBlankRegex.containsMatchIn(text(body[i]))) continue
+            // 只处理题目区：该行本身是题目行，或向上能连到题目行/项目符号题
+            var start=i
+            while(start>0 && body[start]-body[start-1]==1 && continuesQuestion(text(body[start-1]), text(body[start]))) start--
+            val head=text(body[start]).trim()
+            val isQuestion = questionBulletStart.containsMatchIn(head) || questionInstructionLine.containsMatchIn(head) ||
+                Regex("""^\s*\d{1,2}[.)]?\s""").containsMatchIn(head) || start<i
+            if(!isQuestion) continue
+            var end=i
+            while(end+1<body.size && body[end+1]-body[end]==1 && continuesQuestion(text(body[end]), text(body[end+1]))) end++
+            for(k in start..end) move.add(body[k])
+        }
+        if(move.isEmpty() || move.size>=body.size) return a
+        val kept=body.filter {it !in move}
+        val other=LinkedHashMap(a.other)
+        other["题目"]=(other["题目"].orEmpty()+move).distinct().sorted()
+        return a.copy(body=kept, other=other)
+    }
 
     fun normalizeOutline(plan:OutlinePlan,all:List<Evidence>):OutlinePlan{
         val valid=all.map {it.num}.toSet()
@@ -256,7 +298,8 @@ $materials"""
             val key="篇章/栏目标记"
             cleanedExcluded[key]=(cleanedExcluded[key].orEmpty()+extraExcluded).distinct().sorted()
         }
-        return plan.copy(summary=sanitizeUserText(plan.summary),articles=finalArticles,excluded=cleanedExcluded)
+        val detached=finalArticles.map {detachQuestionLinesFromBody(it, byNum)}
+        return plan.copy(summary=sanitizeUserText(plan.summary),articles=detached,excluded=cleanedExcluded)
     }
 
     fun diagnoseOutline(plan:OutlinePlan,all:List<Evidence>):List<String>{
@@ -325,6 +368,9 @@ $materials"""
     private val numberedParaStartMarker=Regex("""^(?:\(\d+\)|\[\d+\]|\d+[.)、])""")
     private val sentenceEndChars=setOf('.','!','?','。','！','？',':','：','"','\'','”','’',')',']')
 
+    // 行尾的连字符来自排版换行（如 long- 换行 distance），拼接时不应插入空格
+    private val lineBreakHyphen=Regex("""[A-Za-z0-9]-$""")
+
     fun assembleParagraphs(lines:List<String>):List<String>{
         val clean=lines.map {it.trim()}.filter {it.isNotEmpty()}
         if(clean.size<=1)return clean
@@ -336,7 +382,7 @@ $materials"""
             val startsHardMarker=hardParaStartMarker.containsMatchIn(next)
             val startsNumbered=endsSentence && numberedParaStartMarker.containsMatchIn(next)
             val looksContinuation=!endsSentence && !startsHardMarker && !startsNumbered && (next.first().isLowerCase() || next.first().isDigit() || current.endsWith(',') || current.endsWith(';') || current.endsWith('-') || current.endsWith('—') || current.length>=28)
-            if(looksContinuation) current="$current $next"
+            if(looksContinuation) current=if(lineBreakHyphen.containsMatchIn(current) && next.first().isLowerCase()) current+next else "$current $next"
             else { out.add(current); current=next }
         }
         out.add(current)
@@ -346,8 +392,16 @@ $materials"""
     private val danglingTitleEnd=Regex("""(?i)\b(?:of|the|a|an|to|and|or|at|for|in|on|with|from|by|we|our|their|his|her|its|what|how|why|who|that|which|into|about|over|under|between|repairable|modern|hidden|quiet|steady)$""")
     private val blurbIndicator=Regex("""(?i)(?:,\s*a\s+(?:new\s+)?book\b|\bby\s+[A-Z]|\bauthor\b|\bedited\s+by\b|\badapted\s+from\b|\bresearcher\b|\bprofessor\b)""")
 
+    private val passageLabelOnlyRegex = Regex("""(?i)^(?:passage|text|part|section|article)\s+(?:[a-z]|\d+|[ivx]+|one|two|three|four|five|six|seven|eight|nine|ten)$""")
+
     fun extractCleanTitle(titleLines:List<String>, modelTitle:String):String {
-        val clean = titleLines.map { it.replace(Regex("\\s+"), " ").trim() }.filter { it.isNotEmpty() }
+        // 单独成行的 Passage One / Passage Two 等篇章标记不是标题；后面还有标题行时去掉它
+        val stripped = titleLines.map { it.replace(Regex("\\s+"), " ").trim() }.filter { it.isNotEmpty() }
+        val withoutLabels = stripped.dropWhile { passageLabelOnlyRegex.matches(it) }
+        val clean = if (withoutLabels.isNotEmpty()) withoutLabels
+            // 标题行只有篇章标记时，若模型给出的标题不是标记且确实出现在原文里，改用模型标题
+            else if (modelTitle.isNotBlank() && !passageLabelOnlyRegex.matches(modelTitle.trim())) stripped.filterNot { passageLabelOnlyRegex.matches(it) }.ifEmpty { listOf(modelTitle.trim()) }
+            else stripped
         if (clean.isEmpty()) return modelTitle.trim()
         val candidate = if (clean.size == 1) {
             clean.first()
@@ -369,7 +423,11 @@ $materials"""
             t.none { c -> c in '\u4e00'..'\u9fff' } &&
             !(modelTitle.isNotBlank() && modelTitle.length in (t.length + 1)..90 && modelTitle.contains(t, ignoreCase = true))
         }
-        return (validCandidate ?: modelTitle).trim()
+        val chosen = (validCandidate ?: modelTitle).trim()
+        // 模型标题若以单独的 Passage Two 等篇章标记开头、后面还有真正标题，去掉该标记
+        val labelSplit = Regex("""(?i)^(?:passage|text|part|section|article)\s+(?:[a-z]|\d+|[ivx]+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?=[A-Z])""")
+        val withoutLabel = chosen.replace(labelSplit, "").trim()
+        return if (withoutLabel.isNotEmpty() && withoutLabel != chosen && withoutLabel.first().isUpperCase()) withoutLabel else chosen
     }
 
     private val techWordDigitAllowlist = setOf(

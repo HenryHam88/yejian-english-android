@@ -939,9 +939,8 @@ import java.io.File
                                     }
                                     if (r.issues.isNotEmpty()) {
                                         Pill(if (r.verified) "已核对" else "需要核对", if (r.verified) Tone.SUCCESS else Tone.AMBER)
-                                    } else if (r.notes.isNotEmpty()) {
-                                        Pill(r.notes.first().take(12), Tone.NEUTRAL)
                                     }
+                                    // 提示 notes 只在下方一行显示一次，不再额外重复成标签
                                 }
                                 if (r.issues.isNotEmpty() && !r.verified) {
                                     Spacer(Modifier.height(6.dp))

@@ -508,4 +508,120 @@ class Review26AgentFixesTest {
         )
         assertEquals("Passage One: How Maps Shape What We Notice", wrapped)
     }
+
+    // 24. 单独成行的 Passage One / Passage Two 篇章标记不应成为标题；同行的 "Passage One: ..." 保持不变
+    @Test fun extractCleanTitleDropsStandalonePassageLabelLine() {
+        assertEquals("How Bees Find Their Way", AgentDocument.extractCleanTitle(listOf("Passage One", "How Bees Find Their Way"), "How Bees Find Their Way"))
+        assertEquals("The History of Paper", AgentDocument.extractCleanTitle(listOf("Passage Two", "The History of Paper"), "Passage Two The History of Paper"))
+        assertEquals("How Bees Find Their Way", AgentDocument.extractCleanTitle(listOf("Passage One"), "How Bees Find Their Way"))
+        assertEquals("Passage One: How Maps Shape What We Notice", AgentDocument.extractCleanTitle(listOf("Passage One: How Maps Shape What We Notice"), "How Maps Shape What We Notice"))
+        assertEquals("Article 1: Designing Quieter Cities", AgentDocument.extractCleanTitle(listOf("Article 1: Designing Quieter Cities"), "Designing Quieter Cities"))
+    }
+
+    // 25. 行尾连字符换行拼接后不留空格，且校验视为排版变化
+    @Test fun assembleParagraphsJoinsHyphenatedLineBreaks() {
+        val merged = AgentDocument.assembleParagraphs(listOf(
+            "Commercial seed catalogs often favor varieties bred for long-",
+            "distance shipping rather than local flavor."
+        ))
+        assertEquals(listOf("Commercial seed catalogs often favor varieties bred for long-distance shipping rather than local flavor."), merged)
+        val chem = AgentDocument.assembleParagraphs(listOf("amino acids such as L-", "theanine, which lend sweetness."))
+        assertEquals("amino acids such as L-theanine, which lend sweetness.", chem[0])
+        assertEquals("仅排版变化", AgentDocument.difference(
+            "bred for long-\ndistance shipping rather than local flavor.",
+            "bred for long-distance shipping rather than local flavor."
+        ))
+    }
+
+    // 26. 正文之后带空位的项目符号题目行（跨两行）不应留在 body，应移入题目
+    @Test fun questionBulletAfterBodyMovesToQuestions() {
+        val items = AgentDocument.evidence(listOf(SmartPage("m", "ielts.pdf", 31, listOf(
+            "The life and work of Marie Curie",
+            "The marriage of Pierre and Marie Curie in 1895 marked the start of a partnership.",
+            "Her contribution to physics had been immense, but because of her influence on subsequent",
+            "generations of nuclear physicists and chemists.",
+            "•    The radioactive material stocked in Paris contributed to the discoveries in the 1930s",
+            "     of the 6 ………… and of what was known as artificial radioactivity."
+        ).joinToString("\n"))))
+        assertEquals(6, items.size)
+        val plan = OutlinePlan(summary = "", articles = listOf(
+            OutlineRef(1, "The life and work of Marie Curie", body = listOf(2, 3, 4, 5, 6), other = mapOf("标题" to listOf(1)))
+        ))
+        val fixed = AgentDocument.normalizeOutline(plan, items).articles.single()
+        assertEquals(listOf(2, 3, 4), fixed.body)
+        assertEquals(listOf(5, 6), fixed.other["题目"])
+        AgentDocument.validate(AgentDocument.normalizeOutline(plan, items), items)
+
+        val oneLine = AgentDocument.evidence(listOf(SmartPage("m2", "ielts.pdf", 31, listOf(
+            "Her contribution to physics had been immense, but because of her influence on subsequent generations of nuclear physicists and chemists.",
+            "• The radioactive material stocked in Paris contributed to the discoveries in the 1930s of the 6 ………… and of what was known as artificial radioactivity."
+        ).joinToString("\n"))))
+        val one = AgentDocument.normalizeOutline(OutlinePlan(summary = "", articles = listOf(
+            OutlineRef(1, "The life and work of Marie Curie", body = oneLine.map { it.num })
+        )), oneLine).articles.single()
+        assertEquals(listOf(1), one.body)
+        assertEquals(listOf(2), one.other["题目"])
+
+        // 正文中的普通项目符号（无题目空位）保持在 body
+        val prose = AgentDocument.evidence(listOf(SmartPage("b", "list.pdf", 1, listOf(
+            "The survey found three habits.",
+            "• Readers who plan ahead finish more books.",
+            "• Readers who choose easy texts keep going."
+        ).joinToString("\n"))))
+        val kept = AgentDocument.normalizeOutline(OutlinePlan(summary = "", articles = listOf(
+            OutlineRef(1, "Habits", body = listOf(1, 2, 3))
+        )), prose).articles.single()
+        assertEquals(listOf(1, 2, 3), kept.body)
+    }
+
+    // 27. 跨批：后一批的续接片段 body 只有题目行（项目符号 + 带空位的续行），合并到前篇后仍要移回题目
+    @Test fun crossBatchContinuationWithOnlyQuestionBulletMovesToQuestionsAfterMerge() {
+        val items = AgentDocument.evidence(listOf(
+            SmartPage("m1", "ielts.pdf", 31, listOf(
+                "The life and work of Marie Curie",
+                "The marriage of Pierre and Marie Curie in 1895 marked the start of a partnership.",
+                "Her contribution to physics had been immense, but because of her influence on subsequent",
+                "generations of nuclear physicists and chemists."
+            ).joinToString("\n")),
+            SmartPage("m2", "ielts.pdf", 32, listOf(
+                "• The radioactive material stocked in Paris contributed to the discoveries in the 1930s",
+                "of the 6 ………… and of what was known as artificial radioactivity."
+            ).joinToString("\n"))
+        ))
+        assertEquals(6, items.size)
+        val index = items.associateBy { it.num }
+        val batch1 = AgentDocument.normalizeOutline(OutlinePlan(summary = "", articles = listOf(
+            OutlineRef(1, "The life and work of Marie Curie", body = listOf(2, 3, 4), other = mapOf("标题" to listOf(1)))
+        )), items.filter { it.num <= 4 })
+        // 续接片段只有题目行：批内无法移走（移走后正文为空），保持原样
+        val batch2 = AgentDocument.normalizeOutline(OutlinePlan(summary = "", articles = listOf(
+            OutlineRef(1, "The life and work of Marie Curie", body = listOf(5, 6))
+        )), items.filter { it.num >= 5 })
+        val merged = AgentDocument.mergeOutlines(listOf(batch1, batch2), index)
+        assertEquals(1, merged.articles.size)
+        assertEquals(listOf(2, 3, 4, 5, 6), merged.articles.single().body)
+        val fixed = merged.copy(articles = merged.articles.map { AgentDocument.detachQuestionLinesFromBody(it, index) })
+        val article = fixed.articles.single()
+        assertEquals(listOf(2, 3, 4), article.body)
+        assertEquals(listOf(5, 6), article.other["题目"])
+        AgentDocument.validate(fixed, items)
+
+        // 单行续接片段（项目符号与空位同一行）同样处理
+        val oneLine = AgentDocument.evidence(listOf(
+            SmartPage("n1", "ielts.pdf", 31, listOf(
+                "Her contribution to physics had been immense, but because of her influence on subsequent generations.",
+                "She had often carried test tubes containing radioactive isotopes in her pocket."
+            ).joinToString("\n")),
+            SmartPage("n2", "ielts.pdf", 32, "• The radioactive material stocked in Paris contributed to the discoveries in the 1930s of the 6 ………… and of what was known as artificial radioactivity.")
+        ))
+        val idx2 = oneLine.associateBy { it.num }
+        val m2 = AgentDocument.mergeOutlines(listOf(
+            OutlinePlan(summary = "", articles = listOf(OutlineRef(1, "Curie", body = listOf(1, 2)))),
+            OutlinePlan(summary = "", articles = listOf(OutlineRef(1, "Curie", body = listOf(3))))
+        ), idx2)
+        assertEquals(listOf(1, 2, 3), m2.articles.single().body)
+        val f2 = m2.articles.map { AgentDocument.detachQuestionLinesFromBody(it, idx2) }.single()
+        assertEquals(listOf(1, 2), f2.body)
+        assertEquals(listOf(3), f2.other["题目"])
+    }
 }
