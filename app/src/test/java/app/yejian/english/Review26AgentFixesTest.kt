@@ -383,7 +383,7 @@ class Review26AgentFixesTest {
         val refAdapted = OutlineRef(2, "The Serious Search for an Anti-Aging Pill", body = listOf(5), risk = "AI拟题；图表缺失")
         val p2 = AgentDocument.assembleGrounded(refAdapted, index, false) { _, _, _ -> error("no ask") }
         assertTrue("Adapted source title must not be flagged AI拟题: ${p2.issues}", p2.issues.none { "拟题" in it })
-        assertTrue("Non-title risk must be preserved: ${p2.issues}", p2.issues.any { "图表缺失" in it })
+        assertTrue("Model free-text risk goes to notes, not blocking issues: notes=${p2.notes} issues=${p2.issues}", p2.notes.any { "图表缺失" in it } && p2.issues.isEmpty())
 
         val refInvented = OutlineRef(3, "Completely Invented Reading Title", body = listOf(3))
         val p3 = AgentDocument.assembleGrounded(refInvented, index, false) { _, _, _ -> error("no ask") }
@@ -469,5 +469,43 @@ class Review26AgentFixesTest {
         assertEquals("Duplicate passage should be merged into 1", 1, merged.articles.size)
         assertEquals(listOf(3, 7), merged.articles[0].other["题目"])
         assertEquals(listOf(4, 8), merged.articles[0].other["答案"])
+    }
+
+    // 22. assembleParagraphs does not split mid-sentence before a number like "60." and ReadingFlow ignores excerpt-end
+    @Test fun assembleParagraphsKeepsMidSentenceNumberAndReadingFlowChecksRealBreaks() {
+        val merged = AgentDocument.assembleParagraphs(listOf(
+            "Team, which re-employed any of the early retired who wanted to go on working up to the age of",
+            "60. An employee who joined Skill Team at the age of 55 worked part-time."
+        ))
+        assertEquals(1, merged.size)
+        assertTrue(merged[0].contains("up to the age of 60. An employee"))
+        assertTrue(app.yejian.english.domain.importer.ReadingFlow.warnings(merged).isEmpty())
+
+        // Final line of an excerpt ending mid-sentence must NOT trigger blocking break warning
+        assertTrue(app.yejian.english.domain.importer.ReadingFlow.warnings(listOf(
+            "First complete paragraph.",
+            "Excerpt ends mid-sentence on the last line of"
+        )).isEmpty())
+
+        // Real break between two paragraphs MUST still be flagged
+        assertTrue(app.yejian.english.domain.importer.ReadingFlow.warnings(listOf(
+            "First paragraph broken right after of",
+            "second paragraph continues it."
+        )).any { "句中断开" in it })
+    }
+
+    // 23. extractCleanTitle drops subtitle/blurb while preserving wrapped two-column titles
+    @Test fun extractCleanTitleDropsBlurbAndKeepsWrappedTitle() {
+        val clean = AgentDocument.extractCleanTitle(
+            listOf("Science in 16th-century London", "The Jewel House, a new book by historical researcher and author", "Deborah Harkness"),
+            "Science in 16th-century London"
+        )
+        assertEquals("Science in 16th-century London", clean)
+
+        val wrapped = AgentDocument.extractCleanTitle(
+            listOf("Passage One: How Maps Shape What We", "Notice"),
+            "How Maps Shape What We Notice"
+        )
+        assertEquals("Passage One: How Maps Shape What We Notice", wrapped)
     }
 }

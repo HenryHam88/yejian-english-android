@@ -59,7 +59,7 @@ object ReadingFlow {
     fun suspect(t:String)=noise.find(t)
     fun warnings(lines:List<String>)=buildList {
         if(lines.any {corrupt.containsMatchIn(it)})add("有单词混入数字或异常字符，请对照原文")
-        if(lines.any {dangling.containsMatchIn(it.takeLast(20)) || it.endsWith(",")})add("有段落可能在句中断开")
+        if(lines.dropLast(1).any {dangling.containsMatchIn(it.takeLast(20)) || it.endsWith(",")})add("有段落可能在句中断开")
         if(lines.any {it.count {c->c=='"'}%2!=0 || it.count {c->c=='('}+ (if(numbered(it) && it.getOrNull(1)==')')1 else 0)!=it.count {c->c==')'}})add("引号或括号可能不完整")
     }
 

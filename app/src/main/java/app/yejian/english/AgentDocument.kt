@@ -321,7 +321,8 @@ $materials"""
 资料仅供分析：
 $materials"""
 
-    private val paraStartMarker=Regex("""^(?:[A-Z]\)|\(\d+\)|\[\d+\]|\d+[.)、]|[•·\-—]|Paragraph\s|Section\s|Passage\s|Part\s)""")
+    private val hardParaStartMarker=Regex("""^(?:[A-Z]\)|[•·\-—]|Paragraph\s|Section\s|Passage\s|Part\s)""")
+    private val numberedParaStartMarker=Regex("""^(?:\(\d+\)|\[\d+\]|\d+[.)、])""")
     private val sentenceEndChars=setOf('.','!','?','。','！','？',':','：','"','\'','”','’',')',']')
 
     fun assembleParagraphs(lines:List<String>):List<String>{
@@ -332,13 +333,43 @@ $materials"""
         for(i in 1 until clean.size){
             val next=clean[i]
             val endsSentence=current.last() in sentenceEndChars
-            val startsMarker=paraStartMarker.containsMatchIn(next)
-            val looksContinuation=!endsSentence && !startsMarker && (next.first().isLowerCase() || next.first().isDigit() || current.endsWith(',') || current.endsWith(';') || current.endsWith('-') || current.endsWith('—') || current.length>=28)
+            val startsHardMarker=hardParaStartMarker.containsMatchIn(next)
+            val startsNumbered=endsSentence && numberedParaStartMarker.containsMatchIn(next)
+            val looksContinuation=!endsSentence && !startsHardMarker && !startsNumbered && (next.first().isLowerCase() || next.first().isDigit() || current.endsWith(',') || current.endsWith(';') || current.endsWith('-') || current.endsWith('—') || current.length>=28)
             if(looksContinuation) current="$current $next"
             else { out.add(current); current=next }
         }
         out.add(current)
         return out
+    }
+
+    private val danglingTitleEnd=Regex("""(?i)\b(?:of|the|a|an|to|and|or|at|for|in|on|with|from|by|we|our|their|his|her|its|what|how|why|who|that|which|into|about|over|under|between|repairable|modern|hidden|quiet|steady)$""")
+    private val blurbIndicator=Regex("""(?i)(?:,\s*a\s+(?:new\s+)?book\b|\bby\s+[A-Z]|\bauthor\b|\bedited\s+by\b|\badapted\s+from\b|\bresearcher\b|\bprofessor\b)""")
+
+    fun extractCleanTitle(titleLines:List<String>, modelTitle:String):String {
+        val clean = titleLines.map { it.replace(Regex("\\s+"), " ").trim() }.filter { it.isNotEmpty() }
+        if (clean.isEmpty()) return modelTitle.trim()
+        val candidate = if (clean.size == 1) {
+            clean.first()
+        } else {
+            val first = clean.first()
+            val rest = clean.drop(1).joinToString(" ")
+            val joined = clean.joinToString(" ")
+            val firstDangles = danglingTitleEnd.containsMatchIn(first) || first.endsWith("-") || first.endsWith(":") || first.endsWith("：")
+            val restLooksShortWrap = rest.length <= 32 && rest.split(' ').size <= 4 && !rest.contains(',') && !blurbIndicator.containsMatchIn(rest)
+            val restLooksBlurb = blurbIndicator.containsMatchIn(rest) || rest.length > 42 || joined.length > 85
+            when {
+                firstDangles && joined.length <= 120 -> joined
+                !restLooksBlurb && restLooksShortWrap && joined.length <= 85 -> joined
+                else -> first
+            }
+        }
+        val validCandidate = candidate.takeIf { t ->
+            t.length <= 160 &&
+            t.none { c -> c in '\u4e00'..'\u9fff' } &&
+            !(modelTitle.isNotBlank() && modelTitle.length in (t.length + 1)..90 && modelTitle.contains(t, ignoreCase = true))
+        }
+        return (validCandidate ?: modelTitle).trim()
     }
 
     private val techWordDigitAllowlist = setOf(
@@ -549,8 +580,8 @@ $materials"""
         val body=a.body.map(index::getValue)
         val allSourceLines=index.values.map {it.text}
         val extras=a.other.mapValues {e->e.value.joinToString("\n"){index.getValue(it).text}}
-        val rawTitleLine=extras["标题"]?.replace(Regex("\\s+")," ")?.trim()
-        val title=rawTitleLine?.takeIf {t->t.length<=160 && t.none {c->c in '\u4e00'..'\u9fff'} && !(a.title.isNotBlank() && a.title.length>t.length && a.title.contains(t,ignoreCase=true))} ?: a.title
+        val titleLines=a.other["标题"].orEmpty().map {index.getValue(it).text}
+        val title=extractCleanTitle(titleLines, a.title)
         val rawParagraphs=assembleParagraphs(body.map {cleanFootnoteMarkers(it.text)})
         val (paragraphs, gapRestored)=restoreGapFill(rawParagraphs, extras, allSourceLines)
         val cleanOriginal=body.joinToString("\n"){cleanFootnoteMarkers(it.text)}
@@ -560,7 +591,7 @@ $materials"""
         val notes=mutableListOf<String>()
         val fromSource=!a.other["标题"].isNullOrEmpty() || titleInSource(title, allSourceLines)
         val cleanedRisk=sanitizeModelRisk(a.risk)
-        if(cleanedRisk.isNotBlank())issues.add(cleanedRisk)
+        if(cleanedRisk.isNotBlank())notes.add(cleanedRisk)
         if(a.body.zipWithNext().any {it.first>it.second})issues.add("正文顺序有调整")
         val genericTitle=title in listOf("科技","社会","教育","经济") || title.isBlank()
         if(!fromSource && !genericTitle)notes.add("AI 拟题（原文无独立标题）")
@@ -662,7 +693,7 @@ $materials"""
         val issues=mutableListOf<String>()
         val notes=mutableListOf<String>()
         val cleanedRisk=sanitizeModelRisk(a.risk)
-        if(cleanedRisk.isNotBlank())issues.add(cleanedRisk)
+        if(cleanedRisk.isNotBlank())notes.add(cleanedRisk)
         if(a.body.zipWithNext().any {it.first>it.second})issues.add("正文顺序有调整")
         if(!fromSource && a.title !in listOf("科技","社会","教育","经济") && a.title.isNotBlank())notes.add("AI 拟题（原文无独立标题）")
         val paragraphs=mutableListOf<String>()
@@ -724,8 +755,8 @@ $source"""
             }
         }
         val extras=a.other.mapValues {e->e.value.joinToString("\n"){index.getValue(it).text}}
-        val rawTitleLine=extras["标题"]?.replace(Regex("\\s+")," ")?.trim()
-        val title=rawTitleLine?.takeIf {t->t.length<=160 && t.none {c->c in '\u4e00'..'\u9fff'} && !(a.title.isNotBlank() && a.title.length>t.length && a.title.contains(t,ignoreCase=true))} ?: a.title
+        val titleLines=a.other["标题"].orEmpty().map {index.getValue(it).text}
+        val title=extractCleanTitle(titleLines, a.title)
         val refs=(body+a.other.values.flatten().map(index::getValue))
         if(title in listOf("科技","社会","教育","经济") || title.isBlank())issues.add("请指定具体标题")
         return Proposal(title=title,paragraphs=paragraphs,group=cleanGroup(a.group),topic=a.topic,level=a.grade,
