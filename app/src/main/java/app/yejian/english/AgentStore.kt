@@ -28,6 +28,7 @@ internal fun Space.stamp()=Hashing.sha256(agentJson.encodeToString(this))
     val action:String="update",val key:String=fresh(),val title:String,val paragraphs:List<String>,val group:String="",
     val topic:String="",val level:Int=3,val sources:List<String> = emptyList(),
     val original:String="",val extras:Map<String,String> = emptyMap(),val issues:List<String> = emptyList(),
+    val notes:List<String> = emptyList(),
     val existing:String="",val version:String="",val include:Boolean=true,val locked:Boolean=false,
     val duplicate:Boolean=false,val verified:Boolean=false,val refs:List<String> = emptyList()
 )

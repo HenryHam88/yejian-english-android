@@ -44,13 +44,37 @@ object OcrResponseParser {
 /** 服务在 200 响应体里返回的 {"error":{...}}（识别开始后失败不会改状态码）。 */
 class OcrApiException(msg: String, val code: String?) : Exception("OCR 失败：" + msg)
 
-/** 清理 DeepSeek OCR 的定位标记：<｜ref｜>标题<｜/ref｜><｜box｜>[[x1,y1,x2,y2]]<｜/box｜> → 标题。 */
+/** 清理 DeepSeek OCR 的定位与版面角色标记（与 ai-flashcards 的 OcrText.clean 一致，去掉 text/title/header/footer 等角色标签与坐标）。 */
 object OcrText {
     private val BAR = "[｜|]"
-    private val BOX = Regex("<" + BAR + "box" + BAR + ">.*?<" + BAR + "/box" + BAR + ">", RegexOption.DOT_MATCHES_ALL)
-    private val DET = Regex("<" + BAR + "det" + BAR + ">.*?<" + BAR + "/det" + BAR + ">", RegexOption.DOT_MATCHES_ALL)
-    private val TAG = Regex("<" + BAR + "/?[a-z_]+" + BAR + ">")
-    fun clean(s: String): String = s.replace(BOX, "").replace(DET, "").replace(TAG, "").lines().joinToString("\n") { it.trimEnd() }.replace(Regex("\n{3,}"), "\n\n").trim()
+    private val ROLES = setOf(
+        "text", "title", "sub_title", "subtitle", "header", "footer", "page_number",
+        "image", "figure", "image_caption", "table", "table_caption", "equation",
+        "footnote", "caption", "list", "reference", "sidebar", "abstract", "author"
+    )
+    private val REF_BOX = Regex("<" + BAR + "ref" + BAR + ">([\\s\\S]*?)<" + BAR + "/ref" + BAR + ">\\s*<" + BAR + "(?:box|det)" + BAR + ">[\\s\\S]*?<" + BAR + "/(?:box|det)" + BAR + ">")
+    private val REF_ONLY = Regex("<" + BAR + "ref" + BAR + ">([\\s\\S]*?)<" + BAR + "/ref" + BAR + ">")
+    private val BOX = Regex("<" + BAR + "(?:box|det)" + BAR + ">[\\s\\S]*?<" + BAR + "/(?:box|det)" + BAR + ">")
+    private val TAG = Regex("<" + BAR + "/?(?:ref|box|det|grounding|image|[a-z_]+)" + BAR + ">")
+    private val COORDS = Regex("\\[\\[\\s*\\d+(?:\\s*,\\s*\\d+){3}\\s*\\]\\]")
+    private val BARE_ROLE_PREFIX = Regex("^(?:sub_title|image_caption|table_caption|page_number|footnote|header|footer|title|text)[ \t]+(?=[A-Z0-9\\u4e00-\\u9fff\"“‘'(\\[])")
+    fun clean(s: String): String {
+        var r = s.replace(REF_BOX) { m ->
+            val label = m.groupValues[1].trim().lowercase()
+            if (label in ROLES) "" else m.groupValues[1]
+        }
+        r = r.replace(REF_ONLY) { m ->
+            val label = m.groupValues[1].trim().lowercase()
+            if (label in ROLES) "" else m.groupValues[1]
+        }
+        r = r.replace(BOX, "").replace(TAG, "").replace(COORDS, "")
+        return r.lines()
+            .map { line -> line.trimEnd().replace(BARE_ROLE_PREFIX, "") }
+            .filterNot { it.trim() in ROLES }
+            .joinToString("\n")
+            .replace(Regex("\n{3,}"), "\n\n")
+            .trim()
+    }
 }
 
 /** 官方地址：https://api.deepseek.com/v1/tools/ocr（来源：api-docs.deepseek.com/guides/ocr）。 */

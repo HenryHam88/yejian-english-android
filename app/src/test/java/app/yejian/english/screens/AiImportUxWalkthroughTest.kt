@@ -125,10 +125,11 @@ A) Names carry little meaning.
                     val qIds = a1.filter { it.second.startsWith("1.") || it.second.startsWith("A)") }.map { it.first }
                     add(buildJsonObject {
                         put("number", 1)
-                        put("title", "The Secret Life of Urban Trees")
+                        put("title", if (omitTitle) "Urban Forestry and City Ecology" else "The Secret Life of Urban Trees")
                         put("group", "四级阅读")
                         put("topic", "城市自然")
                         put("grade", 3)
+                        if (omitTitle) put("risk", "题目编号有缺漏，请核对")
                         put("body", arr(bodyIds))
                         put("other", buildJsonObject {
                             if (titleId != null) put("标题", arr(listOf(titleId)))
@@ -299,7 +300,7 @@ A) Names carry little meaning.
         // Confirm write page hides internal ID "default", lists the exact article & issue, offers 全部标记已核对
         rule.onNodeWithText("目标书架 · 默认书架").assertExists()
         rule.onNodeWithText("default", substring = true).assertDoesNotExist()
-        rule.onNodeWithText("AI 拟题，请核对", substring = true).assertExists()
+        rule.onNodeWithText("题目编号有缺漏，请核对", substring = true).assertExists()
         rule.onNodeWithText("全部标记已核对").assertExists()
         save("10-light-confirm-write-issues")
 

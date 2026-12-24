@@ -340,4 +340,134 @@ class Review26AgentFixesTest {
         assertEquals("max", body["reasoning_effort"]!!.jsonPrimitive.content)
         assertEquals("enabled", body["thinking"]!!.jsonObject["type"]!!.jsonPrimitive.content)
     }
+
+    // 13. OcrText cleans DeepSeek OCR layout role tags and bare role prefixes without corrupting English prose
+    @Test fun ocrTextCleansRoleLabelsAndPreservesProse() {
+        val rawWithTags = "<｜ref｜>header<｜/ref｜><｜det｜>[[10,10,200,40]]<｜/det｜>\n12/25/26\n" +
+            "<｜ref｜>title<｜/ref｜><｜det｜>[[10,50,500,90]]<｜/det｜>\nPassage One: The Secret of Singing Sand Dunes\n" +
+            "<｜ref｜>text<｜/ref｜><｜det｜>[[10,100,500,300]]<｜/det｜>\nIn roughly thirty-five deserts around the world, sand dunes hum."
+        val cleaned = app.yejian.english.ai.ocr.OcrText.clean(rawWithTags)
+        assertFalse("Should not contain role label 'text': $cleaned", cleaned.contains("text In"))
+        assertFalse("Should not contain role label 'title': $cleaned", cleaned.contains("title Passage"))
+        assertTrue(cleaned.contains("Passage One: The Secret of Singing Sand Dunes"))
+        assertTrue(cleaned.contains("In roughly thirty-five deserts around the world, sand dunes hum."))
+
+        val bare = "header 12/25/26, 12:27 AM\ntitle Passage One: Singing Sand Dunes\ntext In roughly thirty-five deserts...\nText messages are common."
+        val cleanedBare = app.yejian.english.ai.ocr.OcrText.clean(bare)
+        assertFalse(cleanedBare.contains("text In"))
+        assertFalse(cleanedBare.contains("title Passage"))
+        assertTrue(cleanedBare.contains("In roughly thirty-five deserts..."))
+        assertTrue("Normal sentence starting with 'Text ' must be preserved", cleanedBare.contains("Text messages are common."))
+    }
+
+    // 14. Footnote markers are removed deterministically without touching real numbers
+    @Test fun footnoteMarkersCleanedWithoutTouchingRealNumbers() {
+        assertEquals("Introducing dung beetles into fresh cow pats in the pasture.",
+            AgentDocument.cleanFootnoteMarkers("Introducing dung1 beetles into fresh cow pats2 in the pasture."))
+        assertEquals("consumption of a low-calorie yet balanced diet",
+            AgentDocument.cleanFootnoteMarkers("consumption of a low-calorie∗ yet balanced diet"))
+        assertEquals("CO2 and H2O at 30 cm in the 1990s using html5 and utf8",
+            AgentDocument.cleanFootnoteMarkers("CO2 and H2O at 30 cm in the 1990s using html5 and utf8"))
+    }
+
+    // 15. Source-grounded titles are not flagged AI 拟题; truly invented titles keep the flag
+    @Test fun sourceGroundedTitlesNotFlaggedAiTitle() = runBlocking {
+        val items = AgentDocument.evidence(listOf(
+            SmartPage("p1", "exam.pdf", 1, "Passage One: How Maps Shape What We\nNotice\nEvery map is an argument about what matters.\nAdapted from ‘The Serious Search for an Anti-Aging Pill’.\nNo treatment slows aging yet.")
+        ))
+        val index = items.associateBy { it.num }
+        val refFromSource = OutlineRef(1, "How Maps Shape What We Notice", body = listOf(3), risk = "AI拟题")
+        val p1 = AgentDocument.assembleGrounded(refFromSource, index, false) { _, _, _ -> error("no ask") }
+        assertTrue("Wrapped source title must not be flagged AI拟题: ${p1.issues}", p1.issues.none { "拟题" in it })
+
+        val refAdapted = OutlineRef(2, "The Serious Search for an Anti-Aging Pill", body = listOf(5), risk = "AI拟题；图表缺失")
+        val p2 = AgentDocument.assembleGrounded(refAdapted, index, false) { _, _, _ -> error("no ask") }
+        assertTrue("Adapted source title must not be flagged AI拟题: ${p2.issues}", p2.issues.none { "拟题" in it })
+        assertTrue("Non-title risk must be preserved: ${p2.issues}", p2.issues.any { "图表缺失" in it })
+
+        val refInvented = OutlineRef(3, "Completely Invented Reading Title", body = listOf(3))
+        val p3 = AgentDocument.assembleGrounded(refInvented, index, false) { _, _, _ -> error("no ask") }
+        assertTrue("Reasonable invented title belongs in notes, not blocking issues: notes=${p3.notes} issues=${p3.issues}", p3.notes.any { "拟题" in it } && p3.issues.none { "拟题" in it })
+    }
+
+    // 16. Gap-fill (七选五) passages are restored into readable prose from source options + answers
+    @Test fun gapFillPassageRestoredFromOptionsAndAnswers() = runBlocking {
+        val text = """
+            Building a steady reading habit rarely happens by accident. ___36___ Many learners quit early.
+            Start with material where you know most words. ___37___ Working memory stays focused.
+            A. Choose a fixed daily slot.
+            C. The biggest obstacle is picking texts that are too difficult.
+            D. Comfort with vocabulary lets you follow ideas naturally.
+            七选五：36. C  37. D
+        """.trimIndent()
+        val items = AgentDocument.evidence(listOf(SmartPage("p1", "gaokao.pdf", 1, text)))
+        val index = items.associateBy { it.num }
+        val ref = OutlineRef(1, "Building a Steady Reading Habit", body = listOf(1, 2),
+            other = mapOf("题目" to listOf(3, 4, 5), "答案" to listOf(6)))
+        val p = AgentDocument.assembleGrounded(ref, index, false) { _, _, _ -> error("no ask") }
+        assertFalse("Blanks should be restored", p.paragraphs.joinToString(" ").contains("___36___"))
+        assertTrue(p.paragraphs[0].contains("The biggest obstacle is picking texts that are too difficult."))
+        assertTrue(p.paragraphs[1].contains("Comfort with vocabulary lets you follow ideas naturally."))
+        assertTrue("Restored gap-fill must not trigger verify diff warning: ${p.issues}", p.issues.none { "差异" in it })
+    }
+
+    // 17. PageQuality classifies pure text pages and Chinese answer pages as TEXT (not MIXED)
+    @Test fun pageQualityClassifiesDigitalAndChinesePagesAsText() {
+        val digitalShort = app.yejian.english.domain.importer.SourcePage(2, "1. A 2. B", imageAvailable = false)
+        assertEquals(app.yejian.english.domain.importer.PageKind.TEXT, digitalShort.kind)
+        val chineseAnswer = app.yejian.english.domain.importer.SourcePage(2,
+            "答案与解析\n1. A 解析：第一段指出地铁图为了方便乘客一目了然地看到换乘站，牺牲了精确地理距离。",
+            imageAvailable = true)
+        assertEquals(app.yejian.english.domain.importer.PageKind.TEXT, chineseAnswer.kind)
+    }
+
+    // 18. Proposal advice drops optional translation follow-up questions
+    @Test fun formatAdviceDropsOptionalTranslationQuestion() {
+        val advice = ProposalAdvice("概览", "分成两篇。", "是否需要为这两篇短文补充中文译文？")
+        val formatted = AgentDocument.formatAdvice(advice)
+        assertFalse("Optional translation question should be stripped: $formatted", formatted.contains("补充中文译文"))
+    }
+
+    // 19. Deterministic mergeOutlines preserves all line IDs and merges cross-batch continuations
+    @Test fun mergeOutlinesCombinesBatchesAndCrossBatchContinuations() {
+        val items = AgentDocument.evidence(listOf(
+            SmartPage("p1", "big.pdf", 1, "Article One\nFirst sentence ends mid"),
+            SmartPage("p2", "big.pdf", 2, "sentence here.\nArticle Two\nSecond body.")
+        ))
+        val index = items.associateBy { it.num }
+        val b1 = OutlinePlan("批1", listOf(OutlineRef(1, "Article One", body = listOf(2), other = mapOf("标题" to listOf(1)))), mapOf("页眉" to emptyList()))
+        val b2 = OutlinePlan("批2", listOf(
+            OutlineRef(1, "Article One Continuation", body = listOf(3)),
+            OutlineRef(2, "Article Two", body = listOf(5), other = mapOf("标题" to listOf(4)))
+        ))
+        val merged = AgentDocument.mergeOutlines(listOf(b1, b2), index)
+        AgentDocument.validate(merged, items)
+        assertEquals(2, merged.articles.size)
+        assertEquals(listOf(2, 3), merged.articles[0].body)
+        assertEquals(1, merged.articles[0].number)
+        assertEquals(2, merged.articles[1].number)
+    }
+
+    // 20. sanitizeModelRisk strips internal batch wording while preserving genuine content issues
+    @Test fun sanitizeModelRiskStripsInternalBatchPhrases() {
+        assertEquals("", AgentDocument.sanitizeModelRisk("AI拟题；正文在本批末尾截断，后续需续接；跨页续文"))
+        assertEquals("题干流程图缺失", AgentDocument.sanitizeModelRisk("标题取自来源说明；本批末尾正文未完，后续跨页续文需并入本篇；题干流程图缺失"))
+    }
+
+    // 21. mergeOutlines deduplicates repeated passages and unions their questions/answers
+    @Test fun mergeOutlinesDeduplicatesRepeatedPassagesAndUnionsExtras() {
+        val body1 = "Urban trees lower summer street temperatures by shading asphalt and releasing moisture through their leaves."
+        val items = AgentDocument.evidence(listOf(
+            SmartPage("p1", "doc.pdf", 1, "Urban Trees\n$body1\nQ1. How do trees cool streets?\n1. A"),
+            SmartPage("p2", "doc.pdf", 2, "Urban Trees\n$body1\nQ2. What do leaves release?\n2. B")
+        ))
+        val index = items.associateBy { it.num }
+        val p1 = OutlinePlan("批1", listOf(OutlineRef(1, "Urban Trees", body = listOf(2), other = mapOf("标题" to listOf(1), "题目" to listOf(3), "答案" to listOf(4)))))
+        val p2 = OutlinePlan("批2", listOf(OutlineRef(1, "Urban Trees", body = listOf(6), other = mapOf("标题" to listOf(5), "题目" to listOf(7), "答案" to listOf(8)))))
+        val merged = AgentDocument.mergeOutlines(listOf(p1, p2), index)
+        AgentDocument.validate(merged, items)
+        assertEquals("Duplicate passage should be merged into 1", 1, merged.articles.size)
+        assertEquals(listOf(3, 7), merged.articles[0].other["题目"])
+        assertEquals(listOf(4, 8), merged.articles[0].other["答案"])
+    }
 }

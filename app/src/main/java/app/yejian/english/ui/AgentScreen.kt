@@ -715,7 +715,8 @@ import java.io.File
                                 val meta=listOf(r.group,r.topic,r.sources.take(2).joinToString()).filter {it.isNotBlank()}.joinToString(" · ")
                                 if(meta.isNotBlank())Caption(meta)
                                 Text(r.paragraphs.firstOrNull().orEmpty().take(160),fontFamily=FontFamily.Serif)
-                                if(r.issues.isNotEmpty())Caption(if(r.verified)"已人工核对" else r.issues.joinToString(" · "))
+                                if(r.issues.isNotEmpty())Text(if(r.verified)"已人工核对" else r.issues.joinToString(" · "),style=MaterialTheme.typography.bodySmall,color=if(r.verified)c.text2 else c.danger)
+                                if(r.notes.isNotEmpty())Caption(r.notes.joinToString(" · "))
                                 SmartStrip {
                                     TextButton({item=r.key;tab="核对文章"}){Text("查看全文")}
                                     if(!r.locked && r.existing.isBlank())TextButton({w.edit(d.copy(focus=r.key));tab=""}){Text("只改这篇")}
@@ -804,46 +805,53 @@ import java.io.File
                     Caption("目标 · "+rooms.find {it.id==plan.targetId}?.name.orEmpty()+plan.newSpace+" · 共 "+plan.chosen.size+" 篇")
                     PrimaryButton("确认执行本批操作",enabled=idle && item==plan.id){w.commit(item);tab=""}
                 }
-                "确认写入"->if(plan!=null)AgentScroll{
-                    val targetName = rooms.find { it.id == plan.targetId }?.name ?: plan.newSpace.ifBlank { "默认书架" }
-                    Text("目标书架 · $targetName", style = MaterialTheme.typography.titleMedium)
-                    if(plan.removeId.isNotEmpty())Text("移除空间 · "+rooms.find {it.id==plan.removeId}?.name,color=c.danger)
-                    if(plan.newSpace.isNotBlank())Text("新建空间 · "+plan.newSpace)
-                    if(plan.renameTo.isNotBlank())Text("空间改名为 "+plan.renameTo)
+                "确认写入"->if(plan!=null){
                     val unverified = plan.chosen.filter { it.issues.isNotEmpty() && !it.verified }
-                    if (unverified.isNotEmpty()) {
-                        YCard {
-                            Text("以下 ${unverified.size} 篇需要核对后才能写入", style = MaterialTheme.typography.titleSmall, color = c.danger)
-                            Spacer(Modifier.height(6.dp))
-                            unverified.forEach { r ->
-                                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(r.title.ifBlank { "未命名文章" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                        Caption(r.issues.joinToString("；"))
+                    val error = runCatching { plan.checkAccess(g, false) }.exceptionOrNull()
+                    Column(Modifier.weight(1f).fillMaxWidth()) {
+                        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val targetName = rooms.find { it.id == plan.targetId }?.name ?: plan.newSpace.ifBlank { "默认书架" }
+                            Text("目标书架 · $targetName", style = MaterialTheme.typography.titleMedium)
+                            if(plan.removeId.isNotEmpty())Text("移除空间 · "+rooms.find {it.id==plan.removeId}?.name,color=c.danger)
+                            if(plan.newSpace.isNotBlank())Text("新建空间 · "+plan.newSpace)
+                            if(plan.renameTo.isNotBlank())Text("空间改名为 "+plan.renameTo)
+                            if (unverified.isNotEmpty()) {
+                                YCard {
+                                    Text("以下 ${unverified.size} 篇需要核对后才能写入", style = MaterialTheme.typography.titleSmall, color = c.danger)
+                                    Spacer(Modifier.height(6.dp))
+                                    unverified.forEach { r ->
+                                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(r.title.ifBlank { "未命名文章" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                                Caption(r.issues.joinToString("；"))
+                                            }
+                                            TextButton({ item = r.key; tab = "核对文章" }) { Text("查看") }
+                                        }
                                     }
-                                    TextButton({ item = r.key; tab = "核对文章" }) { Text("查看") }
                                 }
                             }
-                            Spacer(Modifier.height(4.dp))
+                            plan.chosen.forEach {r->
+                                if(r.existing.isNotBlank()){
+                                    val original=articles.find {it.id==r.existing}
+                                    Caption("原位置 · "+rooms.find {it.id==original?.spaceId}?.name+" / "+original?.sourceInfo?.group.orEmpty()+" / "+original?.title)
+                                    if(r.action=="trash")Text("移入回收站",color=c.danger)
+                                    if(r.action=="repair")Text("修复断句 · 保留旧版本")
+                                }
+                                Text(r.title + if (r.group.isNotBlank()) " · ${r.group}" else "")
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        if (unverified.isNotEmpty()) {
                             SecondaryButton("全部标记已核对", Modifier.fillMaxWidth()) {
                                 w.edit(d.revise(plan.copy(rows = plan.rows.map {
                                     if (it.include && it.issues.isNotEmpty()) it.copy(verified = true) else it
                                 })))
                             }
+                            Spacer(Modifier.height(6.dp))
                         }
+                        if(error!=null && unverified.isEmpty())Text(error.message.orEmpty(),color=c.danger)
+                        PrimaryButton("确认写入书架",Modifier.fillMaxWidth().padding(bottom = 8.dp),enabled=error==null && idle){if(plan.dangerous){item=plan.id;tab="敏感操作"}else{w.commit();tab=""}}
                     }
-                    plan.chosen.forEach {r->
-                        if(r.existing.isNotBlank()){
-                            val original=articles.find {it.id==r.existing}
-                            Caption("原位置 · "+rooms.find {it.id==original?.spaceId}?.name+" / "+original?.sourceInfo?.group.orEmpty()+" / "+original?.title)
-                            if(r.action=="trash")Text("移入回收站",color=c.danger)
-                            if(r.action=="repair")Text("修复断句 · 保留旧版本")
-                        }
-                        Text(r.title + if (r.group.isNotBlank()) " · ${r.group}" else "")
-                    }
-                    val error=runCatching {plan.checkAccess(g,false)}.exceptionOrNull()
-                    if(error!=null && unverified.isEmpty())Text(error.message.orEmpty(),color=c.danger)
-                    PrimaryButton("确认写入书架",Modifier.fillMaxWidth(),enabled=error==null && idle){if(plan.dangerous){item=plan.id;tab="敏感操作"}else{w.commit();tab=""}}
                 }
             }
         }

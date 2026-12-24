@@ -23,11 +23,13 @@ object PageQuality {
     }
     fun classify(p: SourcePage): PageKind {
         val words = p.text.split(Regex("\\s+")).count { it.length > 1 }
+        val cjk = p.text.count { it in '\u4e00'..'\u9fff' }
+        val effectiveWords = words + cjk / 2
         return when {
             p.text.isBlank() && !p.imageAvailable -> PageKind.EMPTY
             p.text.isBlank() -> PageKind.SCANNED
             score(p.text) < 0.7 -> PageKind.SCANNED
-            words < 15 && p.imageAvailable -> PageKind.MIXED
+            effectiveWords < 15 && p.imageAvailable -> PageKind.MIXED
             else -> PageKind.TEXT
         }
     }

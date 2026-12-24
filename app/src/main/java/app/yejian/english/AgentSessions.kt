@@ -564,27 +564,18 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         val all=withContext(Dispatchers.Default){AgentDocument.evidence(selected)}
         val index=all.associateBy {it.num}
         val batches=AgentDocument.batches(all,(d.window-goal.length-3000).coerceIn(2400,80000))
-        val parts=batches.mapIndexed {i,b->
-            val adjacent=if(batches.size==1)"" else "这是第 "+(i+1)+" 批，前文尾部仅供参考："+batches.getOrNull(i-1)?.last()?.text.orEmpty().takeLast(160)+"。跨页续篇也临时列为文章。"
-            outlineWithRepair("通读",goal+adjacent,AgentDocument.text(b),b,label)
-        }
-        val outline=if(parts.size==1)parts.first() else {
-            var outlines=parts
-            while(outlines.size>1){
-                outlines=outlines.chunked(5).map {block->
-                    if(block.size==1)block.first() else {
-                        val context=block.joinToString("\n"){part->
-                            agentJson.encodeToString(part)+"\n"+part.articles.joinToString("\n"){a->
-                                a.title+" 首尾："+index.getValue(a.body.first()).text.take(140)+" … "+index.getValue(a.body.last()).text.takeLast(140)
-                            }
-                        }
-                        val ids=block.flatMap {p->p.articles.flatMap {it.body+it.other.values.flatten()}+p.excluded.values.flatten()}
-                        outlineWithRepair("合并目录",goal+" 这是各批目录，合并跨页续文，关联答案，保留全部原编号，每篇重新编号。",context,ids.map(index::getValue),label)
+        val batchSlots=Semaphore(3)
+        val parts=coroutineScope {
+            batches.mapIndexed {i,b->
+                async {
+                    batchSlots.withPermit {
+                        val adjacent=if(batches.size==1)"" else "这是第 "+(i+1)+"/"+batches.size+" 批，前文尾部仅供参考："+batches.getOrNull(i-1)?.last()?.text.orEmpty().takeLast(160)+"。跨页续篇也临时列为文章；risk 仅填写面向用户的真实内容问题，不要写「本批」「跨批」「后续续接」等内部处理过程。"
+                        outlineWithRepair("通读",goal+adjacent,AgentDocument.text(b),b,label)
                     }
                 }
-            }
-            outlines.single()
+            }.awaitAll()
         }
+        val outline=AgentDocument.mergeOutlines(parts, index)
         AgentDocument.validate(outline,all)
         d=d.copy(excluded=outline.excluded.mapValues {(_,ids)->ids.map(index::getValue).joinToString("\n"){it.text}}).sayOnce(outline.summary)
         checkpoint()
@@ -592,8 +583,9 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         val slots=Semaphore(3)
         val rows=coroutineScope {outline.articles.map {a->async {slots.withPermit {
             val p=AgentDocument.assembleGrounded(a,index,d.review){stage,prompt,parse->askParsed(stage,prompt,label,parse)}
-            val warnings=(a.body+a.other.values.flatten()).flatMap {id->val p=index.getValue(id).page;listOfNotNull(p.warning.takeIf(String::isNotBlank),pageChecks[p.id])}.distinct()
-            p.copy(issues=(p.issues+warnings).distinct())
+            val pageNotes=(a.body+a.other.values.flatten()).mapNotNull {id->index.getValue(id).page.warning.takeIf(String::isNotBlank)}.distinct()
+            val pageIssues=(a.body+a.other.values.flatten()).mapNotNull {id->pageChecks[index.getValue(id).page.id]}.distinct()
+            p.copy(issues=(p.issues+pageIssues).distinct(), notes=(p.notes+pageNotes).distinct())
         }}}.awaitAll()}
         return outline to rows
     }

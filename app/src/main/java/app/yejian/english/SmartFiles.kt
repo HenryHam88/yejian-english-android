@@ -90,16 +90,21 @@ internal class SmartFiles(val ctx:Context,folder:String="smart-sources") {
                 PDFBoxResourceLoader.init(ctx)
                 PDDocument.load(f).use { doc->
                     val stripper=PDFTextStripper().apply { sortByPosition=false }
-                    (1..doc.numberOfPages).map { n->
+                    val rawPages=(1..doc.numberOfPages).map { n->
                         stripper.startPage=n;stripper.endPage=n
                         val t=stripper.getText(doc).trim()
-                        val kind=SourcePage(n,t).kind
                         val images=runCatching {
                             doc.getPage(n-1).resources?.let { res->res.xObjectNames.any {res.isImageXObject(it)} }
                         }.getOrNull()==true
-                        val needsOcr=t.isBlank() || (kind!=PageKind.TEXT && images)
+                        val kind=SourcePage(n,t,imageAvailable=images).kind
+                        Triple(n, t, images to kind)
+                    }
+                    val mostlyDigital=rawPages.count { it.third.second==PageKind.TEXT } >= 2
+                    rawPages.map { (n, t, meta) ->
+                        val (images, kind)=meta
+                        val needsOcr=kind==PageKind.SCANNED || (kind==PageKind.MIXED && images && !mostlyDigital)
                         SmartPage(key,name,n,t,scan=needsOcr || images,selected=needsOcr,stamp=time,
-                            warning=if(kind==PageKind.MIXED)"文字较少，可选择保留文字层" else if(images && kind==PageKind.TEXT)"含图片，默认读取文字层，若有遗漏可在校对中启用 OCR" else "")
+                            warning=if(kind==PageKind.MIXED && !mostlyDigital)"文字较少，可选择保留文字层" else if(images && kind==PageKind.TEXT)"含图片，默认读取文字层，若有遗漏可在校对中启用 OCR" else "")
                     }
                 }
             }
