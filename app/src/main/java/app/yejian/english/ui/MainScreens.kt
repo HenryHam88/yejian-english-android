@@ -182,49 +182,102 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit,
                 fontSize = 31.sp, lineHeight = 38.sp), maxLines = 3, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(16.dp))
             PaperArt(coverFor(cont.title), Modifier.fillMaxWidth().aspectRatio(1.75f))
+            Spacer(Modifier.height(10.dp))
+            ThinProgress(p, height = 4.dp, color = c.primary, trackColor = if (c.isDark) c.line else Color(0xFFE2DDD4))
             Spacer(Modifier.height(6.dp))
-            Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(when {
                     cont.status == ReadingStatus.COMPLETED -> "回顾文章 →"
-                    cont.lastOpenedAt == 0L -> "继续阅读 →"
+                    p >= 0.99f -> "再读一遍 →"
                     else -> "继续阅读 →"
                 }, Modifier.weight(1f), color = c.primary, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium))
-                Caption("已读 " + (p * 100).toInt() + "%")
+                Text("已读 " + (p * 100).toInt() + "%", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = c.text2)
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Hairline()
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(18.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("今日学习", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium), color = c.text)
+            Text("今日学习", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium, fontSize = 20.sp), color = c.text)
             val taskCount = state.tasks.items.count { it.status == "进行中" || it.status == "等待确认" }
-            Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable { state.tasks.show = true }.padding(vertical = 4.dp, horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (taskCount > 0) "任务中心 · $taskCount" else "任务中心", style = MaterialTheme.typography.bodyMedium, color = c.text2)
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = c.text2)
+            Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { state.tasks.show = true }.padding(vertical = 4.dp, horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (taskCount > 0) "任务中心 · $taskCount" else "任务中心", style = MaterialTheme.typography.bodySmall, color = c.text2)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp), tint = c.text3)
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(14.dp)).clickable { openReviewHome = true }.padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Icon(androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_layers), null, Modifier.size(20.dp), tint = c.text2)
-            Spacer(Modifier.width(12.dp))
-            Text("闪卡复习", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal), color = c.text)
-            Text("${dueIds.size} 张", style = MaterialTheme.typography.bodyMedium, color = c.text2)
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = c.text2)
-        }
-        if (onPlans != null) {
-            val plans by state.game.plans.collectAsState()
-            val activePlan = plans.values.firstOrNull()
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onPlans).padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Icon(androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_flag), null, Modifier.size(20.dp), tint = c.text2)
-                Spacer(Modifier.width(12.dp))
-                Text("长期闯关", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal), color = c.text)
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            YCard(Modifier.weight(1f), onClick = { openReviewHome = true }, padding = 14.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_layers), null, Modifier.size(18.dp), tint = c.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Text("闪卡复习", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = c.text)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp), tint = c.text3)
+                }
+                Spacer(Modifier.height(10.dp))
+                if (dueIds.isEmpty()) {
+                    Text("今天没有待复习", style = MaterialTheme.typography.bodySmall, color = c.text2)
+                } else {
+                    Text("${dueIds.size} 张待复习", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), color = c.primary)
+                }
+            }
+            if (onPlans != null) {
+                val plans by state.game.plans.collectAsState()
+                val activePlan = plans.values.firstOrNull()
                 val rightLabel = if (activePlan != null && activePlan.levels.isNotEmpty()) {
                     "第 ${activePlan.current().coerceAtMost(activePlan.levels.lastIndex) + 1} 关"
-                } else "${plans.size} 个计划"
-                Text(rightLabel, style = MaterialTheme.typography.bodyMedium, color = c.text2)
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = c.text2)
+                } else if (plans.isEmpty()) "尚未开始" else "${plans.size} 个计划"
+                YCard(Modifier.weight(1f), onClick = onPlans, padding = 14.dp) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_flag), null, Modifier.size(18.dp), tint = c.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text("长期闯关", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = c.text)
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp), tint = c.text3)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(rightLabel, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), color = c.text)
+                }
+            }
+        }
+        val activeSession by state.sessions.current.collectAsState()
+        val hasPendingImport = activeSession.pendingPages().isNotEmpty() || activeSession.plan != null || activeSession.pending.isNotBlank()
+        if (hasPendingImport) {
+            Spacer(Modifier.height(12.dp))
+            YCard(onClick = onImport, padding = 14.dp, emphasized = true) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("继续上次的 AI 导入", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = c.text)
+                        val desc = when {
+                            activeSession.plan != null -> "已有 ${activeSession.plan!!.rows.size} 篇整理结果待写入"
+                            activeSession.pendingPages().isNotEmpty() -> "${activeSession.pendingPages().size} 份资料等待整理"
+                            else -> "有一项未完成的整理任务"
+                        }
+                        Text(desc, style = MaterialTheme.typography.bodySmall, color = c.text2, modifier = Modifier.padding(top = 2.dp))
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = c.primary)
+                }
+            }
+        } else {
+            val recent = real.filter { it.id != cont.id }.take(2)
+            if (recent.isNotEmpty()) {
+                Spacer(Modifier.height(20.dp))
+                Text("最近文章", style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium), color = c.text2)
+                Spacer(Modifier.height(8.dp))
+                YCard(padding = 0.dp) {
+                    recent.forEachIndexed { idx, a ->
+                        if (idx > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), thickness = 0.5.dp, color = c.line.copy(alpha = 0.45f))
+                        Row(
+                            Modifier.fillMaxWidth().clickable { state.openTab = 0; onOpen(a.id) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(a.title, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontWeight = FontWeight.Medium),
+                                    color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val pct = ((progress[a.id] ?: 0f) * 100).toInt()
+                                Text(if (pct > 0) "已读 $pct%" else a.status.zh, style = MaterialTheme.typography.bodySmall, color = c.text3, modifier = Modifier.padding(top = 2.dp))
+                            }
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = c.text3)
+                        }
+                    }
+                }
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -315,6 +368,6 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit,
             Spacer(Modifier.height(12.dp))
             YButton("导入新文章", Modifier.fillMaxWidth(), kind = ButtonKind.PRIMARY, icon = Icons.Default.Add, onClick = onImport)
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(96.dp))
     }
 }

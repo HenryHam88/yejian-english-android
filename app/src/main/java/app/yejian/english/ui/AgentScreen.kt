@@ -6,7 +6,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material3.*
 import androidx.compose.ui.res.painterResource
 import app.yejian.english.R
@@ -27,7 +29,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -129,32 +134,24 @@ import java.io.File
                     IconActionButton(Icons.Default.MoreVert, "设置") { tab="设置" }
                 }
             }
-            val shownAlert=alert.ifBlank { if(d.pending.isNotBlank()) d.lastError else "" }
-            if(shownAlert.isNotEmpty())TextButton({w.alert.value="";if(d.lastError.isNotEmpty())w.edit(d.copy(lastError=""))}){Text(shownAlert,color=c.danger)}
-            if(!idle){
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                val stream by w.live.collectAsState()
-                if(stream.isNotBlank())Text(stream.takeLast(180),maxLines=4)
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    Text(busy,Modifier.weight(1f))
-                    if(busy !in listOf("写入中","撤销中","切换中"))TextButton({w.pause()}){Text("暂停")}
+            val shownAlert = alert.ifBlank { if (d.pending.isNotBlank()) d.lastError else "" }
+            if (tab != "" && shownAlert.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(c.dangerSoft).padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(shownAlert, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = c.danger)
+                    Text("关闭", style = MaterialTheme.typography.labelMedium, color = c.danger,
+                        modifier = Modifier.clickable { w.alert.value = ""; if (d.lastError.isNotEmpty()) w.edit(d.copy(lastError = "")) }.padding(start = 8.dp))
+                }
+            }
+            if (tab != "" && !idle) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape), color = c.primary, trackColor = c.track)
+                Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Caption(busy, Modifier.weight(1f))
+                    if (busy !in listOf("写入中", "撤销中", "切换中")) TextButton({ w.pause() }) { Text("暂停") }
                 }
             }
             when(tab){
                 ""->{
-                    if (d.pages.isNotEmpty() || g.readable.isNotEmpty()) {
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (d.pages.isNotEmpty()) {
-                                Text("已添加 ${d.pages.size} 页", style = MaterialTheme.typography.bodySmall, color = c.primary,
-                                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { tab = "资料" }.padding(horizontal = 6.dp, vertical = 4.dp))
-                            }
-                            if (g.readable.isNotEmpty()) {
-                                Text("已选书架 ${g.readable.size} 篇", style = MaterialTheme.typography.bodySmall, color = c.primary,
-                                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { tab = "书架" }.padding(horizontal = 6.dp, vertical = 4.dp))
-                            }
-                        }
-                    }
                     if (!modelConfigured) {
                         YCard {
                             Text("尚未配置 AI 模型", style = MaterialTheme.typography.titleSmall, color = c.danger)
@@ -191,36 +188,53 @@ import java.io.File
                                 TextButton({w.edit(d.copy(draft=q))}){Text(q)}
                             }
                         }
-                        itemsIndexed(d.turns){index,t->
+                        val visibleTurns = d.turns.mapIndexedNotNull { idx, t ->
+                            val trimmed = t.text.trim()
+                            val isZeroNoise = !t.user && trimmed.startsWith("已添加 ") && trimmed.contains("重复跳过 0 页")
+                            val isDupCommit = !t.user && d.receipts.isNotEmpty() && (
+                                trimmed.startsWith("已存入书架") || trimmed.startsWith("草稿 ") && trimmed.contains("篇待核对")
+                            )
+                            if (isZeroNoise || isDupCommit) null else idx to t
+                        }
+                        val firstUserIdx = visibleTurns.firstOrNull { it.second.user }?.first
+                        itemsIndexed(visibleTurns, key = { _, pair -> "turn-${pair.first}" }) { pos, (index, t) ->
                             if (t.user) {
                                 var branchOpen by remember(index) { mutableStateOf(false) }
                                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                                    Column(Modifier.widthIn(max = 290.dp).clip(RoundedCornerShape(22.dp)).background(c.bgAlt)
-                                        .clickable(enabled = idle) { branchOpen = !branchOpen }.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                                        if (d.pages.isNotEmpty() && index == d.turns.indexOfFirst { it.user }) {
+                                    Column(
+                                        Modifier.widthIn(max = 296.dp)
+                                            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp))
+                                            .background(c.userBubble)
+                                            .clickable(enabled = idle) { branchOpen = !branchOpen }
+                                            .padding(horizontal = 15.dp, vertical = 11.dp)
+                                    ) {
+                                        if (d.pages.isNotEmpty() && index == firstUserIdx) {
                                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
-                                                Icon(painterResource(R.drawable.agent_document), null, Modifier.size(18.dp), tint = c.primary)
+                                                Icon(painterResource(R.drawable.agent_document), null, Modifier.size(16.dp), tint = c.primary)
                                                 Spacer(Modifier.width(6.dp))
-                                                Text(d.pages.first().name.ifBlank { "已附资料 · ${d.pages.size} 页" },
-                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(
+                                                    d.pages.first().name.ifBlank { "已附资料 · ${d.pages.size} 份" },
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                                    color = c.primary, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                         }
-                                        SelectionContainer { AgentMessage(t.text) }
+                                        SelectionContainer { AgentMessage(t.text, collapsible = false) }
                                         if (branchOpen && idle) TextButton({ item = index.toString(); tab = "从此处分支" }, contentPadding = PaddingValues(0.dp)) {
                                             Text("编辑并新建分支", style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
                                 }
                             } else {
-                                val prevAssistant = index > 0 && !d.turns[index - 1].user
+                                val prevAssistant = pos > 0 && !visibleTurns[pos - 1].second.user
                                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
                                     if (!prevAssistant) {
-                                        Icon(painterResource(R.drawable.paper_mark), null, Modifier.padding(top = 2.dp, end = 8.dp).size(20.dp), tint = c.primary)
+                                        Icon(painterResource(R.drawable.paper_mark), null, Modifier.padding(top = 3.dp, end = 10.dp).size(18.dp), tint = c.primary)
                                     } else {
                                         Spacer(Modifier.width(28.dp))
                                     }
                                     Column(Modifier.weight(1f)) {
-                                        SelectionContainer { AgentMessage(t.text) }
+                                        SelectionContainer { AgentMessage(t.text, collapsible = true) }
                                     }
                                 }
                             }
@@ -232,7 +246,7 @@ import java.io.File
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf("拍照" to R.drawable.agent_camera, "相册" to R.drawable.agent_photo,
                                         "文档" to R.drawable.agent_document, "粘贴文字" to R.drawable.agent_paste).forEach { (name, icon) ->
-                                        Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(c.bgAlt)
+                                        Column(Modifier.weight(1f).clip(RoundedCornerShape(Radii.inner)).background(c.bgAlt)
                                             .clickable(enabled = idle) { addSource(name) }.padding(vertical = 12.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally) {
                                             Icon(painterResource(icon), null, tint = c.primary, modifier = Modifier.size(20.dp))
@@ -244,9 +258,115 @@ import java.io.File
                                 TextButton({ addSource("书架") }, enabled = idle, contentPadding = PaddingValues(0.dp)) { Text("从书架选择已有文章  ›") }
                             }
                         }
-                        if (d.proposedPlan.isNotBlank() && plan == null && idle && d.pendingPages().isNotEmpty() && d.lastError.isBlank() && d.pending.isBlank()) item(key = "proposal-actions") {
-                            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                PrimaryButton("按方案开始整理", Modifier.weight(1f), enabled = g.cloud && modelConfigured && idle) {
+                        if (!idle) item(key = "progress-card") {
+                            val stream by w.live.collectAsState()
+                            val steps = listOf("读取资料", "分篇", "核对原文", "生成结果")
+                            val activeStep = when {
+                                busy.contains("写入") || busy.contains("生成") || busy.contains("保存") -> 3
+                                busy.contains("核对") || busy.contains("正文") || busy.contains("整理") -> 2
+                                busy.contains("分篇") || busy.contains("方案") || busy.contains("思考") || busy.startsWith("通读") -> 1
+                                else -> 0
+                            }
+                            YCard {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(friendlyBusy(busy), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = c.text)
+                                    if (busy !in listOf("写入中", "撤销中", "切换中")) {
+                                        Text("暂停", style = MaterialTheme.typography.labelMedium, color = c.text2,
+                                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { w.pause() }.padding(horizontal = 8.dp, vertical = 4.dp))
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    steps.forEachIndexed { i, label ->
+                                        val done = i < activeStep
+                                        val current = i == activeStep
+                                        Row(Modifier.fillMaxWidth().heightIn(min = 30.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                                                when {
+                                                    done -> Box(Modifier.size(20.dp).clip(CircleShape).background(c.successSoft), contentAlignment = Alignment.Center) {
+                                                        Text("✓", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = c.success)
+                                                    }
+                                                    current -> Box(Modifier.size(20.dp).clip(CircleShape).background(if (c.isDark) c.selection else c.userBubble), contentAlignment = Alignment.Center) {
+                                                        Box(Modifier.size(8.dp).clip(CircleShape).background(c.primary))
+                                                    }
+                                                    else -> Box(Modifier.size(18.dp).clip(CircleShape).border(1.5.dp, c.line, CircleShape))
+                                                }
+                                            }
+                                            Spacer(Modifier.width(10.dp))
+                                            Text(
+                                                label,
+                                                Modifier.weight(1f),
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal),
+                                                color = when {
+                                                    done -> c.text
+                                                    current -> c.primary
+                                                    else -> c.text2
+                                                }
+                                            )
+                                            if (current) Text("进行中", style = MaterialTheme.typography.labelSmall, color = c.primary)
+                                        }
+                                        if (current) {
+                                            LinearProgressIndicator(
+                                                Modifier.padding(start = 32.dp, end = 4.dp, bottom = 6.dp).fillMaxWidth().height(3.dp).clip(CircleShape),
+                                                color = c.primary,
+                                                trackColor = if (c.isDark) c.line else c.selection,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (stream.isNotBlank()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(stream.takeLast(140), style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        if (shownAlert.isNotEmpty() && idle) item(key = "error-card") {
+                            var showDetail by remember(shownAlert) { mutableStateOf(false) }
+                            val friendlyCause = remember(shownAlert) {
+                                shownAlert.replace(Regex("""[（(]?HTTP\s*\d+[）)]?"""), "").trim().ifEmpty { "模型服务暂时没有响应，请稍后重试。" }
+                            }
+                            YCard {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(28.dp).clip(CircleShape).background(c.dangerSoft), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.Warning, null, Modifier.size(16.dp), tint = c.danger)
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Text("整理未能完成", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = c.text)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(friendlyCause, style = MaterialTheme.typography.bodyMedium, color = c.text2)
+                                if (friendlyCause != shownAlert) {
+                                    Text(
+                                        if (showDetail) "收起详情" else "查看详情",
+                                        style = MaterialTheme.typography.labelSmall, color = c.text3,
+                                        modifier = Modifier.clickable { showDetail = !showDetail }.padding(top = 4.dp)
+                                    )
+                                    if (showDetail) Caption(shownAlert, Modifier.padding(top = 2.dp))
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    PrimaryButton(if (d.pending.isNotBlank()) "继续上次任务" else "重试", Modifier.weight(1f), enabled = modelConfigured && idle) {
+                                        w.alert.value = ""
+                                        if (d.lastError.isNotEmpty()) w.edit(d.copy(lastError = ""))
+                                        if (d.pending.isNotBlank()) {
+                                            if (d.sendConfirmed && !d.refreshAll) {
+                                                w.send(d.pending, true, w.services(), true)
+                                            } else {
+                                                retry = true; tab = "发送确认"
+                                            }
+                                        }
+                                    }
+                                    SecondaryButton("修改要求", Modifier.weight(1f)) {
+                                        w.alert.value = ""
+                                        if (d.lastError.isNotEmpty()) w.edit(d.copy(lastError = ""))
+                                        runCatching { inputFocus.requestFocus() }
+                                    }
+                                }
+                            }
+                        }
+                        if (d.proposedPlan.isNotBlank() && plan == null && idle && d.pendingPages().isNotEmpty() && shownAlert.isEmpty() && d.pending.isBlank()) item(key = "proposal-actions") {
+                            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                ProposalPrimaryButton("按方案开始整理", Modifier.weight(1f), enabled = g.cloud && modelConfigured && idle) {
                                     w.alert.value = ""
                                     w.send("按方案开始整理", true, w.services(), false)
                                 }
@@ -256,64 +376,129 @@ import java.io.File
                             }
                         }
                         if (plan != null && idle) item(key = "inline-plan") {
-                            Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                                HorizontalDivider(color = c.line.copy(alpha = 0.55f), thickness = 0.5.dp)
-                                plan.rows.forEachIndexed { idx, row ->
-                                    Row(Modifier.fillMaxWidth().clickable { tab = "整理结果" }.padding(vertical = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically) {
-                                        Text("%02d".format(idx + 1),
-                                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic, fontSize = 18.sp),
-                                            color = c.primary, modifier = Modifier.width(34.dp))
-                                        Text(row.title.ifBlank { "未命名文章" },
-                                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 18.sp),
-                                            color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = c.text2)
+                            Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.Check, null, Modifier.size(15.dp), tint = c.success)
+                                    Text("已整理 ${plan.rows.size} 篇", style = MaterialTheme.typography.labelMedium, color = c.text2)
+                                }
+                                YCard(padding = 16.dp) {
+                                    plan.rows.forEachIndexed { idx, row ->
+                                        if (idx > 0) HorizontalDivider(color = c.line.copy(alpha = 0.4f), thickness = 0.5.dp)
+                                        Row(Modifier.fillMaxWidth().clickable { tab = "整理结果" }.padding(vertical = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically) {
+                                            Text("%02d".format(idx + 1),
+                                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                                color = c.text3, modifier = Modifier.width(28.dp))
+                                            Text(row.title.ifBlank { "未命名文章" },
+                                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 17.sp),
+                                                color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = c.text3)
+                                        }
                                     }
-                                    HorizontalDivider(color = c.line.copy(alpha = 0.55f), thickness = 0.5.dp)
+                                    HorizontalDivider(color = c.line.copy(alpha = 0.4f), thickness = 0.5.dp)
+                                    Row(Modifier.fillMaxWidth().clickable { tab = "权限与空间" }.padding(top = 12.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Text("存入书架", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = c.text2)
+                                        Text(dest, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = c.text)
+                                        Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp), tint = c.text3)
+                                    }
                                 }
-                                Spacer(Modifier.height(14.dp))
-                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { tab = "权限与空间" }.padding(vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Text("存入空间", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = c.text)
-                                    Text(dest, style = MaterialTheme.typography.bodyLarge, color = c.text)
-                                    Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp), tint = c.text2)
-                                }
-                                Spacer(Modifier.height(12.dp))
                                 PrimaryButton("查看并写入 ${plan.rows.size} 篇", Modifier.fillMaxWidth()) { tab = "整理结果" }
                             }
                         }
-                        items(d.receipts.reversed()){r->
-                            YCard {
-                                Text("已保存 "+r.ids.size+" 篇")
-                                r.ids.forEach {id->
-                                    val a=articles.find {it.id==id}
-                                    SmartStrip {
-                                        if(a!=null)TextButton({open(id)}){Text("阅读 · "+a.title.take(24))}
-                                        else Caption("已移出书架")
-                                        if(!r.merged && r.note.isEmpty() && id !in r.undone)
-                                            TextButton({item=r.id;only=id;tab="撤销入库"}){Text("撤销此篇")}
+                        items(d.receipts.reversed(), key = { "receipt-${it.id}" }) { r ->
+                            var menuOpen by remember(r.id) { mutableStateOf(false) }
+                            YCard(padding = 16.dp) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(26.dp).clip(CircleShape).background(c.successSoft), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.Check, null, Modifier.size(15.dp), tint = c.success)
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Text("已存入书架 · ${r.ids.size} 篇", Modifier.weight(1f),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = c.text)
+                                    if (r.note.isBlank()) {
+                                        Box {
+                                            IconButton({ menuOpen = true }, Modifier.size(32.dp)) {
+                                                Icon(Icons.Default.MoreVert, "更多操作", Modifier.size(18.dp), tint = c.text3)
+                                            }
+                                            DropdownMenu(menuOpen, { menuOpen = false }, containerColor = c.surface) {
+                                                DropdownMenuItem({ Text("撤销本次导入", color = c.danger) }, {
+                                                    menuOpen = false; item = r.id; only = ""; tab = "撤销入库"
+                                                })
+                                                if (!r.merged) {
+                                                    r.ids.filter { it !in r.undone }.forEach { id ->
+                                                        val a = articles.find { it.id == id }
+                                                        if (a != null) {
+                                                            DropdownMenuItem({ Text("撤销 · ${a.title.take(18)}") }, {
+                                                                menuOpen = false; item = r.id; only = id; tab = "撤销入库"
+                                                            })
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                SecondaryButton("去书架查看", Modifier.fillMaxWidth()) { openShelf(g.destination.ifBlank { "default" }) }
-                                if(r.note.isBlank())TextButton({item=r.id;only="";tab="撤销入库"}){Text("撤销本批次")}
-                                else Caption(r.note)
+                                Spacer(Modifier.height(10.dp))
+                                // 回执里的 id 来自数据库主键顺序，不一定是原文顺序；按来源顺序展示
+                                val orderedIds = r.ids.sortedBy { id -> articles.find { it.id == id }?.sourceInfo?.order ?: Int.MAX_VALUE }
+                                orderedIds.forEachIndexed { idx, id ->
+                                    if (idx > 0) HorizontalDivider(color = c.line.copy(alpha = 0.35f), thickness = 0.5.dp)
+                                    val a = articles.find { it.id == id }
+                                    Row(
+                                        Modifier.fillMaxWidth()
+                                            .then(if (a != null) Modifier.clickable { open(id) } else Modifier)
+                                            .padding(vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            a?.title ?: "已移出书架",
+                                            Modifier.weight(1f),
+                                            style = MaterialTheme.typography.bodyLarge.copy(fontFamily = if (a != null) FontFamily.Serif else FontFamily.Default),
+                                            color = if (a != null) c.text else c.text3,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (a != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = c.text3)
+                                    }
+                                }
+                                Spacer(Modifier.height(12.dp))
+                                PrimaryButton("去书架查看", Modifier.fillMaxWidth()) { openShelf(g.destination.ifBlank { "default" }) }
+                                if (r.note.isNotBlank()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Caption(r.note)
+                                }
                             }
                         }
                     }
-                    if(idle && d.pendingPages().isNotEmpty())TextButton({tab="资料"}){
-                        Text("待整理 "+d.pendingPages().size+" 页 · 查看或移除")
-                    }
-                    if(idle && d.pending.isNotBlank())TextButton({
-                        w.alert.value=""
-                        if(d.lastError.isNotEmpty())w.edit(d.copy(lastError=""))
-                        if(d.sendConfirmed && !d.refreshAll){
-                            w.send(d.pending,true,w.services(),true)
-                        }else{
-                            retry=true;tab="发送确认"
+                    val activePages = d.pages.count { !it.exclude }
+                    if (idle && (activePages > 0 || g.readable.isNotEmpty())) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (activePages > 0) {
+                                Row(
+                                    Modifier.clip(RoundedCornerShape(10.dp)).background(c.bgAlt)
+                                        .clickable { tab = "资料" }.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(painterResource(R.drawable.agent_document), null, Modifier.size(14.dp), tint = c.primary)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("已添加 ${activePages} 份资料 · 查看", style = MaterialTheme.typography.labelMedium, color = c.text2)
+                                }
+                            }
+                            if (g.readable.isNotEmpty()) {
+                                Text(
+                                    "已选书架 ${g.readable.size} 篇 · 查看",
+                                    style = MaterialTheme.typography.labelMedium, color = c.primary,
+                                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(c.bgAlt)
+                                        .clickable { tab = "书架" }.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
                         }
-                    }){Text("继续上次任务")}
-                    if(d.focus.isNotEmpty())TextButton({w.edit(d.copy(focus=""))}){Text("只改选中篇 · 取消")}
+                    }
+                    if (d.focus.isNotEmpty()) TextButton({ w.edit(d.copy(focus = "")) }) { Text("只改选中篇 · 取消") }
                     if (idle && pasteOffer && d.draft.length >= 100) {
                         YCard {
                             Text("检测到较长文本，是否作为待整理资料添加？", style = MaterialTheme.typography.bodyMedium)
@@ -671,69 +856,137 @@ import java.io.File
                     }
                 }
                 "整理结果"->if(plan!=null){
-                    SmartStrip{
-                        TextButton({tab="权限与空间"}){Text("存入 · $dest")}
-                        if(d.past.isNotEmpty())TextButton({tab="草稿版本"}){Text("版本")}
-                        if(d.past.isNotEmpty())TextButton({w.edit(d.undoDraft())}){Text("撤销")}
-                        if(d.future.isNotEmpty())TextButton({w.edit(d.redoDraft())}){Text("重做")}
+                    val unverified = plan.chosen.filter { it.issues.isNotEmpty() && !it.verified }
+                    val accessError = runCatching { plan.checkAccess(g, false) }.exceptionOrNull()
+                    val directWrite = unverified.isEmpty() && accessError == null && !plan.dangerous && plan.chosen.isNotEmpty()
+                    Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(10.dp)).clickable { tab = "权限与空间" }.padding(vertical = 4.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("将存入 · $dest", style = MaterialTheme.typography.bodyMedium, color = c.text2)
+                            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp), tint = c.text3)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (d.past.isNotEmpty()) TextButton({ w.edit(d.undoDraft()) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("撤销", style = MaterialTheme.typography.labelMedium) }
+                        if (d.future.isNotEmpty()) TextButton({ w.edit(d.redoDraft()) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("重做", style = MaterialTheme.typography.labelMedium) }
+                        if (d.past.isNotEmpty()) TextButton({ tab = "草稿版本" }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("版本", style = MaterialTheme.typography.labelMedium) }
                     }
-                    LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+                        if (unverified.isNotEmpty()) item(key = "unverified-banner") {
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.amberSoft).padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Warning, null, Modifier.size(16.dp), tint = c.amber)
+                                Spacer(Modifier.width(8.dp))
+                                Text("有 ${unverified.size} 篇存在待核对项，请核对后写入", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = c.amber)
+                            }
+                        }
                         if (d.excluded.isNotEmpty()) item(key = "excluded-summary") {
                             var showExcluded by remember { mutableStateOf(false) }
-                            YCard {
+                            YCard(padding = 14.dp) {
                                 Row(Modifier.fillMaxWidth().clickable { showExcluded = !showExcluded }, verticalAlignment = Alignment.CenterVertically) {
-                                    Text("已排除 ${d.excluded.size} 类无关内容（不写入正文）", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                    Text(if (showExcluded) "收起" else "展开查看", color = c.primary, style = MaterialTheme.typography.labelLarge)
+                                    Text("已排除 ${d.excluded.size} 类无关内容（不写入正文）", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = c.text2)
+                                    Text(if (showExcluded) "收起" else "展开查看", color = c.primary, style = MaterialTheme.typography.labelMedium)
                                 }
                                 if (showExcluded) {
-                                    Spacer(Modifier.height(6.dp))
+                                    Spacer(Modifier.height(8.dp))
+                                    HorizontalDivider(color = c.line.copy(alpha = 0.4f), thickness = 0.5.dp)
+                                    Spacer(Modifier.height(8.dp))
                                     d.excluded.forEach { (reason, content) ->
                                         Caption("排除原因 · $reason")
-                                        SelectionContainer { Text(content, style = MaterialTheme.typography.bodySmall) }
+                                        SelectionContainer { Text(content, style = MaterialTheme.typography.bodySmall, color = c.text2) }
+                                        Spacer(Modifier.height(6.dp))
                                     }
                                 }
                             }
                         }
-                        itemsIndexed(plan.rows,key={_, row -> row.key}){position,r->
-                            Column(Modifier.fillMaxWidth().padding(vertical=6.dp)) {
-                                HorizontalDivider(color=c.line)
-                                Text((position+1).toString().padStart(2,'0'), color=c.primary,
-                                    style=MaterialTheme.typography.titleLarge.copy(fontFamily=androidx.compose.ui.text.font.FontFamily.Serif,
-                                        fontStyle=androidx.compose.ui.text.font.FontStyle.Italic))
-                                Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                        itemsIndexed(plan.rows, key = { _, row -> row.key }) { position, r ->
+                            var cardMenu by remember(r.key) { mutableStateOf(false) }
+                            YCard(padding = 16.dp) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        r.title.ifBlank { "未命名文章" },
-                                        style=MaterialTheme.typography.titleMedium.copy(fontFamily=FontFamily.Serif,fontWeight=FontWeight.Medium),
-                                        color=c.text,
-                                        modifier=Modifier.weight(1f).clickable { item=r.key; tab="核对文章" }.padding(end=10.dp)
+                                        (position + 1).toString().padStart(2, '0'),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        color = c.text3
                                     )
+                                    if (r.locked) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Pill("已锁定", Tone.OUTLINE)
+                                    }
+                                    Spacer(Modifier.weight(1f))
                                     Switch(
-                                        checked=r.include,
-                                        onCheckedChange={ yes->w.edit(d.revise(plan.copy(rows=plan.rows.map {if(it.key==r.key)r.copy(include=yes) else it}))) }
+                                        checked = r.include,
+                                        colors = ySwitchColors(),
+                                        onCheckedChange = { yes -> w.edit(d.revise(plan.copy(rows = plan.rows.map { if (it.key == r.key) r.copy(include = yes) else it }))) }
                                     )
                                 }
-                                val meta=listOf(r.group,r.topic,r.sources.take(2).joinToString()).filter {it.isNotBlank()}.joinToString(" · ")
-                                if(meta.isNotBlank())Caption(meta)
-                                Text(r.paragraphs.firstOrNull().orEmpty().take(160),fontFamily=FontFamily.Serif)
-                                if(r.issues.isNotEmpty())Text(if(r.verified)"已人工核对" else r.issues.joinToString(" · "),style=MaterialTheme.typography.bodySmall,color=if(r.verified)c.text2 else c.danger)
-                                if(r.notes.isNotEmpty())Caption(r.notes.joinToString(" · "))
-                                SmartStrip {
-                                    TextButton({item=r.key;tab="核对文章"}){Text("查看全文")}
-                                    if(!r.locked && r.existing.isBlank())TextButton({w.edit(d.copy(focus=r.key));tab=""}){Text("只改这篇")}
-                                    TextButton({w.edit(d.revise(plan.copy(rows=plan.rows.map {if(it.key==r.key)r.copy(locked=!r.locked) else it})))}){Text(if(r.locked)"解锁" else "锁定")}
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    r.title.ifBlank { "未命名文章" },
+                                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 19.sp, lineHeight = 25.sp),
+                                    color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth().clickable { item = r.key; tab = "核对文章" }
+                                )
+                                val sourceMeta = listOf(r.group, r.sources.take(2).joinToString(" · ")).filter { it.isNotBlank() }.joinToString(" · ")
+                                Spacer(Modifier.height(6.dp))
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (sourceMeta.isNotBlank()) {
+                                        Text(sourceMeta, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = c.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    } else {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                    if (r.issues.isNotEmpty()) {
+                                        Pill(if (r.verified) "已核对" else "需要核对", if (r.verified) Tone.SUCCESS else Tone.AMBER)
+                                    } else if (r.notes.isNotEmpty()) {
+                                        Pill(r.notes.first().take(12), Tone.NEUTRAL)
+                                    }
+                                }
+                                if (r.issues.isNotEmpty() && !r.verified) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(r.issues.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = c.amber)
+                                } else if (r.notes.isNotEmpty()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(r.notes.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = c.text3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    r.paragraphs.firstOrNull().orEmpty(),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Serif, lineHeight = 22.sp),
+                                    color = c.text2, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth().clickable { item = r.key; tab = "核对文章" }
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "查看 / 编辑",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                                        color = c.primary,
+                                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { item = r.key; tab = "核对文章" }.padding(vertical = 6.dp, horizontal = 2.dp)
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Box {
+                                        IconButton({ cardMenu = true }, Modifier.size(36.dp)) {
+                                            Icon(Icons.Default.MoreVert, "更多文章操作", Modifier.size(18.dp), tint = c.text3)
+                                        }
+                                        DropdownMenu(cardMenu, { cardMenu = false }, containerColor = c.surface) {
+                                            if (!r.locked && r.existing.isBlank()) {
+                                                DropdownMenuItem({ Text("只改这篇") }, { cardMenu = false; w.edit(d.copy(focus = r.key)); tab = "" })
+                                            }
+                                            DropdownMenuItem({ Text(if (r.locked) "解锁" else "锁定") }, {
+                                                cardMenu = false
+                                                w.edit(d.revise(plan.copy(rows = plan.rows.map { if (it.key == r.key) r.copy(locked = !r.locked) else it })))
+                                            })
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                    val unverified = plan.chosen.filter { it.issues.isNotEmpty() && !it.verified }
-                    val accessError = runCatching { plan.checkAccess(g, false) }.exceptionOrNull()
-                    val directWrite = unverified.isEmpty() && accessError == null && !plan.dangerous && plan.chosen.isNotEmpty()
-                    if (unverified.isNotEmpty()) {
-                        Text("有 ${unverified.size} 篇存在待核对项，请核对后写入", style = MaterialTheme.typography.bodyMedium, color = c.danger)
-                    }
                     PrimaryButton(
                         if (directWrite) "写入书架 · ${plan.chosen.size} 篇" else "核对并写入 · ${plan.chosen.size} 篇",
-                        Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp),
+                        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp),
                         enabled = g.mode != "只读" && idle && (plan.chosen.isNotEmpty() || plan.removeId.isNotEmpty() || plan.renameTo.isNotBlank() || plan.newSpace.isNotBlank())
                     ) {
                         if (directWrite) {
@@ -744,57 +997,199 @@ import java.io.File
                     }
                 }
                 "核对文章"->plan?.rows?.find {it.key==item}?.let {r->
-                    var title by remember(r.key){mutableStateOf(r.title)}
-                    var group by remember(r.key){mutableStateOf(r.group)}
-                    var body by remember(r.key){mutableStateOf(r.paragraphs.joinToString("\n"))}
-                    var verified by remember(r.key){mutableStateOf(r.verified)}
-                    AgentScroll{
-                        SmartInput(title,"标题"){title=it}
-                        SmartInput(group,"分组"){group=it}
-                        Caption(r.sources.joinToString())
-                        if(r.existing.isEmpty())SmartInput(body,"正文 · 每段一行",14){body=it;verified=false}
-                        else Text(body,fontFamily=FontFamily.Serif)
-                        r.extras.forEach {(label,value)->
-                            var expanded by remember(label){mutableStateOf(false)}
-                            TextButton({expanded=!expanded}){Text(label+if(expanded)" · 收起" else " · 展开")}
-                            if(expanded)SelectionContainer {Text(value)}
-                        }
-                        Text("原文对照",style=MaterialTheme.typography.titleLarge)
-                        val diff=remember(r.original,body){AgentDocument.difference(r.original,body)}
-                        Caption(diff)
-                        SelectionContainer {Text(r.original,fontFamily=FontFamily.Serif)}
-                        val changed=body!=r.paragraphs.joinToString("\n")
-                        val issues=if(changed)(r.issues+AgentDocument.verify(r.original,body)+"手动修改正文").distinct() else r.issues
-                        if(issues.isNotEmpty()){
-                            Text(issues.joinToString("\n"),color=c.danger)
-                            SmartToggle("我已核对这些差异",verified){verified=it}
-                        }
-                        if(!r.locked && r.existing.isEmpty()){
-                            val idx=plan.rows.indexOf(r)
-                            val next=plan.rows.getOrNull(idx+1)
-                            val parts=body.lines().filter {it.isNotBlank()}
-                            if(parts.size>1){
-                                var at by remember {mutableStateOf("1")}
-                                SmartInput(at,"拆分位置 · 在第几段后拆开"){at=it}
-                                val cut=at.toIntOrNull()?:0
-                                TextButton({
-                                    val (a,b)=AgentDocument.splitProposal(r,title,group,parts,cut)
-                                    w.edit(d.revise(plan.copy(rows=plan.rows.take(idx)+listOf(a,b)+plan.rows.drop(idx+1))));back()
-                                },enabled=cut in 1 until parts.size){Text("拆成两篇，题解暂留首篇")}
+                    var title by remember(r.key) { mutableStateOf(r.title) }
+                    var group by remember(r.key) { mutableStateOf(r.group) }
+                    var body by remember(r.key) { mutableStateOf(r.paragraphs.joinToString("\n")) }
+                    var verified by remember(r.key) { mutableStateOf(r.verified) }
+                    var editingBody by remember(r.key) { mutableStateOf(false) }
+                    var showOriginal by remember(r.key) { mutableStateOf(false) }
+                    val changed = body != r.paragraphs.joinToString("\n")
+                    val issues = if (changed) (r.issues + AgentDocument.verify(r.original, body) + "手动修改正文").distinct() else r.issues
+                    Column(Modifier.weight(1f).fillMaxWidth()) {
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            // 标题：大号衬线直接编辑，无灰框
+                            Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                                Text("标题", style = MaterialTheme.typography.labelSmall, color = c.text3)
+                                Spacer(Modifier.height(4.dp))
+                                BasicTextField(
+                                    value = title,
+                                    onValueChange = { title = it },
+                                    textStyle = MaterialTheme.typography.headlineSmall.copy(
+                                        fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium,
+                                        fontSize = 23.sp, lineHeight = 30.sp, color = c.text
+                                    ),
+                                    cursorBrush = SolidColor(c.primary),
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    decorationBox = { inner ->
+                                        if (title.isEmpty()) Text("输入文章标题", style = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Serif, color = c.text3))
+                                        inner()
+                                    }
+                                )
+                                HorizontalDivider(color = c.line.copy(alpha = 0.6f), thickness = 0.5.dp)
                             }
-                            if(next!=null && !next.locked && next.existing.isEmpty()){
-                                TextButton({
-                                    val combined=r.copy(title=title,group=group,paragraphs=parts+next.paragraphs,
-                                        original=r.original+"\n"+next.original,refs=r.refs+next.refs,sources=(r.sources+next.sources).distinct(),
-                                        extras=(r.extras.keys+next.extras.keys).associateWith {k->listOfNotNull(r.extras[k],next.extras[k]).joinToString("\n")},
-                                        issues=r.issues+next.issues+"请核对合并处",verified=false)
-                                    w.edit(d.revise(plan.copy(rows=plan.rows.take(idx)+combined+plan.rows.drop(idx+2))));back()
-                                }){Text("与下一篇合并 · "+next.title)}
+                            // 分组一行选择器
+                            YCard(padding = 14.dp) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("分组", style = MaterialTheme.typography.bodyMedium, color = c.text2, modifier = Modifier.width(56.dp))
+                                    BasicTextField(
+                                        value = group,
+                                        onValueChange = { group = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.text, fontWeight = FontWeight.Medium),
+                                        cursorBrush = SolidColor(c.primary),
+                                        modifier = Modifier.weight(1f),
+                                        decorationBox = { inner ->
+                                            if (group.isEmpty()) Text("未分组", style = MaterialTheme.typography.bodyMedium, color = c.text3)
+                                            inner()
+                                        }
+                                    )
+                                }
+                                if (r.sources.isNotEmpty()) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(r.sources.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = c.text3)
+                                }
+                            }
+                            if (issues.isNotEmpty()) {
+                                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radii.card)).background(c.amberSoft).padding(14.dp)) {
+                                    Text(issues.joinToString("\n"), style = MaterialTheme.typography.bodySmall, color = c.amber)
+                                    Spacer(Modifier.height(6.dp))
+                                    SmartToggle("我已核对这些差异", verified) { verified = it }
+                                }
+                            }
+                            // 正文：接近阅读页排版，点「编辑」进入编辑态
+                            YCard(padding = 16.dp) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("正文", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = c.text2)
+                                    if (r.existing.isEmpty()) {
+                                        Text(
+                                            if (editingBody) "完成编辑" else "编辑",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                            color = c.primary,
+                                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { editingBody = !editingBody }.padding(horizontal = 6.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                if (editingBody && r.existing.isEmpty()) {
+                                    BasicTextField(
+                                        value = body,
+                                        onValueChange = { body = it; verified = false },
+                                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif, fontSize = 16.5.sp, lineHeight = 26.sp, color = c.text),
+                                        cursorBrush = SolidColor(c.primary),
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp)
+                                    )
+                                } else {
+                                    SelectionContainer {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            body.lines().filter { it.isNotBlank() }.forEach { para ->
+                                                Text(para, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif, fontSize = 16.5.sp, lineHeight = 26.sp), color = c.text)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            // 题目 / 答案 / 解析 等附属内容：可折叠区块
+                            r.extras.forEach { (label, value) ->
+                                var expanded by remember(label) { mutableStateOf(false) }
+                                val count = remember(value) { value.lines().count { it.isNotBlank() } }
+                                YCard(padding = 14.dp) {
+                                    Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
+                                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium), color = c.text)
+                                        Text("${count} 行", style = MaterialTheme.typography.bodySmall, color = c.text3)
+                                        Spacer(Modifier.width(4.dp))
+                                        Icon(if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp), tint = c.text3)
+                                    }
+                                    if (expanded) {
+                                        Spacer(Modifier.height(10.dp))
+                                        HorizontalDivider(color = c.line.copy(alpha = 0.4f), thickness = 0.5.dp)
+                                        Spacer(Modifier.height(10.dp))
+                                        SelectionContainer { Text(value, style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp), color = c.text2) }
+                                    }
+                                }
+                            }
+                            // 原文对照：可折叠区块，差异用柔和底色标出
+                            val diff = remember(r.original, body) { AgentDocument.difference(r.original, body) }
+                            YCard(padding = 14.dp) {
+                                Row(Modifier.fillMaxWidth().clickable { showOriginal = !showOriginal }, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("原文对照", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium), color = c.text)
+                                    Pill(diff.take(10), if (diff.contains("一致") || diff.contains("仅排版")) Tone.NEUTRAL else Tone.AMBER)
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(if (showOriginal) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp), tint = c.text3)
+                                }
+                                if (showOriginal) {
+                                    Spacer(Modifier.height(10.dp))
+                                    HorizontalDivider(color = c.line.copy(alpha = 0.4f), thickness = 0.5.dp)
+                                    Spacer(Modifier.height(8.dp))
+                                    Caption(diff)
+                                    Spacer(Modifier.height(6.dp))
+                                    val bodySet = remember(body) { body.lines().map { it.trim() }.filter { it.isNotEmpty() }.toSet() }
+                                    SelectionContainer {
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            r.original.lines().filter { it.isNotBlank() }.forEach { origLine ->
+                                                val differs = origLine.trim() !in bodySet
+                                                Text(
+                                                    origLine,
+                                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Serif, lineHeight = 23.sp),
+                                                    color = c.text,
+                                                    modifier = if (differs) Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.amberSoft).padding(horizontal = 8.dp, vertical = 4.dp) else Modifier
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (!r.locked && r.existing.isEmpty()) {
+                                val idx = plan.rows.indexOf(r)
+                                val next = plan.rows.getOrNull(idx + 1)
+                                val parts = body.lines().filter { it.isNotBlank() }
+                                if (parts.size > 1) {
+                                    var splitOpen by remember(r.key) { mutableStateOf(false) }
+                                    var at by remember { mutableStateOf("1") }
+                                    YCard(padding = 14.dp) {
+                                        Row(Modifier.fillMaxWidth().clickable { splitOpen = !splitOpen }, verticalAlignment = Alignment.CenterVertically) {
+                                            Text("拆分或合并文章", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = c.text2)
+                                            Icon(if (splitOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp), tint = c.text3)
+                                        }
+                                        if (splitOpen) {
+                                            Spacer(Modifier.height(10.dp))
+                                            SmartInput(at, "拆分位置 · 在第几段后拆开") { at = it }
+                                            val cut = at.toIntOrNull() ?: 0
+                                            TextButton({
+                                                val (a, b) = AgentDocument.splitProposal(r, title, group, parts, cut)
+                                                w.edit(d.revise(plan.copy(rows = plan.rows.take(idx) + listOf(a, b) + plan.rows.drop(idx + 1)))); back()
+                                            }, enabled = cut in 1 until parts.size) { Text("拆成两篇，题解暂留首篇") }
+                                            if (next != null && !next.locked && next.existing.isEmpty()) {
+                                                TextButton({
+                                                    val combined = r.copy(
+                                                        title = title, group = group, paragraphs = parts + next.paragraphs,
+                                                        original = r.original + "\n" + next.original, refs = r.refs + next.refs, sources = (r.sources + next.sources).distinct(),
+                                                        extras = (r.extras.keys + next.extras.keys).associateWith { k -> listOfNotNull(r.extras[k], next.extras[k]).joinToString("\n") },
+                                                        issues = r.issues + next.issues + "请核对合并处", verified = false
+                                                    )
+                                                    w.edit(d.revise(plan.copy(rows = plan.rows.take(idx) + combined + plan.rows.drop(idx + 2)))); back()
+                                                }) { Text("与下一篇合并 · " + next.title) }
+                                            }
+                                        }
+                                    }
+                                } else if (next != null && !next.locked && next.existing.isEmpty()) {
+                                    TextButton({
+                                        val combined = r.copy(
+                                            title = title, group = group, paragraphs = parts + next.paragraphs,
+                                            original = r.original + "\n" + next.original, refs = r.refs + next.refs, sources = (r.sources + next.sources).distinct(),
+                                            extras = (r.extras.keys + next.extras.keys).associateWith { k -> listOfNotNull(r.extras[k], next.extras[k]).joinToString("\n") },
+                                            issues = r.issues + next.issues + "请核对合并处", verified = false
+                                        )
+                                        w.edit(d.revise(plan.copy(rows = plan.rows.take(idx) + combined + plan.rows.drop(idx + 2)))); back()
+                                    }) { Text("与下一篇合并 · " + next.title) }
+                                }
                             }
                         }
-                        PrimaryButton("更新草稿",enabled=title.isNotBlank() && body.isNotBlank()){
-                            val row=r.copy(title=title,group=group,paragraphs=body.lines().filter {it.isNotBlank()},verified=verified,issues=issues)
-                            w.edit(d.revise(plan.copy(rows=plan.rows.map {if(it.key==item)row else it})));back()
+                        PrimaryButton("保存修改", Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp), enabled = title.isNotBlank() && body.isNotBlank()) {
+                            val row = r.copy(title = title, group = group, paragraphs = body.lines().filter { it.isNotBlank() }, verified = verified, issues = issues)
+                            w.edit(d.revise(plan.copy(rows = plan.rows.map { if (it.key == item) row else it }))); back()
                         }
                     }
                 }
@@ -817,7 +1212,10 @@ import java.io.File
                             if(plan.renameTo.isNotBlank())Text("空间改名为 "+plan.renameTo)
                             if (unverified.isNotEmpty()) {
                                 YCard {
-                                    Text("以下 ${unverified.size} 篇需要核对后才能写入", style = MaterialTheme.typography.titleSmall, color = c.danger)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Icon(Icons.Default.Warning, null, Modifier.size(16.dp), tint = c.amber)
+                                        Text("以下 ${unverified.size} 篇需要核对后才能写入", style = MaterialTheme.typography.titleSmall, color = c.amber)
+                                    }
                                     Spacer(Modifier.height(6.dp))
                                     unverified.forEach { r ->
                                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -830,7 +1228,7 @@ import java.io.File
                                     }
                                 }
                             }
-                            plan.chosen.forEach {r->
+                            plan.chosen.filterNot { it in unverified }.forEach { r ->
                                 if(r.existing.isNotBlank()){
                                     val original=articles.find {it.id==r.existing}
                                     Caption("原位置 · "+rooms.find {it.id==original?.spaceId}?.name+" / "+original?.sourceInfo?.group.orEmpty()+" / "+original?.title)
@@ -850,10 +1248,70 @@ import java.io.File
                             Spacer(Modifier.height(6.dp))
                         }
                         if(error!=null && unverified.isEmpty())Text(error.message.orEmpty(),color=c.danger)
-                        PrimaryButton("确认写入书架",Modifier.fillMaxWidth().padding(bottom = 8.dp),enabled=error==null && idle){if(plan.dangerous){item=plan.id;tab="敏感操作"}else{w.commit();tab=""}}
+                        if (unverified.isNotEmpty()) Text("还有 ${unverified.size} 篇待核对，全部核对后才能写入。", Modifier.fillMaxWidth().padding(bottom = 6.dp), style = MaterialTheme.typography.bodyMedium, color = c.text2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        ConfirmWriteButton("确认写入书架", Modifier.fillMaxWidth().padding(bottom = 8.dp), enabled = error == null && idle) { if (plan.dangerous) { item = plan.id; tab = "敏感操作" } else { w.commit(); tab = "" } }
                     }
                 }
             }
         }
+    }
+}
+
+/** 进度卡状态文案：把内部阶段名换成用户能懂的说法，不显示请求次数。 */
+internal fun friendlyBusy(busy: String): String {
+    val b = busy.trim()
+    if (b.isEmpty()) return "正在整理…"
+    val stage = b.substringBefore(" · ").removeSuffix("·修正").trim()
+    val retry = b.contains("重试")
+    val text = when (stage) {
+        "方案建议", "工具规划" -> "正在了解资料，准备整理方案"
+        "通读" -> "正在通读资料，找出文章分界"
+        "整理" -> "正在整理正文与题目"
+        "复核" -> "正在对照原文核对"
+        "局部修正" -> "正在按你的要求调整"
+        "识别中" -> "正在识别图片文字" + b.substringAfter("识别中", "").replace(" · ", "，")
+        "整理中" -> "正在准备整理"
+        "写入中" -> "正在写入书架"
+        "撤销中" -> "正在撤销"
+        "切换中" -> "正在切换会话"
+        "读取附件", "读取网页" -> "正在读取资料"
+        "检查文件夹" -> "正在检查文件夹"
+        "清理中" -> "正在清理"
+        else -> if (b.contains("次请求")) "正在整理" else b.substringBefore(" · 第 ")
+    }
+    val base = if (text.endsWith("…")) text else "$text…"
+    return if (retry && stage != "识别中") base.removeSuffix("…") + "，网络不太稳定，正在重试…" else base
+}
+
+/** 方案主按钮：浅蓝实心，浅色与深色、各状态下保持一致。 */
+@Composable
+private fun ProposalPrimaryButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val c = LocalYejian.current
+    val bg = if (c.isDark) c.hero else Color(0xFFD8EAFF)
+    val fg = if (c.isDark) c.onHero else Color(0xFF0B3D78)
+    Box(
+        modifier.heightIn(min = 52.dp).clip(RoundedCornerShape(999.dp)).background(bg)
+            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = if (enabled) fg else fg.copy(alpha = 0.7f), style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold), maxLines = 1)
+    }
+}
+
+/** 确认写入按钮：不可用时保留可读的文字与底色，并用说明文字指出还差什么。 */
+@Composable
+private fun ConfirmWriteButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val c = LocalYejian.current
+    val bg = if (enabled) c.hero else if (c.isDark) c.raised else Color(0xFFE9EDF2)
+    val fg = if (enabled) c.onHero else c.text2
+    val border = if (enabled) Color.Transparent else c.line
+    Box(
+        modifier.heightIn(min = 52.dp).clip(RoundedCornerShape(999.dp)).background(bg).border(1.dp, border, RoundedCornerShape(999.dp))
+            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = fg, style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold), maxLines = 1)
     }
 }

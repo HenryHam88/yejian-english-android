@@ -297,7 +297,7 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
     }) { pad ->
         BoxWithConstraints(Modifier.padding(pad).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             val edge = if (manageSpaces == null) edgePadding(maxWidth) else 0.dp
-            LazyColumn(Modifier.fillMaxSize().widthIn(max = 760.dp), contentPadding = PaddingValues(horizontal = edge, vertical = 4.dp)) {
+            LazyColumn(Modifier.fillMaxSize().widthIn(max = 760.dp), contentPadding = PaddingValues(start = edge, end = edge, top = 4.dp, bottom = 104.dp)) {
                 item {
                     var toolsMenu by remember { mutableStateOf(false) }
                     Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
@@ -375,9 +375,11 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
                 }
                 if (shown.isEmpty()) item {
                     Spacer(Modifier.height(12.dp))
-                    YCard { EmptyState(Icons.Default.Search, if (inSpace.isEmpty()) "这里还没有文章" else "没有符合条件的文章", if (mode != "全部") "可以切回全部文章。" else if (inSpace.isEmpty()) "导入的文章会直接存进这个空间。" else "换个关键词或状态试试。") {
-                        if (inSpace.isEmpty() && mode == "全部") PrimaryButton("导入到这里") { onImport(target) }
-                    } }
+                    if (inSpace.isEmpty() && mode == "全部") Column(Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("书架还是空的，导入第一篇文章开始阅读。", style = MaterialTheme.typography.bodyLarge, color = c.text2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Spacer(Modifier.height(20.dp))
+                        PrimaryButton("导入文章", Modifier.widthIn(min = 200.dp)) { onImport(target) }
+                    } else YCard { EmptyState(Icons.Default.Search, "没有符合条件的文章", if (mode != "全部") "可以切回全部文章。" else "换个关键词或状态试试。") }
                 }
                 items(shown, key = { it.id }) { a ->
                     val checked = a.id in selected
@@ -475,14 +477,14 @@ fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting:
             }.joinToString(" · ")
             Text(metaText, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = c.text2, modifier = Modifier.padding(top = 6.dp))
         }
-        if (showCover && !lead) PaperArt(coverFor(a.title), Modifier.padding(start = 12.dp).width(108.dp).height(76.dp), small = true)
-        if (!selecting && lead) {
-            IconButton({ state.revise(setOf(a.id)) { it.copy(favorite = !it.favorite) } }, Modifier.size(38.dp)) {
+        if (showCover && !lead) PaperArt(coverFor(a.title), Modifier.padding(start = 12.dp).width(104.dp).height(72.dp).clip(RoundedCornerShape(12.dp)), small = true)
+        if (!selecting && a.favorite) {
+            IconButton({ state.revise(setOf(a.id)) { it.copy(favorite = false) } }, Modifier.size(36.dp)) {
                 Icon(
-                    androidx.compose.ui.res.painterResource(if (a.favorite) app.yejian.english.R.drawable.paper_bookmark_filled else app.yejian.english.R.drawable.paper_bookmark),
-                    if (a.favorite) "取消收藏" else "收藏",
-                    Modifier.size(20.dp),
-                    tint = if (a.favorite) c.primary else c.text2
+                    androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_bookmark_filled),
+                    "取消收藏",
+                    Modifier.size(18.dp),
+                    tint = c.primary
                 )
             }
         }

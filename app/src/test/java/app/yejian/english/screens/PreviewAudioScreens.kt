@@ -96,13 +96,21 @@ class PreviewAudioScreens {
         rule.onNodeWithText("单练").assertExists()
         save("preview-menu-dark.png")
         rule.onNodeWithText("单词详情").performClick(); settle()
-        rule.onNodeWithText("合并 #31", substring = true).assertExists()
+        // 改版后单词详情是底部卡片：来源合并信息保留，关闭改为下滑 / 返回
+        rule.onAllNodesWithText("avoid").onFirst().assertExists()
+        rule.onNodeWithText("朗读").assertExists()
+        rule.onNodeWithText("单练").assertExists()
+        rule.onNodeWithText("关闭").assertDoesNotExist()
         save("preview-detail-dark.png")
-        rule.onNodeWithText("关闭").performClick(); settle()
+        rule.onAllNodes(isRoot()).onLast().performTouchInput { swipeDown(startY = height * 0.55f, endY = height * 0.98f) }; settle(800)
     }
     @Test fun selectionAndListenLight() {
         open(false)
-        rule.onNodeWithText("全选  0/15").performClick(); settle()
+        // 改版后全选只在多选模式里出现：先从右上「更多操作」进入多选管理
+        rule.onNodeWithText("全选 0/15").assertDoesNotExist()
+        rule.onNodeWithContentDescription("更多操作").performClick(); settle()
+        rule.onNodeWithText("多选管理").performClick(); settle()
+        rule.onNodeWithText("全选 0/15").performClick(); settle()
         rule.onNodeWithText("已选 15", substring = true).assertExists()
         rule.onNodeWithText("练习所选 15 词").assertExists()
         save("preview-selected-light.png")

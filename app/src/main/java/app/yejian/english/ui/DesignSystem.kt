@@ -37,7 +37,7 @@ import kotlin.math.abs
  * 组件 API 与旧版保持一致，只换视觉；页面逻辑不感知。
  */
 
-object Radii { val card = 26.dp; val pill = 999.dp; val control = 18.dp; val sheet = 30.dp }
+object Radii { val card = 18.dp; val inner = 12.dp; val pill = 999.dp; val control = 14.dp; val sheet = 24.dp }
 
 /** 按种子稳定取一组莫兰迪浅底色（图标底/徽章轮换用）。 */
 fun YejianColors.softTint(seed: String): Color {
@@ -60,25 +60,28 @@ fun IconBadge(icon: ImageVector, seed: String, modifier: Modifier = Modifier, si
     }
 }
 
-/** 分组小标题 + 横线（设计图「学习 ─────」同款）。 */
+/** 分组小标题：小号灰字，靠留白分隔。 */
 @Composable
 fun SectionHeader(title: String, modifier: Modifier = Modifier, description: String? = null) {
     val c = LocalYejian.current
-    Row(modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, letterSpacing = 1.sp), color = c.text2)
-        if (description != null) HelpTooltipIcon(description, title, Modifier.offset(x = (-6).dp))
-        Spacer(Modifier.width(12.dp))
-        HorizontalDivider(Modifier.weight(1f), thickness = 1.dp, color = c.line.copy(alpha = 0.8f))
+    Row(modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.4.sp), color = c.text2)
+        if (description != null) HelpTooltipIcon(description, title, Modifier.offset(x = (-4).dp))
     }
 }
 
 @Composable
-fun YCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, padding: Dp = 18.dp, emphasized: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+fun YCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, padding: Dp = 16.dp, emphasized: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalYejian.current
     val shape = RoundedCornerShape(Radii.card)
+    val bg = when {
+        emphasized -> c.sageSoft
+        c.isDark -> c.surface
+        else -> c.surface
+    }
     Column(modifier.fillMaxWidth()
-        .clip(shape).background(if (emphasized) c.sageSoft else c.surface, shape)
-        .border(BorderStroke(1.dp, if (emphasized) c.selection else c.line.copy(alpha = 0.48f)), shape)
+        .clip(shape).background(bg, shape)
+        .then(if (!c.isDark && !emphasized) Modifier.border(BorderStroke(0.5.dp, c.line.copy(alpha = 0.55f)), shape) else Modifier)
         .let { if (onClick != null) it.clickable(onClick = onClick) else it }.animateContentSize().padding(padding), content = content)
 }
 
@@ -93,41 +96,51 @@ fun SettingsGroup(title: String? = null, description: String? = null, modifier: 
         } else Spacer(Modifier.height(14.dp))
         val shape = RoundedCornerShape(Radii.card)
         Column(Modifier.fillMaxWidth()
-            .clip(shape).background(c.surface).border(1.dp, c.line.copy(alpha = 0.45f), shape), content = content)
+            .clip(shape).background(c.surface)
+            .then(if (!c.isDark) Modifier.border(0.5.dp, c.line.copy(alpha = 0.55f), shape) else Modifier), content = content)
     }
 }
 
-@Composable fun GroupDivider() { HorizontalDivider(Modifier.padding(start = 18.dp, end = 18.dp), thickness = 1.dp, color = LocalYejian.current.line.copy(alpha = 0.55f)) }
+@Composable fun GroupDivider() { HorizontalDivider(Modifier.padding(start = 52.dp, end = 16.dp), thickness = 0.5.dp, color = LocalYejian.current.line.copy(alpha = 0.45f)) }
 
 @Composable
 fun SettingsRow(label: String, description: String? = null, icon: ImageVector? = null, onClick: (() -> Unit)? = null, trailing: @Composable (() -> Unit)? = null) {
     val c = LocalYejian.current
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).let { if (onClick != null) it.clickable(onClick = onClick) else it }.padding(horizontal = 18.dp, vertical = 13.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).let { if (onClick != null) it.clickable(onClick = onClick) else it }.padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) { IconBadge(icon, label + icon.name); Spacer(Modifier.width(14.dp)) }
+        if (icon != null) {
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = c.primary, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+        }
         Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 16.5.sp), color = c.text)
-            if (description != null) Text(description, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 19.sp), color = c.text2)
+            Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium, fontSize = 16.sp), color = c.text)
+            if (description != null) Text(description, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp), color = c.text2)
         }
         if (trailing != null) { Spacer(Modifier.width(12.dp)); trailing() }
-        else if (onClick != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2.copy(alpha = 0.75f), modifier = Modifier.size(20.dp))
+        else if (onClick != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text3, modifier = Modifier.size(18.dp))
     }
 }
 
-enum class Tone { NEUTRAL, STRONG, ACCENT, WARN, OUTLINE }
+enum class Tone { NEUTRAL, STRONG, ACCENT, WARN, OUTLINE, SUCCESS, AMBER }
 
 @Composable
 fun Pill(text: String, tone: Tone = Tone.NEUTRAL, modifier: Modifier = Modifier) {
     val c = LocalYejian.current
     val (bg, fg, border) = when (tone) {
-        Tone.NEUTRAL -> Triple(c.track, c.text2, c.line.copy(alpha = 0.6f))
-        Tone.STRONG -> Triple(c.hero, c.onHero, c.hero)
-        Tone.ACCENT -> Triple(c.selection, c.primary, c.selection)
-        Tone.WARN -> Triple(c.roseSoft, c.warn, c.warn.copy(alpha = 0.45f))
-        Tone.OUTLINE -> Triple(c.surface.copy(alpha = 0.7f), c.text2, c.line)
+        Tone.NEUTRAL -> Triple(c.track, c.text2, Color.Transparent)
+        Tone.STRONG -> Triple(c.hero, c.onHero, Color.Transparent)
+        Tone.ACCENT -> Triple(c.selection, c.primary, Color.Transparent)
+        Tone.WARN -> Triple(c.dangerSoft, c.danger, Color.Transparent)
+        Tone.OUTLINE -> Triple(Color.Transparent, c.text2, c.line)
+        Tone.SUCCESS -> Triple(c.successSoft, c.success, Color.Transparent)
+        Tone.AMBER -> Triple(c.amberSoft, c.amber, Color.Transparent)
     }
-    Text(text, modifier.clip(RoundedCornerShape(Radii.pill)).background(bg).border(1.dp, border, RoundedCornerShape(Radii.pill)).padding(horizontal = 11.dp, vertical = 4.dp),
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold), color = fg, maxLines = 1)
+    Text(text, modifier.clip(RoundedCornerShape(Radii.pill)).background(bg)
+        .then(if (border != Color.Transparent) Modifier.border(0.5.dp, border, RoundedCornerShape(Radii.pill)) else Modifier)
+        .padding(horizontal = 10.dp, vertical = 4.dp),
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium), color = fg, maxLines = 1)
 }
 
 @Composable

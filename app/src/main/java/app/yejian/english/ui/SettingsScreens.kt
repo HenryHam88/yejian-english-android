@@ -49,15 +49,28 @@ fun SubPage(title: String, onBack: () -> Unit, help: String? = null, content: @C
 
 /** 导航行：图标 + 标题 + 右侧淡色摘要 + 箭头。 */
 @Composable
-fun NavRow(label: String, summary: String? = null, icon: ImageVector? = null, onClick: () -> Unit) {
+fun NavRow(
+    label: String,
+    summary: String? = null,
+    icon: ImageVector? = null,
+    summaryColor: androidx.compose.ui.graphics.Color? = null,
+    labelColor: androidx.compose.ui.graphics.Color? = null,
+    iconTint: androidx.compose.ui.graphics.Color? = null,
+    onClick: () -> Unit
+) {
     val c = LocalYejian.current
-    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) { Icon(icon, null, tint = c.primary, modifier = Modifier.size(21.dp)); Spacer(Modifier.width(14.dp)) }
-        Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 16.sp), color = c.text, modifier = Modifier.weight(1f))
-        if (summary != null) Text(summary, style = MaterialTheme.typography.bodyMedium, color = c.text2, maxLines = 1,
+    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) {
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = iconTint ?: c.primary, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+        }
+        Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium, fontSize = 16.sp), color = labelColor ?: c.text, modifier = Modifier.weight(1f))
+        if (summary != null) Text(summary, style = MaterialTheme.typography.bodyMedium, color = summaryColor ?: c.text2, maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
         Spacer(Modifier.width(4.dp))
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text2.copy(alpha = 0.75f), modifier = Modifier.size(20.dp))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = c.text3, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -114,7 +127,7 @@ fun SettingsScreen(state: AppState) {
         app.yejian.english.ui.game.CampaignPreviewSettings(state)
         val configured = remember(av) { app.yejian.english.ai.config.AiUse.visible.count { state.aiBook.resolved(it).model.isNotEmpty() } }
         SettingsGroup("AI") {
-            NavRow("AI 模型", "已配置 " + configured + "/" + app.yejian.english.ai.config.AiUse.visible.size, Icons.Default.Build) { page = SettingsPage.AI }
+            NavRow("AI 模型", if (configured > 0) "已配置 $configured 个" else "未配置", Icons.Default.Build, summaryColor = if (configured > 0) c.text2 else c.amber) { page = SettingsPage.AI }
             GroupDivider()
             NavRow("文档解析 / OCR", when (state.aiBook.ocrProvider) { app.yejian.english.ai.config.OcrProvider.deepseek -> "DeepSeek OCR"; app.yejian.english.ai.config.OcrProvider.kimi -> "Kimi"; app.yejian.english.ai.config.OcrProvider.local -> "本地提取" }, Icons.Default.Search) { page = SettingsPage.OCR }
             GroupDivider()
@@ -140,7 +153,31 @@ fun SettingsScreen(state: AppState) {
         SettingsGroup("关于") {
             SettingsRow("词典", "内置 ECDICT 词典（5.9 万词 + 4.8 万词组）及 11 套考纲词表", Icons.Default.Info); GroupDivider(); SettingsRow("页间 · 从一篇文章学英语", "v" + app.yejian.english.BuildConfig.VERSION_NAME, Icons.Default.Star)
         }
-        Spacer(Modifier.height(40.dp))
+        var confirmClearCache by remember { mutableStateOf(false) }
+        var cacheCleared by remember { mutableStateOf(false) }
+        SettingsGroup("危险操作") {
+            NavRow("清除模型请求统计", if (cacheCleared) "已清除" else null, Icons.Default.Delete, labelColor = c.danger, iconTint = c.danger) {
+                confirmClearCache = true
+            }
+        }
+        if (confirmClearCache) {
+            AlertDialog(
+                onDismissRequest = { confirmClearCache = false },
+                shape = RoundedCornerShape(Radii.card),
+                containerColor = c.surface,
+                title = { Text("清除本地统计与缓存？", fontWeight = FontWeight.SemiBold) },
+                text = { Text("将清零模型请求统计，不影响已保存的文章、闪卡和学习记录。") },
+                confirmButton = {
+                    YButton("确认清除", kind = ButtonKind.DESTRUCTIVE, compact = true) {
+                        app.yejian.english.ai.RequestStats.clear()
+                        cacheCleared = true
+                        confirmClearCache = false
+                    }
+                },
+                dismissButton = { YButton("取消", kind = ButtonKind.SECONDARY, compact = true) { confirmClearCache = false } }
+            )
+        }
+        Spacer(Modifier.height(104.dp))
     }
 }
 

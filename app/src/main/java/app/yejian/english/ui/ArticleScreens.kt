@@ -6,7 +6,15 @@ import app.yejian.english.domain.vocab.WordStatus
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -19,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.MoreVert
@@ -98,8 +107,11 @@ fun ArticleScreen(state: AppState, article: Article, onBack: () -> Unit) {
             val spaceNow by state.spaces.collectAsState()
             TopAppBar(
                 title = {
-                    Text(article.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 17.sp), color = c.text)
+                    val scrolled by remember(readerList) { derivedStateOf { readerList.firstVisibleItemIndex > 0 || readerList.firstVisibleItemScrollOffset > 40 } }
+                    AnimatedVisibility(visible = tab != 0 || !scrolled, enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+                        Text(article.title, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 17.sp), color = c.text)
+                    }
                 },
                 navigationIcon = { IconActionButton(Icons.AutoMirrored.Filled.ArrowBack, "返回") { if (dispatcher != null) dispatcher.onBackPressed() else onBack() } },
                 actions = {
@@ -243,7 +255,16 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
                 val text = remember(pl, statuses, filter, c, mySel) { pl.annotated(statuses.getValue(p.id), filter, c, mySel) }
                 var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
                 val zh = if (showTr) tr?.getOrNull(pi) else null
-                Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp)) {
+                val activePara = mySel != null
+                Row(
+                    Modifier.fillMaxWidth()
+                        .then(if (activePara) Modifier.clip(RoundedCornerShape(12.dp)).background(c.sageSoft.copy(alpha = 0.5f)) else Modifier)
+                        .padding(horizontal = if (activePara) 8.dp else 4.dp, vertical = 10.dp)
+                ) {
+                if (activePara) {
+                    Box(Modifier.padding(top = 4.dp, end = 10.dp).width(3.dp).height(26.dp).clip(CircleShape).background(c.primary))
+                }
+                Column(Modifier.weight(1f)) {
                 Text(text, style = style, onTextLayout = { layout = it },
                     modifier = Modifier.semantics { contentDescription = pl.text }.pointerInput(pl) {
                         detectTapGestures { pos ->
@@ -258,19 +279,45 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
                     if (zh != null) TextButton({ reveal = !reveal }) { Text(if (reveal) "收起译文" else "查看译文") }
                 }
                 if (zh != null && reveal) Text(zh, style = MaterialTheme.typography.bodyLarge.copy(lineHeight = androidx.compose.ui.unit.TextUnit(1.6f, androidx.compose.ui.unit.TextUnitType.Em)), color = c.text2,
-                    modifier = Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(c.sageSoft).padding(horizontal = 14.dp, vertical = 12.dp))
+                    modifier = Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.sageSoft).padding(horizontal = 14.dp, vertical = 12.dp))
+                }
                 }
             }
             item(key = "summary") {
-                Column(Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 36.dp)) {
-                    HorizontalDivider(color = c.line.copy(alpha = 0.55f), thickness = 0.5.dp)
+                val pendingFixes = article.corrections.filter { it.key.versionNo == v.versionNo && !it.fixed }.distinctBy { it.key }.size
+                val statsLine = buildString {
+                    append("${v.segments.size} 句 · ${articleCardCount(state, article)} 张闪卡")
+                    if (pendingFixes > 0) append(" · 待改 ${pendingFixes} 处")
+                }
+                val completed = article.readingStatus == "COMPLETED"
+                Column(Modifier.fillMaxWidth().padding(top = 32.dp, bottom = 44.dp)) {
+                    HorizontalDivider(color = c.line.copy(alpha = 0.45f), thickness = 0.5.dp)
+                    Spacer(Modifier.height(16.dp))
+                    Text(statsLine, style = MaterialTheme.typography.bodySmall, color = c.text2)
                     Spacer(Modifier.height(14.dp))
-                    Caption("共 ${v.segments.size} 句 · 本文闪卡 ${articleCardCount(state, article)} 张 · 待改 ${article.corrections.filter { it.key.versionNo == v.versionNo && !it.fixed }.distinctBy { it.key }.size} 处")
-                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (!article.isDemo && article.readingStatus != "COMPLETED")
-                            TextButton({ state.setStatus(setOf(article.id), app.yejian.english.domain.space.ReadingStatus.COMPLETED) }, contentPadding = PaddingValues(0.dp)) { Text("标记为已完成") }
-                        else if (!article.isDemo) Caption("本文已完成", Modifier.padding(vertical = 10.dp))
-                        TextButton({ scope.launch { list.scrollToItem(0) } }, contentPadding = PaddingValues(0.dp)) { Text("回到开头", color = c.text2) }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (!article.isDemo) {
+                            AnimatedContent(completed, label = "read-done") { isDone ->
+                                if (!isDone) {
+                                    YButton("标记为已完成", kind = ButtonKind.SECONDARY, compact = true) {
+                                        state.setStatus(setOf(article.id), app.yejian.english.domain.space.ReadingStatus.COMPLETED)
+                                    }
+                                } else {
+                                    Row(
+                                        Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(Radii.pill))
+                                            .background(c.successSoft).padding(horizontal = 16.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = c.success)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("已读完", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = c.success)
+                                    }
+                                }
+                            }
+                        }
+                        TextButton({ scope.launch { list.scrollToItem(0) } }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            Text("回到开头", color = c.text2)
+                        }
                     }
                 }
             }
@@ -279,7 +326,7 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
         if (wide && pp != null) Surface(Modifier.width(320.dp).fillMaxHeight(), color = c.surface, border = BorderStroke(1.dp, c.line.copy(alpha = 0.7f))) { LookupPanelContent(state, article, pp, ::close) }
     }
     val pp = panel
-    if (!wide && pp != null) ModalBottomSheet({ close() }, containerColor = c.surface, shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp), dragHandle = { SheetHandle() }) {
+    if (!wide && pp != null) ModalBottomSheet({ close() }, containerColor = c.surface, shape = RoundedCornerShape(topStart = Radii.sheet, topEnd = Radii.sheet), dragHandle = { SheetHandle() }) {
         LookupPanelContent(state, article, pp, ::close)
     }
 }
@@ -707,24 +754,70 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
         val id = queue.getOrNull(idx)
         val card = id?.let { state.book.cards[it] }
         if (card == null) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                YCard(emphasized = true) {
-                    Text(if (queue.isEmpty()) "当前没有待学卡片" else "这一组完成了", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold), color = c.text)
-                    Caption("本次完成 $done 张 · 重来 ${missed.size} 张", Modifier.padding(top = 4.dp))
-                    if (kind != QueueKind.FREE_PRACTICE && done > 0) {
-                        val next = queue.take(idx).mapNotNull { state.scheduler.state(it).due }.minOrNull()
-                        if (next != null) Caption("本组下次复习 " + reviewTime(next))
-                        if (article?.isDemo != true) TextButton({ showLog=true }) { Text("查看学习日志") }
-                        else Caption("示例不计入正式学习日志")
+            val accuracy = if (done > 0) ((done - missed.size).coerceAtLeast(0) * 100 / done) else 100
+            val animScale = remember { Animatable(0.94f) }
+            val animAlpha = remember { Animatable(0f) }
+            LaunchedEffect(Unit) {
+                animAlpha.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+                animScale.animateTo(1f, tween(240, easing = FastOutSlowInEasing))
+            }
+            Column(Modifier.weight(1f).fillMaxWidth()) {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                        .graphicsLayer { alpha = animAlpha.value; scaleX = animScale.value; scaleY = animScale.value },
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Spacer(Modifier.height(12.dp))
+                    YCard(padding = 24.dp) {
+                        if (queue.isEmpty()) {
+                            Text("当前没有待学卡片", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold), color = c.text)
+                            Spacer(Modifier.height(6.dp))
+                            Text("休息一下，或去读一篇新文章。", style = MaterialTheme.typography.bodyMedium, color = c.text2)
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.size(28.dp).clip(CircleShape).background(c.successSoft), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.Check, null, Modifier.size(16.dp), tint = c.success)
+                                }
+                                Text("这一组完成了", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = c.text)
+                            }
+                            Spacer(Modifier.height(20.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.Bottom) {
+                                Column {
+                                    Text("$done", style = MaterialTheme.typography.displayMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), color = c.text)
+                                    Text("本次复习词数", style = MaterialTheme.typography.bodySmall, color = c.text2)
+                                }
+                                Column {
+                                    Text("${accuracy}%", style = MaterialTheme.typography.displayMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"), color = c.primary)
+                                    Text("正确率", style = MaterialTheme.typography.bodySmall, color = c.text2)
+                                }
+                            }
+                            Spacer(Modifier.height(16.dp))
+                            HorizontalDivider(color = c.line.copy(alpha = 0.45f), thickness = 0.5.dp)
+                            Spacer(Modifier.height(12.dp))
+                            Text("记住 ${(done - missed.size).coerceAtLeast(0)} 张 · 忘记 ${missed.size} 张", style = MaterialTheme.typography.bodyMedium, color = c.text2)
+                            if (kind != QueueKind.FREE_PRACTICE && done > 0) {
+                                val next = queue.take(idx).mapNotNull { state.scheduler.state(it).due }.minOrNull()
+                                if (next != null) Text("本组下次复习 · " + reviewTime(next), style = MaterialTheme.typography.bodySmall, color = c.text3, modifier = Modifier.padding(top = 4.dp))
+                                if (article?.isDemo != true) {
+                                    TextButton({ showLog = true }, contentPadding = PaddingValues(0.dp)) { Text("查看学习日志") }
+                                } else Caption("示例不计入正式学习日志")
+                            }
+                        }
                     }
+                    if (missed.isNotEmpty() && !freeOnly) {
+                        YCard(padding = 16.dp) {
+                            Text("本轮忘记 ${missed.size} 张", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium), color = c.text)
+                            Caption("加练不改变复习排期", Modifier.padding(top = 2.dp))
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                YButton("只练忘记的卡片", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { drill = true }
+                                YButton("拼写加练", Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true) { spelling = true }
+                            }
+                        }
+                    }
+                    undoButton()
                 }
-                if (missed.isNotEmpty() && !freeOnly) {
-                    Caption("本轮忘记 ${missed.size} 张 · 加练不改变复习排期")
-                    QuietButton("只练忘记的卡片") { drill = true }
-                    QuietButton("选择单词去拼写") { spelling = true }
-                }
-                undoButton()
-                QuietButton(if (supplied == null) "返回候选" else "完成") { onExit() }
+                PrimaryButton(if (supplied == null) "返回候选" else "完成", Modifier.fillMaxWidth().padding(vertical = 10.dp)) { onExit() }
             }
             return@Column
         }
@@ -798,8 +891,8 @@ fun StudyView(state: AppState, article: Article?, articleCardIds: Set<String>, e
                 Rating.entries.forEachIndexed { ri, r ->
                     val days = ((preview[r]!!.due!! - now) / 86_400_000L)
                     val dayLabel = if (kind == QueueKind.FREE_PRACTICE) "不排期" else if (days < 1) "${((preview[r]!!.due!! - now) / 60000L).coerceAtLeast(1)}分钟" else "${days}天"
-                    val (soft, ink) = when (ri) { 0 -> c.roseSoft to c.warn; 1 -> c.claySoft to c.clay; 2 -> c.goldSoft to c.brown; else -> c.sageSoft to c.sage }
-                    Column(Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(20.dp)).background(soft).border(1.dp, ink.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
+                    val (soft, ink) = when (ri) { 0 -> c.dangerSoft to c.danger; 1 -> c.amberSoft to c.amber; 2 -> c.sageSoft to c.primary; else -> c.successSoft to c.success }
+                    Column(Modifier.weight(1f).heightIn(min = 58.dp).clip(RoundedCornerShape(16.dp)).background(soft)
                         .clickable(role = androidx.compose.ui.semantics.Role.Button) {
                             if (saving || queue.getOrNull(idx) != card.id) return@clickable
                             saving = true

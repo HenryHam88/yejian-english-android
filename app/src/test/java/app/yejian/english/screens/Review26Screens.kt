@@ -903,7 +903,8 @@ data: [DONE]
         rule.onNodeWithText("继续第 1 关").performScrollTo().performClick()
         settle()
         // 关前预习改版后「加入难词本」收进每个单词的「···」菜单
-        rule.onAllNodesWithContentDescription("更多操作", substring = true).onFirst().performClick()
+        // 页面右上也有「更多操作」，这里点第一个单词自己的「···」
+        rule.onAllNodes(hasContentDescription("更多操作", substring = true) and !hasContentDescription("更多操作")).onFirst().performClick()
         settle()
         rule.onAllNodesWithText("加入难词本").onFirst().performClick()
         settle()

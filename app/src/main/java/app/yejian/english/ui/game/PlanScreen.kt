@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.ui.draw.clip
@@ -377,6 +378,7 @@ internal fun grade(state:AppState,w:GameWord,source:String)=gradeReason(state,w,
         style=MaterialTheme.typography.labelMedium,color=c.text2,maxLines=1)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable private fun ColumnScope.PlanWords(s:AppState,p:StudyPlan,page:String,i:Int,now:Long,start:()->Unit,train:(List<String>)->Unit){
     val preview=page=="关前预习"
     val hard=page=="难词本"
@@ -447,22 +449,52 @@ internal fun grade(state:AppState,w:GameWord,source:String)=gradeReason(state,w,
         shape=RoundedCornerShape(16.dp),colors=yFieldColors())
     Spacer(Modifier.height(6.dp))
     PlanFilterRow(listOf("默认","错得多","错误率","难度","近期易错","到期","未掌握"),sort){sort=it}
-    Row(Modifier.fillMaxWidth().padding(top=2.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically){
-        val allPicked=selected.size==visible.size && selected.isNotEmpty()
-        Text(if(allPicked) "清空选择" else "全选  ${selected.size}/${visible.size}",
-            Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled=visible.isNotEmpty()){pick=if(allPicked) emptySet() else visible.toSet()}
-                .padding(horizontal=4.dp,vertical=12.dp),
-            style=MaterialTheme.typography.bodyLarge.copy(fontWeight=FontWeight.Medium),color=c.text)
+    var multiSelect by remember { mutableStateOf(false) }
+    var topMenu by remember { mutableStateOf(false) }
+    val inMulti = multiSelect || selected.isNotEmpty()
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (inMulti) {
+            val allPicked = selected.size == visible.size && selected.isNotEmpty()
+            Text(
+                if (allPicked) "清空选择" else "全选 ${selected.size}/${visible.size}",
+                Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = visible.isNotEmpty()) {
+                    pick = if (allPicked) emptySet() else visible.toSet()
+                }.padding(horizontal = 4.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = c.primary
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "完成",
+                Modifier.clip(RoundedCornerShape(10.dp)).clickable { pick = emptySet(); multiSelect = false }
+                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.bodyMedium, color = c.text2
+            )
+        } else {
+            Text("${visible.size} 词", style = MaterialTheme.typography.bodyMedium, color = c.text2)
+        }
         Spacer(Modifier.weight(1f))
-        PlanPill(if(selected.isNotEmpty()) "练习所选 ${minOf(50,selected.size)} 词" else "练习 ${minOf(50,visible.size)} 词",enabled=visible.isNotEmpty()){
-            train(selected.ifEmpty { visible }.take(50)) }
-        Spacer(Modifier.width(8.dp))
-        PlanPill(if(playingAll) "停止" else "连续听",icon=true,active=playingAll,enabled=visible.isNotEmpty()){ listenAll() }
+        PlanPill(if (playingAll) "停止" else "连续听", icon = true, active = playingAll, enabled = visible.isNotEmpty()) { listenAll() }
+        Spacer(Modifier.width(4.dp))
+        Box {
+            IconButton({ topMenu = true }, Modifier.size(38.dp)) {
+                Icon(Icons.Default.MoreVert, "更多操作", Modifier.size(19.dp), tint = c.text2)
+            }
+            DropdownMenu(topMenu, { topMenu = false }, containerColor = c.surface) {
+                DropdownMenuItem({ Text(if (selected.isNotEmpty()) "练习所选 ${minOf(50, selected.size)} 词" else "专项练习 ${minOf(50, visible.size)} 词") }, {
+                    topMenu = false; train(selected.ifEmpty { visible }.take(50))
+                }, enabled = visible.isNotEmpty())
+                DropdownMenuItem({ Text(if (inMulti) "退出多选" else "多选管理") }, {
+                    topMenu = false
+                    if (inMulti) { pick = emptySet(); multiSelect = false } else { multiSelect = true }
+                }, enabled = visible.isNotEmpty())
+            }
+        }
     }
-    if(selected.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-        PlanPill("加入难词"){save(p.copy(stats=p.stats+selected.associateWith { p.stat(it).copy(pin=true) }));pick=emptySet()}
-        PlanPill("制卡"){note="已加入 ${s.addGameWordsToCards(selected.mapNotNull {p.words[it]?.w})} 张闪卡"}
-        PlanPill("编排到关卡"){edit=""}
+    if (selected.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PlanPill("练习所选 ${minOf(50, selected.size)} 词") { train(selected.take(50)) }
+        PlanPill("加入难词") { save(p.copy(stats = p.stats + selected.associateWith { p.stat(it).copy(pin = true) })); pick = emptySet(); multiSelect = false }
+        PlanPill("制卡") { note = "已加入 ${s.addGameWordsToCards(selected.mapNotNull { p.words[it]?.w })} 张闪卡" }
+        PlanPill("编排到关卡") { edit = "" }
     }
     if(note.isNotEmpty()) Caption(note)
     if(speechNote.isNotEmpty()) Warn(speechNote)
@@ -502,42 +534,58 @@ internal fun grade(state:AppState,w:GameWord,source:String)=gradeReason(state,w,
                     }
                 }
                 Row(Modifier.padding(start=48.dp,top=8.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    PlanTag(when{
-                        a.mastered->"已掌握"
-                        a.last==0L->"新词"
-                        else->"正确率 ${100*a.right/(a.right+a.wrong).coerceAtLeast(1)}%"
-                    } + " · 错 ${a.wrong}")
+                    val statusText = when {
+                        a.mastered -> "已掌握"
+                        a.last == 0L -> "新词"
+                        else -> "正确率 ${100 * a.right / (a.right + a.wrong).coerceAtLeast(1)}%"
+                    }
+                    PlanTag(if (a.wrong > 0) "$statusText · 错 ${a.wrong}" else statusText)
                     if(p.hard(k)) PlanTag("难词")
                 }
             }
         }
     }
     if(preview) PrimaryButton("开始第 ${i+1} 关",Modifier.fillMaxWidth().padding(top=4.dp,bottom=8.dp)){ stopAudio(); start() }
-    detail?.let { k->
-        val x=p.words[k]
-        if(x==null) detail=null else {
-            val a=p.stat(k)
-            AlertDialog(onDismissRequest={detail=null},title={Text(x.w.word)},
-                text={Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(x.w.zh.ifBlank { "暂无释义" },style=MaterialTheme.typography.bodyLarge)
-                    Spacer(Modifier.height(10.dp))
-                    Caption("${x.source} #${x.number} · 基础 ${x.grade} / 我的 ${p.personal(k)} · 错 ${a.wrong} · "+when{
-                        a.mastered->"已掌握"
-                        a.last==0L->"新词"
-                        else->"正确率 ${100*a.right/(a.right+a.wrong).coerceAtLeast(1)}%"
-                    })
-                    if(x.origins.isNotEmpty()) {
-                        Caption("合并 #${x.mergedNumber} · "+x.origins.map { it.name }.distinct().joinToString("、"))
-                        x.origins.forEach { Text("${it.name} #${it.number}  ${it.pos}  ${it.zh}",Modifier.padding(vertical=4.dp)) }
-                    }
+    detail?.let { k ->
+        val x = p.words[k]
+        if (x == null) detail = null else {
+            val a = p.stat(k)
+            ModalBottomSheet(
+                onDismissRequest = { detail = null },
+                containerColor = c.surface,
+                shape = RoundedCornerShape(topStart = Radii.sheet, topEnd = Radii.sheet)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+                    Text(x.w.word, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold), color = c.text)
                     Spacer(Modifier.height(6.dp))
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        TextButton({detail=null;listenOne(k)}){Text("朗读")}
-                        PlanPin(s,p,k)
-                        TextButton({detail=null;edit=k}){Text("调整")}
-                        TextButton({detail=null;train(listOf(k))}){Text("单练")}
+                    Text(x.w.zh.ifBlank { "暂无释义" }, style = MaterialTheme.typography.bodyLarge, color = c.text)
+                    Spacer(Modifier.height(10.dp))
+                    val stText = when {
+                        a.mastered -> "已掌握"
+                        a.last == 0L -> "新词"
+                        else -> "正确率 ${100 * a.right / (a.right + a.wrong).coerceAtLeast(1)}%"
                     }
-                }},confirmButton={TextButton({detail=null}){Text("关闭")}})
+                    Caption("${x.source} #${x.number} · $stText" + if (a.wrong > 0) " · 错 ${a.wrong}" else "")
+                    if (x.origins.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        HorizontalDivider(color = c.line.copy(alpha = 0.45f), thickness = 0.5.dp)
+                        Spacer(Modifier.height(8.dp))
+                        Caption("合并 #" + x.mergedNumber + " · " + x.origins.map { it.name }.distinct().joinToString("、"))
+                        Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            x.origins.forEach { Text("${it.name}  ${it.pos}  ${it.zh}", style = MaterialTheme.typography.bodySmall, color = c.text2) }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    HorizontalDivider(color = c.line.copy(alpha = 0.45f), thickness = 0.5.dp)
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        TextButton({ detail = null; listenOne(k) }) { Text("朗读") }
+                        PlanPin(s, p, k)
+                        TextButton({ detail = null; edit = k }) { Text("调整") }
+                        TextButton({ detail = null; train(listOf(k)) }) { Text("单练") }
+                    }
+                }
+            }
         }
     }
     edit?.let { k->

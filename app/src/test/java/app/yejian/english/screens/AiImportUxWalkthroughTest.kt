@@ -308,7 +308,7 @@ A) Names carry little meaning.
         settle()
         rule.onNodeWithText("我已核对这些差异").performScrollTo().performClick()
         settle()
-        rule.onNodeWithText("更新草稿").performScrollTo().performClick()
+        rule.onNodeWithText("保存修改").performClick()
         settle()
         // Now all issues are verified -> direct write button!
         rule.onNodeWithText("写入书架 · 2 篇").assertExists()

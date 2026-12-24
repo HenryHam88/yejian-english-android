@@ -34,6 +34,14 @@ data class YejianColors(
     val plum: Color get() = if (isDark) Color(0xFF9A87AB) else Color(0xFF7D6A8A)
     val slate: Color get() = if (isDark) Color(0xFF84A3B5) else Color(0xFF5E7A8C)
     val brown: Color get() = if (isDark) Color(0xFFC08E63) else Color(0xFFA9744F)
+    // 三级文字与语义状态色（成功/待核对/错误）及对话气泡底色
+    val text3: Color get() = if (isDark) Color(0xFF7D8A98) else Color(0xFF8F8F8B)
+    val success: Color get() = if (isDark) Color(0xFF6BD098) else Color(0xFF1F7A4C)
+    val successSoft: Color get() = if (isDark) Color(0xFF193529) else Color(0xFFE6F5EC)
+    val amber: Color get() = if (isDark) Color(0xFFF5B841) else Color(0xFFB26A00)
+    val amberSoft: Color get() = if (isDark) Color(0xFF382C15) else Color(0xFFFFF3DC)
+    val dangerSoft: Color get() = if (isDark) Color(0xFF3A2024) else Color(0xFFFDECEB)
+    val userBubble: Color get() = if (isDark) Color(0xFF1E344B) else Color(0xFFE6F1FC)
 }
 
 val LightYejian = YejianColors(
@@ -58,7 +66,7 @@ val DarkYejian = YejianColors(
 
 val LocalYejian = staticCompositionLocalOf { LightYejian }
 
-object Spacing { val grid = 4.dp; val edge = 20.dp; val edgeNarrow = 16.dp; val para = 20.dp; val radius = 26.dp; val touch = 48.dp }
+object Spacing { val grid = 4.dp; val edge = 16.dp; val edgeNarrow = 16.dp; val para = 20.dp; val radius = 18.dp; val touch = 48.dp }
 
 data class ReadingPrefs(val serif: Boolean = true, val sizeSp: Int = 21, val lineHeight: Float = 1.65f)
 
