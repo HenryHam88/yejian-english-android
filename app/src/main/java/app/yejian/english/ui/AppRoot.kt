@@ -172,7 +172,7 @@ private fun AppRootContent(state: AppState) {
         return
     }
     // 导入成功：直达文章工作区；返回时回到该文章所在空间
-    if (importing) { ImportScreen(state, importTarget, onCancel = { importing = false }) { id -> importing = false; top = Top.ARTICLES; openSpace = state.article(id)?.spaceId ?: importTarget; openArticle = id }; return }
+    if (importing) { ImportScreen(state, importTarget, onCancel = { importing = false }, onOpenShelf = { spaceId -> importing = false; top = Top.ARTICLES; openSpace = spaceId }, onOpenSettings = { importing = false; top = Top.SETTINGS }) { id -> importing = false; top = Top.ARTICLES; openSpace = state.article(id)?.spaceId ?: importTarget; openArticle = id }; return }
     val sp = openSpace
     if (top == Top.ARTICLES && sp != null) { shelfState.SaveableStateProvider("space:" + sp) { SpaceDetailScreen(state, sp, onBack = { openSpace = null }, onImport = { t -> importTarget = t; importing = true }, onOpen = { openArticle = it }) }; return }
     val importInbox = { importTarget = app.yejian.english.domain.space.DEFAULT_SPACE_ID; importing = true }

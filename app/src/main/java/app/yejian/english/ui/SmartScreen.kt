@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -32,7 +33,8 @@ import kotlinx.coroutines.*
     SmartStrip { items.forEach { YChip(it,it==current){pick(it)} } }
 }
 @Composable internal fun SmartToggle(title:String,checked:Boolean,change:(Boolean)->Unit){
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+        .clickable { change(!checked) }.padding(vertical=2.dp),verticalAlignment=Alignment.CenterVertically){
         Text(title,Modifier.weight(1f))
         Switch(checked,change)
     }

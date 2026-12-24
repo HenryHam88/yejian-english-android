@@ -36,7 +36,7 @@ import javax.net.ssl.SSLException
     val model:String="",val reviewer:String="",val effort:String="",val ocr:Boolean=true,val review:Boolean=false,
     val calls:Int=0,val chars:Long=0,val scans:Int=0,val cache:Map<String,String> = emptyMap(),
     val excluded:Map<String,String> = emptyMap(),val focus:String="",val pending:String="",val draft:String="",
-    val lastError:String="",val pendingNewSpace:String="",val pendingRenameTo:String="",val proposedPlan:String=""
+    val lastError:String="",val pendingNewSpace:String="",val pendingRenameTo:String="",val proposedPlan:String="",val sendConfirmed:Boolean=false
 ){
     fun pendingPages()=pages.filter {!it.exclude && it.id !in indexed}
     fun prune(now:Long):Conversation {
@@ -130,10 +130,12 @@ internal fun formatAgentError(e:Throwable,stage:String=""):String{
         is IllegalStateException,is IllegalArgumentException->{
             val msg=e.message.orEmpty()
             val hasChinese=msg.any {it in '\u4e00'..'\u9fff'}
+            val genericEnglish=msg.equals("Failed requirement.",true) || msg.equals("Check failed.",true) || msg.isBlank()
             when{
                 hasChinese && "http" !in msg.lowercase()->(if(isOcr && !msg.startsWith("OCR"))"$prefix$msg" else msg).take(140)
-                isOcr->"${prefix}处理失败${sanitizeErrorHint(msg)}，请检查 OCR 配置或图片后继续。"
-                else->"请求处理失败$stageTag${sanitizeErrorHint(msg)}，可继续上次任务。"
+                isOcr->"${prefix}处理失败，请检查 OCR 配置或图片后重试。"
+                genericEnglish->"模型返回的结果格式不符合要求$stageTag，请重试或更换模型。"
+                else->"整理未完成$stageTag，请重试或更换模型。"
             }
         }
         else->"${prefix}操作未完成$stageTag（${e.javaClass.simpleName}）${sanitizeErrorHint(e.message)}，可继续上次任务。"
@@ -366,6 +368,15 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
             .say("已添加 $n 页，重复跳过 "+(pages.size-n)+" 页")
     }
     fun paste(t:String){if(t.isNotBlank() && busy.value.isEmpty()){append(listOf(SmartPage(Hashing.sha256(t),"粘贴文本",1,t)));edit(d)}}
+    fun pasteFromDraft(){
+        val t=d.draft.trim()
+        if(t.isNotBlank() && busy.value.isEmpty()){
+            append(listOf(SmartPage(Hashing.sha256(t),"粘贴文本",1,t)))
+            edit(d.copy(draft=""))
+        }
+    }
+    fun isModelConfigured():Boolean =
+        app.organizer.testChat!=null || runCatching {app.organizer.model(d.model)}.isSuccess
     fun web(url:String)=task("读取网页"){
         val (title,parts,_)=app.importFromUrl(url)
         val t=parts.joinToString("\n\n")
@@ -536,14 +547,14 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
             outlines.single()
         }
         AgentDocument.validate(outline,all)
-        d=d.copy(excluded=outline.excluded.mapValues {(_,ids)->AgentDocument.text(ids.map(index::getValue))}).sayOnce(outline.summary)
+        d=d.copy(excluded=outline.excluded.mapValues {(_,ids)->ids.map(index::getValue).joinToString("\n"){it.text}}).sayOnce(outline.summary)
         checkpoint()
         val pageChecks=withContext(Dispatchers.Default){AgentDocument.pageWarnings(selected)}
         val slots=Semaphore(3)
         val rows=coroutineScope {outline.articles.map {a->async {slots.withPermit {
             val p=AgentDocument.rebuildValidated(a,index,goal,6000,d.review){stage,prompt,parse->askParsed(stage,prompt,label,parse)}
             val warnings=(a.body+a.other.values.flatten()).flatMap {id->val p=index.getValue(id).page;listOfNotNull(p.warning.takeIf(String::isNotBlank),pageChecks[p.id])}.distinct()
-            p.copy(issues=p.issues+warnings+if(outline.excluded.isNotEmpty())listOf("部分内容已排除，请检查排除清单") else emptyList())
+            p.copy(issues=(p.issues+warnings).distinct())
         }}}.awaitAll()}
         return outline to rows
     }
@@ -563,13 +574,13 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
             val info=a.sourceInfo
             Proposal(title=a.title,paragraphs=a.current.paragraphs.map {p->p.segments.joinToString(" "){it.text}},
                 group=info?.group.orEmpty(),topic=info?.topic.orEmpty(),level=info?.difficulty?:3,
-                existing=a.id,version=a.stamp(),original=a.current.fullText,sources=listOf(a.title+" · "+a.spaceId))
+                existing=a.id,version=a.stamp(),original=a.current.fullText,sources=listOf(a.title+" · "+(app.spaces.value.find {it.id==a.spaceId}?.name?:"书架")))
         }
     }
     fun send(input:String,remote:Boolean,label:String=services(),resume:Boolean=false)=task("整理中"){
         val instruction=input.trim().ifEmpty {"按原文整理，题解单放"}
-        if(!resume)d=d.copy(turns=d.turns+Turn(true,instruction),draft="",pending=instruction,lastError="",name=if(d.name=="新对话")instruction.take(30) else d.name)
-        else d=d.copy(lastError="")
+        if(!resume)d=d.copy(turns=d.turns+Turn(true,instruction),draft="",pending=instruction,lastError="",sendConfirmed=d.sendConfirmed||remote,name=if(d.name=="新对话")instruction.take(30) else d.name)
+        else d=d.copy(lastError="",sendConfirmed=d.sendConfirmed||remote)
         if(!recovering){
             d=d.copy(runId=fresh(),providerStamp=providerStamp(),runningRemote=remote,inFlight=emptySet())
         }
@@ -618,7 +629,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         val pageIds=picks.map {it.id}.toSet()
         if(remote)scan(label,picks)
         val selected=d.pages.filter {it.id in pageIds}
-        if(remote && d.focus.isBlank() && !all && selected.isNotEmpty() && AgentDocument.isInspectOnlyRequest(instruction)){
+        if(remote && d.focus.isBlank() && !all && selected.isNotEmpty() && AgentDocument.isInspectOnlyRequest(instruction,d.proposedPlan.isNotBlank())){
             val allEvidence=withContext(Dispatchers.Default){AgentDocument.evidence(selected)}
             val spaceName=app.spaces.value.find {it.id==grant.destination}?.name ?: grant.destination.ifBlank {"新建空间"}
             val spaceInfo="当前目标空间：$spaceName；已有空间："+app.spaces.value.joinToString("、"){it.name}

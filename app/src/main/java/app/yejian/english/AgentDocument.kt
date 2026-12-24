@@ -13,22 +13,27 @@ import kotlin.math.abs
 internal data class Evidence(val num:Int,val page:SmartPage,val text:String)
 internal object AgentDocument{
     private val publicField=Regex(""""(?:summary|message)"\s*:\s*"((?:[^"\\]|\\.)*)""")
-    private val inspectSignals=listOf(
-        "先看","先查看","先读","先浏览","先分析","先说说","先讲讲","先别整理","先不要整理","不要直接整理","别直接整理",
-        "怎么整理","如何整理","怎么分","如何分","整理方案","给个方案","提个方案","方案建议","给个建议","提个建议","给点建议",
-        "你觉得","你认为","你建议","看看怎么","帮我看看","有什么内容","包含哪些","介绍一下","先了解",
-        "suggest a plan","propose a plan","look first","inspect first","how would you organize","how should we organize"
-    )
     private val executeSignals=listOf(
-        "直接整理","开始整理","立即整理","马上整理","直接开始","按这个整理","按方案整理","按此整理","照此整理",
+        "直接整理","开始整理","立即整理","马上整理","直接开始","按方案开始整理","按这个整理","按方案整理","按此整理","照此整理",
         "确认整理","确认开始","生成草稿","开始生成","就按这样","就这么整理","直接分篇","start organizing","generate drafts"
     )
+    private val confirmPlanSignals=setOf(
+        "好","好的","可以","行","同意","确认","没问题","就这样","按方案来","ok","yes"
+    )
 
-    fun isInspectOnlyRequest(input:String):Boolean{
+    fun isDirectExecuteRequest(input:String,hasProposedPlan:Boolean=false):Boolean{
         val t=input.trim().lowercase()
         if(t.isEmpty())return false
-        if(executeSignals.any {it in t})return false
-        return inspectSignals.any {it in t}
+        if(executeSignals.any {it in t})return true
+        if(hasProposedPlan && t.trimEnd('。','！','!','.','，',',') in confirmPlanSignals)return true
+        return false
+    }
+
+    fun isInspectOnlyRequest(input:String,hasProposedPlan:Boolean=false):Boolean{
+        val t=input.trim().lowercase()
+        if(t.isEmpty())return !hasProposedPlan
+        if(isDirectExecuteRequest(t,hasProposedPlan))return false
+        return true
     }
 
     fun inspectMaterials(all:List<Evidence>,maxChars:Int):String{
@@ -71,7 +76,7 @@ $materials"""
         if(advice.summary.isNotBlank())add(advice.summary.trim())
         if(advice.plan.isNotBlank())add("建议方案：\n"+advice.plan.trim())
         if(advice.question.isNotBlank())add(advice.question.trim())
-        else add("如果同意这个方案，回复「开始整理」或补充修改意见，我再生成草稿。")
+        else add("可以点击下方「按方案开始整理」，或告诉我需要调整的地方。")
     }.joinToString("\n\n")
 
     fun visible(partial:String):String {
@@ -150,14 +155,16 @@ $materials"""
     fun validate(plan:OutlinePlan,all:List<Evidence>){
         val valid=all.map {it.num}.toSet()
         val refs=mutableListOf<Int>()
-        require(plan.articles.map {it.number}.distinct().size==plan.articles.size)
+        require(plan.articles.map {it.number}.distinct().size==plan.articles.size){"模型返回的文章编号重复，请重试或更换模型。"}
         for(a in plan.articles){
-            require(a.body.isNotEmpty() && a.grade in 1..5 && a.other.keys.all {it in kinds})
+            require(a.body.isNotEmpty()){"模型返回的文章缺少正文，请重试或更换模型。"}
+            require(a.grade in 1..5){"模型返回的难度分级异常，请重试或更换模型。"}
+            require(a.other.keys.all {it in kinds}){"模型返回的附属内容类型不支持，请重试或更换模型。"}
             refs.addAll(a.body)
             refs.addAll(a.other.values.flatten())
         }
         refs.addAll(plan.excluded.values.flatten())
-        require(refs.size==valid.size && refs.toSet()==valid){"检测到遗漏、重叠或伪造来源，未写入书架。请重试或调整页码。"}
+        require(refs.size==valid.size && refs.toSet()==valid){"模型分篇时出现内容遗漏或重复，未写入书架。请重试，或在「已添加的资料」里核对文字后再试。"}
     }
     fun decode(raw:String)=agentJson.decodeFromJsonElement<OutlinePlan>(SmartRules.jsonObject(raw))
     fun prompt(goal:String,materials:String)=
