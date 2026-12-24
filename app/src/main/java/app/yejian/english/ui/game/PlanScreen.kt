@@ -9,6 +9,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,6 +31,7 @@ import app.yejian.english.ui.*
 import app.yejian.english.ui.theme.LocalYejian
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable internal fun PlanChoices(values:List<String>,current:String,pick:(String)->Unit) {
@@ -316,9 +326,61 @@ internal fun gradeReason(state:AppState,w:GameWord,source:String):GradeReason {
 }
 internal fun grade(state:AppState,w:GameWord,source:String)=gradeReason(state,w,source).level
 
+@Composable private fun PlanFilterRow(values:List<String>,current:String,pick:(String)->Unit) {
+    val c=LocalYejian.current
+    val st=rememberScrollState()
+    Box(Modifier.fillMaxWidth()) {
+        Row(Modifier.horizontalScroll(st),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+            values.forEach { v-> YChip(v,v==current){pick(v)} }
+        }
+        if(st.canScrollForward) Box(Modifier.align(Alignment.CenterEnd).width(36.dp).height(48.dp)
+            .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(c.bg.copy(alpha=0f),c.bg))))
+        if(st.canScrollBackward) Box(Modifier.align(Alignment.CenterStart).width(24.dp).height(48.dp)
+            .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(c.bg,c.bg.copy(alpha=0f)))))
+    }
+}
+
+@Composable private fun PlanPill(text:String,icon:Boolean=false,active:Boolean=false,enabled:Boolean=true,onClick:()->Unit) {
+    val c=LocalYejian.current
+    val shape=RoundedCornerShape(999.dp)
+    Row(Modifier.heightIn(min=40.dp).clip(shape).background(if(active) c.selection else Color.Transparent)
+        .border(1.dp,if(active) c.primary.copy(alpha=0.6f) else c.line,shape)
+        .clickable(enabled=enabled,role=androidx.compose.ui.semantics.Role.Button,onClick=onClick)
+        .padding(horizontal=14.dp,vertical=8.dp).alpha(if(enabled) 1f else 0.4f),
+        verticalAlignment=Alignment.CenterVertically) {
+        if(icon){
+            if(active) Icon(Icons.Default.Close,"停止连续听",Modifier.size(18.dp),tint=c.text)
+            else Icon(painterResource(app.yejian.english.R.drawable.paper_speaker),null,Modifier.size(18.dp),tint=c.text)
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(text,style=MaterialTheme.typography.bodyMedium.copy(fontWeight=FontWeight.Medium),color=c.text,maxLines=1)
+    }
+}
+
+@Composable private fun PlanRoundIcon(kind:String,desc:String,active:Boolean=false,onClick:()->Unit) {
+    val c=LocalYejian.current
+    Box(Modifier.size(44.dp).clip(CircleShape).background(if(active) c.selection else c.track.copy(alpha=if(c.isDark) 0.7f else 1f))
+        .border(1.dp,c.line.copy(alpha=0.7f),CircleShape)
+        .clickable(role=androidx.compose.ui.semantics.Role.Button,onClickLabel=desc,onClick=onClick)
+        .semantics { contentDescription=desc },contentAlignment=Alignment.Center) {
+        when(kind){
+            "speak"->Icon(painterResource(app.yejian.english.R.drawable.paper_speaker),null,Modifier.size(20.dp),tint=c.text)
+            "stop"->Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(c.text))
+            else->Text("···",style=MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.Bold),color=c.text,modifier=Modifier.offset(y=(-3).dp))
+        }
+    }
+}
+
+@Composable private fun PlanTag(text:String) {
+    val c=LocalYejian.current
+    Text(text,Modifier.clip(RoundedCornerShape(8.dp)).background(c.track.copy(alpha=if(c.isDark) 0.8f else 1f)).padding(horizontal=8.dp,vertical=3.dp),
+        style=MaterialTheme.typography.labelMedium,color=c.text2,maxLines=1)
+}
+
 @Composable private fun ColumnScope.PlanWords(s:AppState,p:StudyPlan,page:String,i:Int,now:Long,start:()->Unit,train:(List<String>)->Unit){
     val preview=page=="关前预习"
     val hard=page=="难词本"
+    val c=LocalYejian.current
     var query by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf("默认") }
     var pick by remember { mutableStateOf(setOf<String>()) }
@@ -326,6 +388,7 @@ internal fun grade(state:AppState,w:GameWord,source:String)=gradeReason(state,w,
     var name by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var edit by remember { mutableStateOf<String?>(null) }
+    var detail by remember { mutableStateOf<String?>(null) }
     val visible=remember(p,query,sort,now) {
         val all=when { preview->p.keys(i,now);hard->p.hardKeys();else->p.levels.flatten() }
         val hit=all.filter { k->k.contains(query,true) || p.words[k]?.w?.zh?.contains(query)==true }
@@ -341,42 +404,142 @@ internal fun grade(state:AppState,w:GameWord,source:String)=gradeReason(state,w,
     }
     val selected=visible.filter { it in pick }
     fun save(x:StudyPlan){s.game.savePlan(x)}
-    PlanInput(query,if(preview)"第 ${i+1} 关 · 搜索" else "搜索单词或释义"){query=it}
-    PlanChoices(listOf("默认","错得多","错误率","难度","近期易错","到期","未掌握"),sort){sort=it}
-    Row(Modifier.horizontalScroll(rememberScrollState())){
-        TextButton({pick=if(selected.size==visible.size) emptySet() else visible.toSet()}){Text(if(selected.size==visible.size && selected.isNotEmpty()) "清空选择" else "全选 · ${selected.size}/${visible.size}")}
-        TextButton({train(selected.ifEmpty { visible }.take(50))},enabled=visible.isNotEmpty()){Text("练习 ${minOf(50,selected.ifEmpty {visible}.size)} 词")}
-        if(selected.isNotEmpty()) {
-            TextButton({save(p.copy(stats=p.stats+selected.associateWith { p.stat(it).copy(pin=true) }));pick=emptySet()}){Text("加入难词")}
-            TextButton({note="已加入 ${s.addGameWordsToCards(selected.mapNotNull {p.words[it]?.w})} 张闪卡"}){Text("制卡")}
-            TextButton({edit=""}){Text("编排到关卡")}
+
+    // ===== 听单词：单个朗读 / 连续听，复用「设置 → 语音」的发音 =====
+    val scope=rememberCoroutineScope()
+    var speaking by remember { mutableStateOf<String?>(null) }
+    var playingAll by remember { mutableStateOf(false) }
+    var speechNote by remember { mutableStateOf("") }
+    var speechJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun stopAudio(){ speechJob?.cancel(); speechJob=null; s.stopPreviewSpeak(); speaking=null; playingAll=false }
+    fun listenOne(k:String){
+        if(speaking==k){ stopAudio(); return }
+        stopAudio(); speaking=k; speechNote=""
+        speechJob=scope.launch {
+            val problem=s.speakAwait(p.words[k]?.w?.word ?: k)
+            if(problem!=null) speechNote=problem
+            if(speaking==k && !playingAll) speaking=null
         }
     }
+    fun listenAll(){
+        if(playingAll){ stopAudio(); return }
+        val list=selected.ifEmpty { visible }
+        if(list.isEmpty()) return
+        stopAudio(); playingAll=true; speechNote=""
+        speechJob=scope.launch {
+            for(k in list){
+                speaking=k
+                val problem=s.speakAwait(p.words[k]?.w?.word ?: k)
+                if(problem!=null){ speechNote=problem; break }
+                kotlinx.coroutines.delay(350)
+            }
+            speaking=null; playingAll=false
+        }
+    }
+    DisposableEffect(Unit){ onDispose { speechJob?.cancel(); s.stopPreviewSpeak() } }
+
+    Text(
+        (if(preview) "第 ${i+1} 关 · " else "") + "${visible.size} 词" + if(selected.isNotEmpty()) " · 已选 ${selected.size}" else "",
+        style=MaterialTheme.typography.bodyMedium, color=c.text2, modifier=Modifier.offset(y=(-4).dp).padding(bottom=10.dp)
+    )
+    OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,
+        placeholder={Text(if(preview) "搜索本关单词" else "搜索单词或释义",color=c.text2)},
+        shape=RoundedCornerShape(16.dp),colors=yFieldColors())
+    Spacer(Modifier.height(6.dp))
+    PlanFilterRow(listOf("默认","错得多","错误率","难度","近期易错","到期","未掌握"),sort){sort=it}
+    Row(Modifier.fillMaxWidth().padding(top=2.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically){
+        val allPicked=selected.size==visible.size && selected.isNotEmpty()
+        Text(if(allPicked) "清空选择" else "全选  ${selected.size}/${visible.size}",
+            Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled=visible.isNotEmpty()){pick=if(allPicked) emptySet() else visible.toSet()}
+                .padding(horizontal=4.dp,vertical=12.dp),
+            style=MaterialTheme.typography.bodyLarge.copy(fontWeight=FontWeight.Medium),color=c.text)
+        Spacer(Modifier.weight(1f))
+        PlanPill(if(selected.isNotEmpty()) "练习所选 ${minOf(50,selected.size)} 词" else "练习 ${minOf(50,visible.size)} 词",enabled=visible.isNotEmpty()){
+            train(selected.ifEmpty { visible }.take(50)) }
+        Spacer(Modifier.width(8.dp))
+        PlanPill(if(playingAll) "停止" else "连续听",icon=true,active=playingAll,enabled=visible.isNotEmpty()){ listenAll() }
+    }
+    if(selected.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        PlanPill("加入难词"){save(p.copy(stats=p.stats+selected.associateWith { p.stat(it).copy(pin=true) }));pick=emptySet()}
+        PlanPill("制卡"){note="已加入 ${s.addGameWordsToCards(selected.mapNotNull {p.words[it]?.w})} 张闪卡"}
+        PlanPill("编排到关卡"){edit=""}
+    }
     if(note.isNotEmpty()) Caption(note)
-    LazyColumn(Modifier.weight(1f)){
+    if(speechNote.isNotEmpty()) Warn(speechNote)
+    LazyColumn(Modifier.weight(1f).clipToBounds(),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(top=4.dp,bottom=12.dp)){
         items(visible,key={it}) { k->
             val x=p.words.getValue(k)
             val a=p.stat(k)
-            Column(Modifier.fillMaxWidth().padding(vertical=5.dp)) {
-                Row(Modifier.clickable { pick=if(k in pick) pick-k else pick+k },verticalAlignment=Alignment.CenterVertically) {
-                    Checkbox(k in pick,null)
-                    Text("  "+x.w.word+"  "+x.w.zh,Modifier.weight(1f))
+            val picked=k in pick
+            val active=speaking==k
+            val shape=RoundedCornerShape(18.dp)
+            Column(Modifier.fillMaxWidth().clip(shape).background(if(active) c.selection.copy(alpha=if(c.isDark) 0.35f else 0.45f) else c.surface)
+                .border(1.dp,if(active || picked) c.primary.copy(alpha=0.7f) else c.line.copy(alpha=0.8f),shape)
+                .padding(start=6.dp,end=10.dp,top=10.dp,bottom=12.dp)) {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable { pick=if(picked) pick-k else pick+k },contentAlignment=Alignment.Center){
+                        Checkbox(picked,null,colors=CheckboxDefaults.colors(checkedColor=c.hero,checkmarkColor=c.onHero,uncheckedColor=c.text2))
+                    }
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { detail=k }.padding(vertical=2.dp,horizontal=4.dp)) {
+                        Text(x.w.word,style=MaterialTheme.typography.titleLarge.copy(fontWeight=FontWeight.Bold,fontSize=22.sp),color=c.text)
+                        Text(x.w.zh.ifBlank { "暂无释义" },style=MaterialTheme.typography.bodyLarge,color=c.text.copy(alpha=0.86f),
+                            modifier=Modifier.padding(top=2.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    PlanRoundIcon(if(active && !playingAll) "stop" else "speak","朗读 ${x.w.word}",active){ listenOne(k) }
+                    Spacer(Modifier.width(8.dp))
+                    Box {
+                        var menu by remember(k){ mutableStateOf(false) }
+                        PlanRoundIcon("more","${x.w.word} 更多操作"){ menu=true }
+                        DropdownMenu(menu,{menu=false}){
+                            DropdownMenuItem({Text("单词详情")},{menu=false;detail=k})
+                            DropdownMenuItem({Text("朗读")},{menu=false;listenOne(k)})
+                            DropdownMenuItem({Text("单练")},{menu=false;train(listOf(k))})
+                            DropdownMenuItem({Text(if(a.pin)"取消置顶并移出" else if(p.hard(k))"置顶难词" else "加入难词本")},{menu=false
+                                save(p.copy(stats=p.stats+(k to a.copy(pin=!a.pin,overrideHard=if(a.pin) false else null))))})
+                            DropdownMenuItem({Text("调整")},{menu=false;edit=k})
+                        }
+                    }
                 }
-                if(x.origins.isNotEmpty()) OriginDetails(x)
-                Caption("${x.source} #${x.number} · 基础 ${x.grade} / 我的 ${p.personal(k)} · 错 ${a.wrong} · "+when{
-                    a.mastered->"已掌握"
-                    a.last==0L->"新词"
-                    else->"正确率 ${100*a.right/(a.right+a.wrong).coerceAtLeast(1)}%"
-                })
-                Row {
-                    PlanPin(s,p,k)
-                    TextButton({edit=k}){Text("调整")}
-                    TextButton({train(listOf(k))}){Text("单练")}
+                Row(Modifier.padding(start=48.dp,top=8.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    PlanTag(when{
+                        a.mastered->"已掌握"
+                        a.last==0L->"新词"
+                        else->"正确率 ${100*a.right/(a.right+a.wrong).coerceAtLeast(1)}%"
+                    } + " · 错 ${a.wrong}")
+                    if(p.hard(k)) PlanTag("难词")
                 }
             }
         }
     }
-    if(preview) PrimaryButton("开始第 ${i+1} 关",Modifier.fillMaxWidth()){start()}
+    if(preview) PrimaryButton("开始第 ${i+1} 关",Modifier.fillMaxWidth().padding(top=4.dp,bottom=8.dp)){ stopAudio(); start() }
+    detail?.let { k->
+        val x=p.words[k]
+        if(x==null) detail=null else {
+            val a=p.stat(k)
+            AlertDialog(onDismissRequest={detail=null},title={Text(x.w.word)},
+                text={Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(x.w.zh.ifBlank { "暂无释义" },style=MaterialTheme.typography.bodyLarge)
+                    Spacer(Modifier.height(10.dp))
+                    Caption("${x.source} #${x.number} · 基础 ${x.grade} / 我的 ${p.personal(k)} · 错 ${a.wrong} · "+when{
+                        a.mastered->"已掌握"
+                        a.last==0L->"新词"
+                        else->"正确率 ${100*a.right/(a.right+a.wrong).coerceAtLeast(1)}%"
+                    })
+                    if(x.origins.isNotEmpty()) {
+                        Caption("合并 #${x.mergedNumber} · "+x.origins.map { it.name }.distinct().joinToString("、"))
+                        x.origins.forEach { Text("${it.name} #${it.number}  ${it.pos}  ${it.zh}",Modifier.padding(vertical=4.dp)) }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        TextButton({detail=null;listenOne(k)}){Text("朗读")}
+                        PlanPin(s,p,k)
+                        TextButton({detail=null;edit=k}){Text("调整")}
+                        TextButton({detail=null;train(listOf(k))}){Text("单练")}
+                    }
+                }},confirmButton={TextButton({detail=null}){Text("关闭")}})
+        }
+    }
     edit?.let { k->
         AlertDialog(onDismissRequest={edit=null},title={Text(k.ifEmpty { "编排 ${selected.size} 个词" })},
             text={Column(Modifier.verticalScroll(rememberScrollState())) {

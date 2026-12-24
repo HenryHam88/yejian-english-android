@@ -902,6 +902,9 @@ data: [DONE]
         save("review26-plan.png")
         rule.onNodeWithText("继续第 1 关").performScrollTo().performClick()
         settle()
+        // 关前预习改版后「加入难词本」收进每个单词的「···」菜单
+        rule.onAllNodesWithContentDescription("更多操作", substring = true).onFirst().performClick()
+        settle()
         rule.onAllNodesWithText("加入难词本").onFirst().performClick()
         settle()
         assertEquals(1,s.game.plans.value.getValue("a").hardKeys().size)

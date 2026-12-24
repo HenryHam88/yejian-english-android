@@ -217,9 +217,22 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
     /** 本机系统 TTS 发音（不联网、不外发）。 */
     @Volatile private var ttsReady = false
     @Volatile private var ttsPending: String? = null
+    /** 系统朗读初始化结果：null 还没出结果，true 可用，false 设备没有可用的发音引擎。 */
+    @Volatile private var ttsInitOk: Boolean? = null
+    @Volatile private var ttsLang = 0
+    private val ttsDone = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Boolean>>()
     private fun ensureTts(): android.speech.tts.TextToSpeech = tts ?: android.speech.tts.TextToSpeech(getApplication()) { st ->
-        if (st == android.speech.tts.TextToSpeech.SUCCESS) tts?.let { it.language = java.util.Locale.US; ttsReady = true
-            ttsPending?.let { p -> ttsPending = null; it.speak(p, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") } } }.also { tts = it }
+        if (st == android.speech.tts.TextToSpeech.SUCCESS) tts?.let { e ->
+            ttsLang = runCatching { e.setLanguage(java.util.Locale.US) }.getOrDefault(0); ttsReady = true; ttsInitOk = true
+            e.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onDone(id: String?) { id?.let { ttsDone.remove(it)?.complete(true) } }
+                @Deprecated("Deprecated in Java") override fun onError(id: String?) { id?.let { ttsDone.remove(it)?.complete(false) } }
+                override fun onError(id: String?, code: Int) { id?.let { ttsDone.remove(it)?.complete(false) } }
+                override fun onStop(id: String?, interrupted: Boolean) { id?.let { ttsDone.remove(it)?.complete(false) } }
+            })
+            ttsPending?.let { p -> ttsPending = null; e.speak(p, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") } }
+        else { ttsInitOk = false; ttsPending = null } }.also { tts = it }
     /** 预热发音引擎：查词浮层弹出动画结束后再初始化（构造 TextToSpeech 在部分机型上要几百毫秒），点发音时即刻出声。 */
     fun warmTts() { runCatching { ensureTts() } }
     private fun systemSpeak(text: String, speed: Float) { val t = ensureTts(); runCatching { t.setSpeechRate(speed) }
@@ -342,6 +355,73 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             }
         }
     }
+    /**
+     * 关前预习「听单词 / 连续听」：和其它发音按钮走同一个 ttsSpeaker（同一个「语音」配置：服务商 / 音色 / 语速，同一份缓存），
+     * 没配置、没网或失败时回退系统朗读。与 speak 不同的是会等这一段读完再返回，连续听才能一个接一个读。
+     * 再点一次停止由调用方负责（调用 stopSpeak）。返回 null 表示正常读完或被停止；否则返回给用户看的问题说明。
+     */
+    suspend fun speakAwait(text: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val t = text.trim(); if (t.isEmpty()) return@withContext null
+        val my = previewGen.incrementAndGet()
+        ttsSpeaker.stop()
+        val done = kotlinx.coroutines.CompletableDeferred<String?>()
+        previewWait = done
+        var usedSystem = false
+        val m = runCatching { ttsModel() }.getOrNull()
+        var file: java.io.File? = null
+        var aiProblem: String? = null
+        if (m != null) {
+            file = runCatching { ttsCache.get(t, m) }.getOrNull()
+            if (file == null) {
+                if (!online) aiProblem = "没有网络"
+                else runCatching { app.yejian.english.ai.HttpTtsSynthesizer(m).synthesize(t) }
+                    .onSuccess { b -> file = ttsCache.put(t, m, b) }
+                    .onFailure { aiProblem = "语音服务失败" }
+            }
+        }
+        if (my != previewGen.get()) return@withContext null
+        val f = file
+        if (f != null) {
+            lastSpeakText = t
+            val err = audioSink.play(f, ttsPrefs.value.speed) { e -> if (e != null) done.complete("play-error") else done.complete(null) }
+            if (err != null) done.complete("play-error")
+            val r = done.await()
+            if (r == "play-error" && my == previewGen.get()) { usedSystem = true }
+            else return@withContext r
+        } else usedSystem = true
+        if (!usedSystem) return@withContext null
+        if (my != previewGen.get()) return@withContext null
+        val problem = systemSpeakAwait(t, ttsPrefs.value.speed)
+        if (problem != null) return@withContext problem
+        null
+    }
+    private val previewGen = java.util.concurrent.atomic.AtomicLong()
+    /** 停止关前预习的朗读（单个或连续）。 */
+    @Volatile private var previewWait: kotlinx.coroutines.CompletableDeferred<String?>? = null
+    fun stopPreviewSpeak() {
+        previewGen.incrementAndGet(); stopSpeak(); runCatching { tts?.stop() }
+        previewWait?.complete(null); ttsDone.values.forEach { it.complete(true) }
+    }
+
+    /** 系统朗读并等它读完。没有可用引擎、缺少英文语音或朗读出错时返回说明。 */
+    private suspend fun systemSpeakAwait(text: String, speed: Float): String? {
+        val e = runCatching { ensureTts() }.getOrNull() ?: return "无法启动系统朗读，请在系统设置中检查文字转语音。"
+        val t0 = System.currentTimeMillis()
+        while (ttsInitOk == null && System.currentTimeMillis() - t0 < 6000) kotlinx.coroutines.delay(50)
+        if (ttsInitOk != true) return "这台设备没有可用的发音引擎，请在系统「设置 → 文字转语音」中安装或启用。"
+        if (ttsLang == android.speech.tts.TextToSpeech.LANG_MISSING_DATA || ttsLang == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED)
+            return "系统朗读缺少英文语音，请在系统「设置 → 文字转语音」中安装英语语音数据。"
+        runCatching { e.setSpeechRate(speed) }
+        val id = "preview-" + System.nanoTime()
+        val d = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        ttsDone[id] = d
+        val code = e.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id)
+        if (code != android.speech.tts.TextToSpeech.SUCCESS) { ttsDone.remove(id); return "系统朗读没有开始，请检查系统文字转语音设置。" }
+        val ok = kotlinx.coroutines.withTimeoutOrNull(20_000) { d.await() }
+        ttsDone.remove(id)
+        return if (ok == false) "系统朗读出错，请检查系统文字转语音设置。" else null
+    }
+
     private fun speakSystemOnly(text: String) { val t = ensureTts()
         if (ttsReady) t.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "w") else ttsPending = text }
     override fun onCleared() { tts?.shutdown(); super.onCleared() }
