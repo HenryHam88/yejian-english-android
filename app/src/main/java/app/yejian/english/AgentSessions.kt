@@ -490,10 +490,26 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
                     addJsonObject {put("role","user");put("content",prompt)}
                 }
                 val choice=d.effort.takeIf {v->v.isNotEmpty() && chatLevels(model.target.kind,model.target.model).any {it.id==v}}
-                studyStream(model,messages,choice){partial->
-                    val visible=AgentDocument.visible(partial)
-                    if(visible.isNotBlank())live.value=visible
+                var out=""
+                var attempt=0
+                while(true){
+                    try{
+                        out=studyStream(model,messages,choice){partial->
+                            val visible=AgentDocument.visible(partial)
+                            if(visible.isNotBlank())live.value=visible
+                        }
+                        break
+                    }catch(e:CancellationException){throw e}
+                    catch(e:Exception){
+                        val transient=(e is StudyHttpException && e.statusCode in setOf(408,429,500,502,503,504)) ||
+                            e is java.net.SocketTimeoutException || e is StudyStreamException
+                        if(!transient || attempt>=1)throw e
+                        attempt++
+                        busy.value="$stage · 网络波动，正在重试"
+                        delay(1200L*attempt)
+                    }
                 }
+                out
             }
         }catch(e:CancellationException){throw e}
         catch(e:Exception){
@@ -517,15 +533,40 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         return parsed
     }
 
+    private suspend fun outlineWithRepair(
+        stage:String,
+        goal:String,
+        materialsText:String,
+        items:List<Evidence>,
+        label:String
+    ):OutlinePlan{
+        var prompt=AgentDocument.prompt(goal,materialsText)
+        var lastDiagnostics=emptyList<String>()
+        for(attempt in 0..2){
+            val currentStage=if(attempt==0)stage else "$stage·修正"
+            val (raw,normalized)=askParsed(currentStage,prompt,label){r->
+                r to AgentDocument.normalizeOutline(AgentDocument.decode(r),items)
+            }
+            val diagnostics=AgentDocument.diagnoseOutline(normalized,items)
+            if(diagnostics.isEmpty()){
+                AgentDocument.validate(normalized,items)
+                return normalized
+            }
+            lastDiagnostics=diagnostics
+            if(attempt<2){
+                prompt=AgentDocument.repairPrompt(goal,materialsText,raw,diagnostics)
+            }
+        }
+        throw IllegalStateException("模型分篇时仍有部分内容未能准确归类，未写入书架。请点击「继续上次任务」重试，或更换模型后再试。")
+    }
+
     private suspend fun organize(goal:String,label:String,selected:List<SmartPage>):Pair<OutlinePlan,List<Proposal>>{
         val all=withContext(Dispatchers.Default){AgentDocument.evidence(selected)}
         val index=all.associateBy {it.num}
         val batches=AgentDocument.batches(all,(d.window-goal.length-3000).coerceIn(2400,80000))
         val parts=batches.mapIndexed {i,b->
             val adjacent=if(batches.size==1)"" else "这是第 "+(i+1)+" 批，前文尾部仅供参考："+batches.getOrNull(i-1)?.last()?.text.orEmpty().takeLast(160)+"。跨页续篇也临时列为文章。"
-            askParsed("通读",AgentDocument.prompt(goal+adjacent,AgentDocument.text(b)),label){raw->
-                AgentDocument.decode(raw).also {AgentDocument.validate(it,b)}
-            }
+            outlineWithRepair("通读",goal+adjacent,AgentDocument.text(b),b,label)
         }
         val outline=if(parts.size==1)parts.first() else {
             var outlines=parts
@@ -538,9 +579,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
                             }
                         }
                         val ids=block.flatMap {p->p.articles.flatMap {it.body+it.other.values.flatten()}+p.excluded.values.flatten()}
-                        askParsed("合并目录",AgentDocument.prompt(goal+" 这是各批目录，合并跨页续文，关联答案，保留全部原编号，每篇重新编号。",context),label){raw->
-                            AgentDocument.decode(raw).also {AgentDocument.validate(it,ids.map(index::getValue))}
-                        }
+                        outlineWithRepair("合并目录",goal+" 这是各批目录，合并跨页续文，关联答案，保留全部原编号，每篇重新编号。",context,ids.map(index::getValue),label)
                     }
                 }
             }
@@ -552,7 +591,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         val pageChecks=withContext(Dispatchers.Default){AgentDocument.pageWarnings(selected)}
         val slots=Semaphore(3)
         val rows=coroutineScope {outline.articles.map {a->async {slots.withPermit {
-            val p=AgentDocument.rebuildValidated(a,index,goal,6000,d.review){stage,prompt,parse->askParsed(stage,prompt,label,parse)}
+            val p=AgentDocument.assembleGrounded(a,index,d.review){stage,prompt,parse->askParsed(stage,prompt,label,parse)}
             val warnings=(a.body+a.other.values.flatten()).flatMap {id->val p=index.getValue(id).page;listOfNotNull(p.warning.takeIf(String::isNotBlank),pageChecks[p.id])}.distinct()
             p.copy(issues=(p.issues+warnings).distinct())
         }}}.awaitAll()}
@@ -660,7 +699,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
                     val title=obj.getValue("title").jsonPrimitive.content.trim()
                     val list=obj.getValue("paragraphs").jsonArray.map {it.jsonPrimitive.content.trim()}.filter {it.isNotEmpty()}
                     require(title.isNotBlank() && list.isNotEmpty()){"局部修正返回缺少标题或正文"}
-                    Triple(title,list,obj["group"]?.jsonPrimitive?.content?:p.group)
+                    Triple(title,list,AgentDocument.cleanGroup(obj["group"]?.jsonPrimitive?.content?:p.group))
                 }
                 previous.rows.map {if(it.key!=p.key)it else p.copy(title=newTitle,paragraphs=parts,
                     group=newGroup,original=source,
@@ -705,7 +744,7 @@ internal class AgentSessions(val app:AppState,ctx:Context,private val scope:Coro
         val stamp=app.spaces.value.find {it.id==target}?.stamp().orEmpty()
         val left=p.rows.filterNot {it.include}
         d=d.copy(grant=next,receipts=d.receipts+Receipt(p.id,ids,merged=p.removeId.isNotEmpty()),plan=if(left.isEmpty())null else p.copy(id=fresh(),grant=next,targetId=target,removeId="",removeStamp="",spaceVersion=stamp,rows=left,newSpace="",renameTo=""),
-            past=emptyList(),future=emptyList(),focus="",pending="",pendingNewSpace="",pendingRenameTo="",lastError="").say("已写入并回读 "+ids.size+" 篇 · 剩余草稿 "+left.size+" 篇")
+            past=emptyList(),future=emptyList(),focus="",pending="",pendingNewSpace="",pendingRenameTo="",lastError="").say(if(left.isEmpty())"已存入书架 · "+ids.size+" 篇" else "已存入书架 · "+ids.size+" 篇，还有 "+left.size+" 篇草稿待处理")
     }
     fun commit(confirmed:String="")=task("写入中"){
         val p=requireNotNull(d.plan)

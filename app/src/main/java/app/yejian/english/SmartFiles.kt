@@ -89,7 +89,7 @@ internal class SmartFiles(val ctx:Context,folder:String="smart-sources") {
             ext=="pdf" || type=="application/pdf"->{
                 PDFBoxResourceLoader.init(ctx)
                 PDDocument.load(f).use { doc->
-                    val stripper=PDFTextStripper().apply { sortByPosition=true }
+                    val stripper=PDFTextStripper().apply { sortByPosition=false }
                     (1..doc.numberOfPages).map { n->
                         stripper.startPage=n;stripper.endPage=n
                         val t=stripper.getText(doc).trim()
@@ -97,7 +97,8 @@ internal class SmartFiles(val ctx:Context,folder:String="smart-sources") {
                         val images=runCatching {
                             doc.getPage(n-1).resources?.let { res->res.xObjectNames.any {res.isImageXObject(it)} }
                         }.getOrNull()==true
-                        SmartPage(key,name,n,t,scan=kind!=PageKind.TEXT || images,selected=kind!=PageKind.TEXT,stamp=time,
+                        val needsOcr=t.isBlank() || (kind!=PageKind.TEXT && images)
+                        SmartPage(key,name,n,t,scan=needsOcr || images,selected=needsOcr,stamp=time,
                             warning=if(kind==PageKind.MIXED)"文字较少，可选择保留文字层" else if(images && kind==PageKind.TEXT)"含图片，默认读取文字层，若有遗漏可在校对中启用 OCR" else "")
                     }
                 }
@@ -137,6 +138,13 @@ internal class SmartFiles(val ctx:Context,folder:String="smart-sources") {
         return dst
     }
     fun png(p:SmartPage):ByteArray {
+        if(p.image && p.crop==0 && p.rotation==0){
+            val f=file(p.file)
+            if(f.length() in 1..(4L*1024*1024)){
+                val b=f.readBytes()
+                if(b.size>=8 && b[0]==0x89.toByte() && b[1]==0x50.toByte() && b[2]==0x4E.toByte() && b[3]==0x47.toByte()) return b
+            }
+        }
         val bmp=bitmap(p,2200)
         try{return ByteArrayOutputStream().use { check(bmp.compress(Bitmap.CompressFormat.PNG,100,it));it.toByteArray() }}
         finally {bmp.recycle()}

@@ -11,6 +11,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import java.net.SocketTimeoutException
@@ -259,5 +260,84 @@ class Review26AgentFixesTest {
         val bigPages = (1..20).map { SmartPage("f", "doc.pdf", it, "Word ".repeat(400)) }
         val preview = AgentDocument.inspectMaterials(AgentDocument.evidence(bigPages), 3000)
         assertTrue(preview.length <= 3000)
+    }
+
+    // 10. Outline normalization resolves non-body overlaps & structural markers while catching real missing/conflicting body
+    @Test fun outlineNormalizeAndDiagnoseProtectRealContent() {
+        val sample = """
+            Passage One
+            The Secret Life of Urban Trees
+            Trees in cities do far more than provide shade.
+            1. What is the main idea?
+            Passage Two
+            Why We Forget Names
+            Forgetting a name is common.
+            答案与解析
+            1. B 文章讲城市树木的益处。
+        """.trimIndent()
+        val items = AgentDocument.evidence(listOf(SmartPage("p1", "paste", 1, sample)))
+        // Real-model failure pattern: line 9 in both 答案 and 解析, line 1/5/8 omitted from excluded, placeholder group
+        val raw = OutlinePlan(
+            summary = "共整理 2 篇，第8条为栏目标题。",
+            articles = listOf(
+                OutlineRef(1, "The Secret Life of Urban Trees", group = "未标注年月与套卷", body = listOf(3),
+                    other = mapOf("标题" to listOf(2), "题目" to listOf(4), "答案" to listOf(9), "解析" to listOf(9))),
+                OutlineRef(2, "Why We Forget Names", group = "未注明", body = listOf(7),
+                    other = mapOf("标题" to listOf(6), "来源" to listOf(1)))
+            ),
+            excluded = mapOf("排除原因" to emptyList())
+        )
+        val norm = AgentDocument.normalizeOutline(raw, items)
+        assertTrue("Expected no diagnostics, got: " + AgentDocument.diagnoseOutline(norm, items),
+            AgentDocument.diagnoseOutline(norm, items).isEmpty())
+        AgentDocument.validate(norm, items)
+        assertEquals("", norm.articles[0].group)
+        assertEquals("", norm.articles[1].group)
+        assertEquals(listOf(9), norm.articles[0].other["答案"])
+        assertNull(norm.articles[0].other["解析"])
+        assertFalse("Summary must not leak internal line ref", norm.summary.contains("第8条"))
+
+        // Real missing prose line (line 7) MUST be diagnosed, NOT silently excluded
+        val missingProse = raw.copy(articles = listOf(raw.articles[0]))
+        val normMissing = AgentDocument.normalizeOutline(missingProse, items)
+        val diagMissing = AgentDocument.diagnoseOutline(normMissing, items)
+        assertTrue("Missing prose must trigger diagnostic", diagMissing.any { "[7]" in it })
+
+        // Cross-article body conflict MUST be diagnosed
+        val conflictBody = raw.copy(articles = listOf(
+            raw.articles[0],
+            raw.articles[1].copy(body = listOf(3, 7))
+        ))
+        val normConflict = AgentDocument.normalizeOutline(conflictBody, items)
+        val diagConflict = AgentDocument.diagnoseOutline(normConflict, items)
+        assertTrue("Body conflict must trigger diagnostic", diagConflict.any { "[3]" in it })
+    }
+
+    // 11. Deterministic paragraph assembly merges mid-sentence OCR wraps without inventing text
+    @Test fun deterministicAssemblyMergesOcrWrapsAndPreservesParagraphs() {
+        val merged = AgentDocument.assembleParagraphs(listOf(
+            "A) Mr. Smith worked",
+            "15 hours a day.",
+            "Second paragraph starts here."
+        ))
+        assertEquals(listOf("A) Mr. Smith worked 15 hours a day.", "Second paragraph starts here."), merged)
+
+        val multi = AgentDocument.assembleParagraphs(listOf(
+            "Honeybees remember landmarks and the position of the sun.",
+            "When the sky is cloudy, they rely on familiar objects."
+        ))
+        assertEquals(2, multi.size)
+        assertEquals("未标注年月与套卷".let(AgentDocument::cleanGroup), "")
+        assertEquals("2026春季精读", AgentDocument.cleanGroup("2026春季精读"))
+    }
+
+    // 12. ChatThinking recognizes deepseek-v4-1-flash-1214 and sends max effort
+    @Test fun chatThinkingRecognizesDeepseekV4FlashDated() {
+        val levels = chatLevels("custom", "deepseek-v4-1-flash-1214")
+        assertTrue("Expected max level for deepseek-v4-1-flash-1214", levels.any { it.id == "max" })
+        val t = ConfiguredSenseAi.Target("https://example.org", "", "deepseek-v4-1-flash-1214", "custom", "max", false)
+        val body = studyBody(t, app.yejian.english.ai.config.ChatRequest.userText("hi"), null, true)
+        assertEquals("max", body["reasoning_effort"]!!.jsonPrimitive.content)
+        assertEquals("enabled", body["thinking"]!!.jsonObject["type"]!!.jsonPrimitive.content)
     }
 }

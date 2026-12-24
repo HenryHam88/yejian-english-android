@@ -244,7 +244,7 @@ import java.io.File
                                 TextButton({ addSource("书架") }, enabled = idle, contentPadding = PaddingValues(0.dp)) { Text("从书架选择已有文章  ›") }
                             }
                         }
-                        if (d.proposedPlan.isNotBlank() && plan == null && idle && d.pendingPages().isNotEmpty()) item(key = "proposal-actions") {
+                        if (d.proposedPlan.isNotBlank() && plan == null && idle && d.pendingPages().isNotEmpty() && d.lastError.isBlank() && d.pending.isBlank()) item(key = "proposal-actions") {
                             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 PrimaryButton("按方案开始整理", Modifier.weight(1f), enabled = g.cloud && modelConfigured && idle) {
                                     w.alert.value = ""
@@ -700,8 +700,20 @@ import java.io.File
                                 Text((position+1).toString().padStart(2,'0'), color=c.primary,
                                     style=MaterialTheme.typography.titleLarge.copy(fontFamily=androidx.compose.ui.text.font.FontFamily.Serif,
                                         fontStyle=androidx.compose.ui.text.font.FontStyle.Italic))
-                                SmartToggle(r.title,r.include){yes->w.edit(d.revise(plan.copy(rows=plan.rows.map {if(it.key==r.key)r.copy(include=yes) else it})))}
-                                Caption(r.group+" · "+r.topic+" · "+r.sources.take(2).joinToString())
+                                Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    Text(
+                                        r.title.ifBlank { "未命名文章" },
+                                        style=MaterialTheme.typography.titleMedium.copy(fontFamily=FontFamily.Serif,fontWeight=FontWeight.Medium),
+                                        color=c.text,
+                                        modifier=Modifier.weight(1f).clickable { item=r.key; tab="核对文章" }.padding(end=10.dp)
+                                    )
+                                    Switch(
+                                        checked=r.include,
+                                        onCheckedChange={ yes->w.edit(d.revise(plan.copy(rows=plan.rows.map {if(it.key==r.key)r.copy(include=yes) else it}))) }
+                                    )
+                                }
+                                val meta=listOf(r.group,r.topic,r.sources.take(2).joinToString()).filter {it.isNotBlank()}.joinToString(" · ")
+                                if(meta.isNotBlank())Caption(meta)
                                 Text(r.paragraphs.firstOrNull().orEmpty().take(160),fontFamily=FontFamily.Serif)
                                 if(r.issues.isNotEmpty())Caption(if(r.verified)"已人工核对" else r.issues.joinToString(" · "))
                                 SmartStrip {

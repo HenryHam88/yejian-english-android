@@ -5,7 +5,7 @@ import kotlinx.serialization.json.*
 
 // Chat overrides are scoped to the selected endpoint and model, never to all TEXT uses.
 internal fun chatLevels(kind: String, model: String): List<ReasoningLevel> {
-    val id = model.trim().lowercase().substringAfterLast('/').replace(Regex("-[0-9]{4}-[0-9]{2}-[0-9]{2}$"), "")
+    val id = model.trim().lowercase().substringAfterLast('/').replace(Regex("-[0-9]{4}-[0-9]{2}-[0-9]{2}$"), "").replace(Regex("-[0-9]{4}$"), "")
     val standard = listOf(Reasoning.low, Reasoning.medium, Reasoning.high)
     return when (id) {
         "gpt-5", "gpt-5-mini", "gpt-5-nano" -> listOf(ReasoningLevel("minimal","极低")) + standard
@@ -14,7 +14,7 @@ internal fun chatLevels(kind: String, model: String): List<ReasoningLevel> {
         "o3", "o3-mini", "o4-mini", "o1" -> standard
         else -> {
             if (id.contains("instruct") || id.contains("thinking") || !Regex(
-                "deepseek-(flash|v4-(flash|pro))|qwen3(-[0-9]+b(-a[0-9]+b)?|-(plus|max|turbo)|[.]8.*)|qwen4(-.*)?|glm-(4[.]6|5([.][123])?)|kimi-(k2[.][56]|k3)|doubao-seed-2[-.][01](-.*)?"
+                "deepseek-(flash|v4(-[0-9]+)?-(flash|pro)|v4|reasoner)|qwen3(-[0-9]+b(-a[0-9]+b)?|-(plus|max|turbo)|[.]8.*)|qwen4(-.*)?|glm-(4[.]6|5([.][123])?)|kimi-(k2[.][56]|k3)|doubao-seed-2[-.][01](-.*)?"
             ).matches(id)) return emptyList()
             Reasoning.of(kind, model)?.levels.orEmpty().map {
                 if (it.id == "minimal") it.copy(label = "极低") else it
