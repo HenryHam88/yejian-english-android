@@ -40,6 +40,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
@@ -208,15 +215,28 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
     val style = remember(prefs, c) { readingStyle(prefs, c) }
     val sel = panel?.let { Triple(it.key.segmentId, it.local.start, it.local.end) }
     LaunchedEffect(panel != null) { if (panel != null) { kotlinx.coroutines.delay(700); state.warmTts() } }
-    fun onTap(pi: Int, segId: String, sentence: String, tokenIdx: Int) {
+    val density = LocalDensity.current
+    fun onTap(pi: Int, segId: String, sentence: String, tokenIdx: Int, tapYInText: Float) {
         val local = state.wordLookup.lookupAt(sentence, tokenIdx) ?: return
-        if (savedScroll == null) savedScroll = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
         state.lookup.tap(segId, v.versionNo, sentence, local)
         state.record(EventType.LOOKUP, local.entry?.headword ?: local.surface, article.id, article.isDemo, null)
-        // 防遮挡：底部半屏时把原句滚入上半屏可见区
-        if (!wide) scope.launch { list.animateScrollToItem(pi) }
+        // 防遮挡：只有点中的词落在下半屏（会被底部查词面板盖住）时，才向下滚动把它移到上方约 32% 处；
+        // 绝不向上回滚，也不滚动时不记录位置，关闭面板时就不会跳回。
+        if (wide) return
+        val info = list.layoutInfo
+        val paraId = v.paragraphs.getOrNull(pi)?.id ?: return
+        val item = info.visibleItemsInfo.firstOrNull { it.key == paraId } ?: return
+        val viewportHeight = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
+        if (viewportHeight <= 0f) return
+        // 段落顶部有 10.dp 内边距，tapYInText 为所点行的底部
+        val tappedY = item.offset - info.viewportStartOffset + with(density) { 10.dp.toPx() } + tapYInText
+        if (tappedY <= viewportHeight * 0.45f) return
+        val delta = tappedY - viewportHeight * 0.32f
+        if (delta <= 0f) return
+        if (savedScroll == null) savedScroll = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
+        scope.launch { list.animateScrollBy(delta) }
     }
-    val onTapLatest by rememberUpdatedState<(Int, String, String, Int) -> Unit>(::onTap)
+    val onTapLatest by rememberUpdatedState<(Int, String, String, Int, Float) -> Unit>(::onTap)
     fun close() { state.lookup.close(); savedScroll?.let { (i, o) -> scope.launch { list.scrollToItem(i, o) } }; savedScroll = null }
     fun savePosition() {
         val (i, offset) = savedScroll ?: (list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset)
@@ -256,21 +276,25 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
                 var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
                 val zh = if (showTr) tr?.getOrNull(pi) else null
                 val activePara = mySel != null
+                // 选中段落只加底色和左侧竖线（竖线画在内边距里），内边距与文字宽度保持不变，避免点词时重新折行
+                val accent = c.primary
                 Row(
                     Modifier.fillMaxWidth()
-                        .then(if (activePara) Modifier.clip(RoundedCornerShape(12.dp)).background(c.sageSoft.copy(alpha = 0.5f)) else Modifier)
-                        .padding(horizontal = if (activePara) 8.dp else 4.dp, vertical = 10.dp)
+                        .then(if (activePara) Modifier.clip(RoundedCornerShape(12.dp)).background(c.sageSoft.copy(alpha = 0.5f)).drawBehind {
+                            val barW = 3.dp.toPx(); val barH = 26.dp.toPx()
+                            val x = if (layoutDirection == LayoutDirection.Ltr) 0.5.dp.toPx() else size.width - 0.5.dp.toPx() - barW
+                            drawRoundRect(accent, topLeft = Offset(x, 14.dp.toPx()), size = Size(barW, barH), cornerRadius = CornerRadius(barW / 2f))
+                        } else Modifier)
+                        .padding(horizontal = 4.dp, vertical = 10.dp)
                 ) {
-                if (activePara) {
-                    Box(Modifier.padding(top = 4.dp, end = 10.dp).width(3.dp).height(26.dp).clip(CircleShape).background(c.primary))
-                }
                 Column(Modifier.weight(1f)) {
                 Text(text, style = style, onTextLayout = { layout = it },
                     modifier = Modifier.semantics { contentDescription = pl.text }.pointerInput(pl) {
                         detectTapGestures { pos ->
                             val off = layout?.getOffsetForPosition(pos) ?: return@detectTapGestures
                             val (seg, ti) = pl.hit(off) ?: return@detectTapGestures
-                            onTapLatest(pi, seg.id, seg.text, ti)
+                            val tapY = layout?.let { lr -> lr.getLineBottom(lr.getLineForOffset(off)) } ?: pos.y
+                            onTapLatest(pi, seg.id, seg.text, ti, tapY)
                         }
                     })
                 var reveal by remember(zh) { mutableStateOf(true) }
@@ -358,9 +382,10 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
         // 词头 + 喇叭发音 + 右侧书签
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                if (p.local.isPhrase && e != null) "${p.local.surface} → ${e.headword}" else word,
+                if (p.local.isPhrase && e != null && !p.local.surface.equals(e.headword, ignoreCase = true)) "${p.local.surface} → ${e.headword}" else word,
                 style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 29.sp),
-                color = c.text
+                color = c.text,
+                modifier = Modifier.weight(1f, fill = false)
             )
             IconButton({ state.speak(word) }, Modifier.size(40.dp)) {
                 Icon(androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_speaker), "发音", Modifier.size(20.dp), tint = c.text2)
