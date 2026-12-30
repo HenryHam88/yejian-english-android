@@ -489,7 +489,7 @@ fun RecycleScreen(state: AppState) {
 // ———————————— 单张图的操作（单词配图页点一张图） ————————————
 
 @Composable
-fun ImageActionSheet(state: AppState, im: CachedImage, onDismiss: () -> Unit, onChanged: () -> Unit, inlineCompare: (() -> Unit)? = null) {
+fun ImageActionSheet(state: AppState, im: CachedImage, onDismiss: () -> Unit, onChanged: () -> Unit, inlineCompare: (() -> Unit)? = null, inDialog: Boolean = false) {
     val c = LocalYejian.current
     val packs = state.imagePacks
     val ctx = LocalContext.current
@@ -518,11 +518,13 @@ fun ImageActionSheet(state: AppState, im: CachedImage, onDismiss: () -> Unit, on
             r.onSuccess { toCompare(it, state.game.redrawWord(im), "换成相册里的图") }.onFailure { err = "这张图用不了：" + (it.message ?: "") }
         }
     }
-    BackHandler(enabled = busy == null) { onDismiss() }
-    Box(Modifier.fillMaxSize().bleed(20.dp).background(Color(0xFF2A2118).copy(alpha = 0.38f)).clickable(remember { MutableInteractionSource() }, null) { if (busy == null) onDismiss() }, contentAlignment = Alignment.BottomCenter) {
+    BackHandler(enabled = inDialog || busy == null) { if (busy == null) onDismiss() }
+    Box(Modifier.fillMaxSize().then(if (inDialog) Modifier.background(Color(0xFF2A2118).copy(alpha = 0.38f)).statusBarsPadding().displayCutoutPadding() else Modifier.bleed(20.dp).background(Color(0xFF2A2118).copy(alpha = 0.38f))).clickable(remember { MutableInteractionSource() }, null) { if (busy == null) onDismiss() }, contentAlignment = Alignment.BottomCenter) {
         val shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
         Column(Modifier.fillMaxWidth().clip(shape).background(c.surface).border(1.dp, c.line.copy(alpha = 0.65f), shape)
-            .clickable(remember { MutableInteractionSource() }, null) {}.padding(horizontal = 20.dp, vertical = 14.dp)) {
+            .clickable(remember { MutableInteractionSource() }, null) {}
+            .then(if (inDialog) Modifier.navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()) else Modifier)
+            .padding(horizontal = 20.dp, vertical = 14.dp)) {
             Box(Modifier.align(Alignment.CenterHorizontally).width(44.dp).height(5.dp).clip(RoundedCornerShape(999.dp)).background(c.line))
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

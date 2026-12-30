@@ -213,6 +213,7 @@ internal fun WordPictureControl(
     word: GameWord,
     modifier: Modifier = Modifier,
     thumbSize: androidx.compose.ui.unit.Dp = 84.dp,
+    onGenerated: (CachedImage) -> Unit = {},
     onOpenPicture: (CachedImage) -> Unit,
 ) {
     val c = LocalYejian.current
@@ -222,12 +223,16 @@ internal fun WordPictureControl(
     val prepState by state.game.prep.state.collectAsState()
     val packVersion by state.imagePacks.version.collectAsState()
 
+    val generatedCallback by rememberUpdatedState(onGenerated)
     val cached by produceState<CachedImage?>(
         initialValue = null,
+        word.key,
         filled.key,
         packVersion,
         prepState.drawDone,
         prepState.running,
+        prepState.run,
+        ticket,
         ticketState.drawDone,
         ticketState.running,
     ) {
@@ -235,17 +240,21 @@ internal fun WordPictureControl(
             state.gameImageCache.find(filled)?.let(state.gameImageCache::get)
                 ?: state.gameImageCache.find(word)?.let(state.gameImageCache::get)
         }
+        val result = value
+        if (result != null && ticket != null && ticketState.stage == GameImagePipeline.Stage.DONE) generatedCallback(result)
     }
 
     val imgConfigured = state.gameImageConfigured()
     val generating = ticketState.running || state.game.images.drawingNow(filled.key) || state.game.images.drawingNow(word.key)
-    val failure = remember(ticketState.failures, ticketState.noModel, filled.key, word.key) {
-        when {
-            ticketState.noModel -> "还没配置生图模型"
-            else -> ticketState.failures.firstOrNull {
-                it.key == filled.key || it.key == word.key || it.word.equals(word.word, ignoreCase = true)
-            }?.reason
-        }
+    val matchedFailure = ticketState.failures.firstOrNull {
+        it.key == filled.key || it.key == word.key || it.word.equals(word.word, ignoreCase = true)
+    }?.reason ?: ticketState.failures.takeIf { it.size == 1 }?.first()?.reason
+    val failure = when {
+        ticketState.noModel -> "还没配置生图模型"
+        matchedFailure != null -> matchedFailure
+        cached == null && ticket != null && ticketState.stage == GameImagePipeline.Stage.STOPPED -> "生成已停止，请重试"
+        cached == null && ticket != null && ticketState.stage == GameImagePipeline.Stage.DONE && ticketState.drawDone == 0 -> "没有生成图片，请检查生图模型和网络后重试"
+        else -> null
     }
 
     Row(
@@ -333,6 +342,7 @@ internal fun WordPictureControl(
                                 force = true,
                                 abstractOk = true,
                                 source = "单词配图",
+                                skipFilter = true,
                             )
                         }
                     }
@@ -567,9 +577,7 @@ internal fun LevelLaunchSheet(
         )
     }
 
-    if (viewingPicture != null) {
-        PictureLayer(state, viewingPicture) { viewingPicture = null }
-    }
+    PictureLayer(state, viewingPicture) { viewingPicture = null }
 }
 
 /** 顶部 HUD 打开的「训练营与词库」双标签抽屉（100% 保留全部复习与计划管理功能）。 */

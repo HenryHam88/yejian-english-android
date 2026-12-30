@@ -510,15 +510,17 @@ class GameImagePipeline(
         val drawLabel: String get() = "已画 " + drawDone + "/" + drawTotal
     }
     val state = MutableStateFlow(State())
+    /** 用户手动给单个单词生成配图后通知配图界面刷新。 */
+    var onManualImage: () -> Unit = {}
     @Volatile private var job: Job? = null
     private val lock = Any()
     val running: Boolean get() = job?.isActive == true
 
     /** 开始一次「检测 + 画图」。已有任务在跑就不动它。force = 不管能不能画都出图（跳过检测）。draw = false 只检测不画。 */
-    fun start(words: List<GameWord>, force: Boolean, draw: Boolean = true, abstractOk: Boolean = true): Job {
+    fun start(words: List<GameWord>, force: Boolean, draw: Boolean = true, abstractOk: Boolean = true, skipFilter: Boolean = false): Job {
         synchronized(lock) {
             job?.takeIf { it.isActive }?.let { return it }
-            val j = scope.launch { execute(words.distinctBy { it.key }, force, draw, abstractOk) }
+            val j = scope.launch { execute(words.distinctBy { it.key }, force || skipFilter, draw, abstractOk, skipFilter) }
             job = j; return j
         }
     }
@@ -527,7 +529,7 @@ class GameImagePipeline(
 
     private fun upd(f: (State) -> State) { synchronized(lock) { state.value = f(state.value) } }
 
-    private suspend fun execute(input: List<GameWord>, force: Boolean, draw: Boolean, abstractOk: Boolean = true) {
+    private suspend fun execute(input: List<GameWord>, force: Boolean, draw: Boolean, abstractOk: Boolean = true, skipFilter: Boolean = false) {
         val runId = state.value.run + 1
         state.value = State(stage = Stage.CHECK, checkTotal = input.size, run = runId)
         val words = runCatching { fillMeanings(input) }.getOrDefault(input).distinctBy { it.key }
@@ -552,7 +554,7 @@ class GameImagePipeline(
         try {
             coroutineScope {
                 val drawScope = this
-                fun offer(all0: List<GameWord>) { val list = GameImagePick.drawable(all0, depictCache(), abstractOk) // 虚词永远不画；关掉「抽象词也配图」时抽象词也不画
+                fun offer(all0: List<GameWord>) { val list = if (skipFilter) all0 else GameImagePick.drawable(all0, depictCache(), abstractOk) // 虚词永远不画；关掉「抽象词也配图」时抽象词也不画
                     if (!draw) return
                     val todo = synchronized(drawJobs) { list.filter { queued.add(it.key) } }
                     if (todo.isEmpty()) return
@@ -563,7 +565,10 @@ class GameImagePipeline(
                             val m = modelOnce()
                             if (m == null) { fails += GameImageService.Failure(w.key, w.word, "还没配置生图模型"); upd { it.copy(noModel = true, failures = synchronized(fails) { fails.toList() }) }; return@async }
                             images.drawOnce(w, m, gen(m), counter, provisional = if (w.key in modelZh) true else null, retry = policy)
-                                .onSuccess { upd { it.copy(drawDone = it.drawDone + 1) } }
+                                .onSuccess {
+                                    upd { it.copy(drawDone = it.drawDone + 1) }
+                                    if (skipFilter) onManualImage()
+                                }
                                 .onFailure { e -> fails += GameImageService.Failure(w.key, w.word, e.message ?: e.javaClass.simpleName) }
                             upd { it.copy(failures = synchronized(fails) { fails.toList() }) }
                         } }

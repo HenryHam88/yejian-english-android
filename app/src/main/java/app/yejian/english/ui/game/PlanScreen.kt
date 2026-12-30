@@ -830,9 +830,7 @@ internal fun grade(state:AppState,w:GameWord,source:String)=gradeReason(state,w,
             }
         }
     }
-    if (viewingPicture != null) {
-        PictureLayer(s, viewingPicture) { viewingPicture = null }
-    }
+    PictureLayer(s, viewingPicture) { viewingPicture = null }
     edit?.let { k->
         AlertDialog(onDismissRequest={edit=null},title={Text(k.ifEmpty { "编排 ${selected.size} 个词" })},
             text={Column(Modifier.verticalScroll(rememberScrollState())) {

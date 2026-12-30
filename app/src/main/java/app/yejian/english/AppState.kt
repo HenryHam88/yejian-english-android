@@ -823,7 +823,7 @@ class AppState(ctx: Application) : AndroidViewModel(ctx) {
             elapsedClock = { android.os.SystemClock.elapsedRealtime() },
             bootCountProvider = { runCatching { android.provider.Settings.Global.getInt(ctx.contentResolver, android.provider.Settings.Global.BOOT_COUNT, -1) }.getOrDefault(-1) },
             networkFetcher = { app.yejian.english.domain.game.NetworkTimeFetcher.fetchEpochMs() },
-        )).also { it.meaningFiller = { w -> fillGameMeanings(w) } }
+        )).also { it.meaningFiller = { w -> fillGameMeanings(w) }; it.prep.onManualImage = { imagePacks.changed() } }
     /** 只看配置（不读密钥）：有没有选「生图」模型。 */
     fun gameImageConfigured(): Boolean = aiBook.resolved(app.yejian.english.ai.config.AiUse.IMAGE).let { it.providerId != null && it.model.isNotEmpty() }
     fun gameImageLabel(): String { val r = aiBook.resolved(app.yejian.english.ai.config.AiUse.IMAGE); return aiBook.providerById(r.providerId)?.labelOf(r.model) ?: r.model }

@@ -98,7 +98,7 @@ class StudyTasks(private val app: Application, private val scope: CoroutineScope
 
     private val active = mutableMapOf<Pair<String,List<String>>,ImageTicket>()
     fun find(source:String, words:List<GameWord>) = active[source to words.map { it.key }]
-    fun enqueue(prep: GameImagePipeline, words:List<GameWord>, force:Boolean, abstractOk:Boolean, source:String):ImageTicket {
+    fun enqueue(prep: GameImagePipeline, words:List<GameWord>, force:Boolean, abstractOk:Boolean, source:String, skipFilter:Boolean=false):ImageTicket {
         val key=source to words.map { it.key }
         active[key]?.let { return it }
         val item=begin("图片生成 · $source · ${words.size} 词",gallery=true)
@@ -109,7 +109,7 @@ class StudyTasks(private val app: Application, private val scope: CoroutineScope
                 queue.withLock {
                     prep.awaitDone()
                     ensureActive()
-                    val current=prep.start(words,force,abstractOk=abstractOk)
+                    val current=prep.start(words,force,abstractOk=abstractOk,skipFilter=skipFilter)
                     try {
                         while (current.isActive) {
                             val st=prep.state.value
@@ -124,7 +124,7 @@ class StudyTasks(private val app: Application, private val scope: CoroutineScope
                         finish(item,st.drawLabel+" · 失败 "+st.failures.size+" · 可能已扣费 "+st.counts.charged,ok)
                         if (st.failures.isNotEmpty()) {
                             val failed=st.failures.map { it.key }.toSet()
-                            item.retry={ item.retry=null; enqueue(prep,words.filter { it.key in failed },force,abstractOk,source) }
+                            item.retry={ item.retry=null; enqueue(prep,words.filter { it.key in failed },force,abstractOk,source,skipFilter) }
                         }
                     } finally {
                         withContext(NonCancellable) { current.cancelAndJoin() }
