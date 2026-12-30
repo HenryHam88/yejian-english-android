@@ -16,8 +16,8 @@ android {
         manifestPlaceholders["yejianLabel"] = "@string/app_name"
         minSdk = 26
         targetSdk = 36
-        versionCode = 39
-        versionName = "1.0.39"
+        versionCode = 40
+        versionName = "1.0.40"
     }
 
     val wordDrawPreview = providers.gradleProperty("wordDrawPreview").orNull == "true"
