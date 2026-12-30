@@ -25,9 +25,9 @@ data class YejianColors(
     val isDark: Boolean = false,
 ) {
     // 浅底/实色组按深浅派生（不进主构造器，避免 Color 值类参数过多时编译器截断后段参数）
-    val sageSoft: Color get() = if (isDark) Color(0xFF203D5A) else Color(0xFFE3F1FF)
-    val claySoft: Color get() = if (isDark) Color(0xFF4C3B2E) else Color(0xFFF0DFCF)
-    val goldSoft: Color get() = if (isDark) Color(0xFF4E4330) else Color(0xFFF3E7C8)
+    val sageSoft: Color get() = if (isDark) Color(0xFF1A332D) else Color(0xFFE6F0EC)
+    val claySoft: Color get() = if (isDark) Color(0xFF3E3026) else Color(0xFFF3E6DA)
+    val goldSoft: Color get() = if (isDark) Color(0xFF362C1A) else Color(0xFFFBF4E4)
     val plumSoft: Color get() = if (isDark) Color(0xFF443B4C) else Color(0xFFE4DCE8)
     val slateSoft: Color get() = if (isDark) Color(0xFF37454E) else Color(0xFFD9E2E6)
     val roseSoft: Color get() = if (isDark) Color(0xFF4E3833) else Color(0xFFF2DDD6)
@@ -35,32 +35,32 @@ data class YejianColors(
     val slate: Color get() = if (isDark) Color(0xFF84A3B5) else Color(0xFF5E7A8C)
     val brown: Color get() = if (isDark) Color(0xFFC08E63) else Color(0xFFA9744F)
     // 三级文字与语义状态色（成功/待核对/错误）及对话气泡底色
-    val text3: Color get() = if (isDark) Color(0xFF7D8A98) else Color(0xFF8F8F8B)
-    val success: Color get() = if (isDark) Color(0xFF6BD098) else Color(0xFF1F7A4C)
-    val successSoft: Color get() = if (isDark) Color(0xFF193529) else Color(0xFFE6F5EC)
-    val amber: Color get() = if (isDark) Color(0xFFF5B841) else Color(0xFFB26A00)
-    val amberSoft: Color get() = if (isDark) Color(0xFF382C15) else Color(0xFFFFF3DC)
-    val dangerSoft: Color get() = if (isDark) Color(0xFF3A2024) else Color(0xFFFDECEB)
-    val userBubble: Color get() = if (isDark) Color(0xFF1E344B) else Color(0xFFE6F1FC)
+    val text3: Color get() = if (isDark) Color(0xFF6F7874) else Color(0xFF8C948F)
+    val success: Color get() = if (isDark) Color(0xFF56C99E) else Color(0xFF1E6B52)
+    val successSoft: Color get() = if (isDark) Color(0xFF163228) else Color(0xFFE6F4EE)
+    val amber: Color get() = if (isDark) Color(0xFFE0B25A) else Color(0xFF9A6D1F)
+    val amberSoft: Color get() = if (isDark) Color(0xFF362C1A) else Color(0xFFFDF5E4)
+    val dangerSoft: Color get() = if (isDark) Color(0xFF382022) else Color(0xFFFBECE9)
+    val userBubble: Color get() = if (isDark) Color(0xFF1A342E) else Color(0xFFE6F0EC)
 }
 
 val LightYejian = YejianColors(
-    bg = Color(0xFFFFFBF7), bgAlt = Color(0xFFF7F4EF), surface = Color(0xFFFFFFFF),
-    text = Color(0xFF191918), text2 = Color(0xFF61615F), line = Color(0xFFE1DFDA),
-    primary = Color(0xFF095ABB), onPrimary = Color(0xFFFFFFFF), selection = Color(0xFFDCEEFF),
-    warn = Color(0xFFA24422), track = Color(0xFFF3F0EB), raised = Color(0xFFFFFFFF), danger = Color(0xFFB1232B),
-    hero = Color(0xFF17181B), onHero = Color(0xFFFFFFFF), heroMuted = Color(0xFFD5DCE5),
-    gold = Color(0xFF966314), clay = Color(0xFF82543B), sage = Color(0xFF185FA9),
+    bg = Color(0xFFF7F5F0), bgAlt = Color(0xFFEFECE5), surface = Color(0xFFFFFFFF),
+    text = Color(0xFF1A1E1C), text2 = Color(0xFF5C6560), line = Color(0xFFE5E1D8),
+    primary = Color(0xFF1E4E46), onPrimary = Color(0xFFFFFFFF), selection = Color(0xFFE3F0EC),
+    warn = Color(0xFFC04335), track = Color(0xFFEFECE5), raised = Color(0xFFFFFFFF), danger = Color(0xFFC04335),
+    hero = Color(0xFF1E4E46), onHero = Color(0xFFFBF8F1), heroMuted = Color(0xFFBFD4CD),
+    gold = Color(0xFFC9963B), clay = Color(0xFF9A6848), sage = Color(0xFF1E4E46),
     isDark = false,
 )
 
 val DarkYejian = YejianColors(
-    bg = Color(0xFF15191F), bgAlt = Color(0xFF191F28), surface = Color(0xFF202731),
-    text = Color(0xFFF4F2EF), text2 = Color(0xFFB9C4D0), line = Color(0xFF38434F),
-    primary = Color(0xFF8BC6FF), onPrimary = Color(0xFF0D263C), selection = Color(0xFF233F60),
-    warn = Color(0xFFFFA88D), track = Color(0xFF282F39), raised = Color(0xFF2A3340), danger = Color(0xFFFF9494),
-    hero = Color(0xFFD8EAFF), onHero = Color(0xFF101923), heroMuted = Color(0xFF2C4259),
-    gold = Color(0xFFFFD584), clay = Color(0xFFF8B197), sage = Color(0xFF86BEFF),
+    bg = Color(0xFF111417), bgAlt = Color(0xFF161B20), surface = Color(0xFF1A1F24),
+    text = Color(0xFFF0F2F1), text2 = Color(0xFFA0A9A5), line = Color(0xFF2B333B),
+    primary = Color(0xFF4AB498), onPrimary = Color(0xFF0D1E1A), selection = Color(0xFF1A342E),
+    warn = Color(0xFFE06C5E), track = Color(0xFF1E242B), raised = Color(0xFF222930), danger = Color(0xFFE87063),
+    hero = Color(0xFF1E4E46), onHero = Color(0xFFF3F7F5), heroMuted = Color(0xFFA8C6BD),
+    gold = Color(0xFFE0B25A), clay = Color(0xFFD99A7A), sage = Color(0xFF4AB498),
     isDark = true,
 )
 

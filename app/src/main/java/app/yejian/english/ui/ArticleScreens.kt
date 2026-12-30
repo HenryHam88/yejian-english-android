@@ -378,7 +378,7 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
     val occurrence = Occurrence(article.id, app.yejian.english.domain.article.SpanAnchor(p.key.segmentId, p.local.start, p.local.end, p.key.versionNo), p.local.surface)
     val added = known.any { it.mode == CardMode.RECOGNIZE && it.point == binding?.point && occurrence in it.occurrences }
 
-    Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp).verticalScroll(rememberScrollState())) {
+    Column(Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = 8.dp).verticalScroll(rememberScrollState())) {
         // 词头 + 喇叭发音 + 右侧书签
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -403,7 +403,16 @@ fun LookupPanelContent(state: AppState, article: Article, p: LookupPanel, onClos
             }
         }
         if (phonetic.isNotEmpty()) {
-            Text(phonetic, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = c.text2, modifier = Modifier.padding(top = 2.dp))
+            Text(
+                phonetic,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                color = c.text2,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(c.bgAlt)
+                    .padding(horizontal = 10.dp, vertical = 3.dp)
+            )
         }
         Spacer(Modifier.height(10.dp))
         if (e != null && e.senses.isNotEmpty()) {
@@ -1200,13 +1209,27 @@ fun WordMarkChips(state: AppState, word: String, onChange: () -> Unit) {
 @Composable
 fun FlashcardView(state: AppState, f: app.yejian.english.domain.cards.CardFaces, flipped: Boolean, gloss: String = "", onFlip: () -> Unit) {
     val c = LocalYejian.current
-    Surface(color = c.surface, shape = RoundedCornerShape(30.dp), border = BorderStroke(1.dp, c.line.copy(alpha = 0.65f)), shadowElevation = if (c.isDark) 2.dp else 7.dp,
+    val glow = androidx.compose.ui.graphics.Brush.radialGradient(
+        colors = listOf(
+            c.primary.copy(alpha = if (c.isDark) 0.16f else 0.08f),
+            c.gold.copy(alpha = if (c.isDark) 0.07f else 0.04f),
+            androidx.compose.ui.graphics.Color.Transparent
+        )
+    )
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(glow)) {
+    Surface(color = c.surface.copy(alpha = if (c.isDark) 0.96f else 0.98f), shape = RoundedCornerShape(28.dp), border = BorderStroke(0.5.dp, c.line.copy(alpha = if (c.isDark) 0.55f else 0.50f)), shadowElevation = if (c.isDark) 3.dp else 6.dp,
         modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).animateContentSize().clickable(onClickLabel = if (flipped) "翻回正面" else "翻面") { onFlip() }) {
-        Column(Modifier.padding(horizontal=18.dp,vertical=20.dp)) {
+        Column(Modifier.padding(horizontal = 22.dp, vertical = 24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(f.front.word, style = MaterialTheme.typography.headlineLarge.copy(fontSize=when { f.front.word.length > 16 -> 20.sp; f.front.word.length > 11 -> 24.sp; else -> 32.sp },fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold), color = c.text, textAlign = TextAlign.Center)
-                    if (f.front.phonetic.isNotBlank()) Text(f.front.phonetic, style = MaterialTheme.typography.bodyMedium, color = c.text2, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
+                    Text(f.front.word, style = MaterialTheme.typography.headlineLarge.copy(fontSize = when { f.front.word.length > 16 -> 22.sp; f.front.word.length > 11 -> 28.sp; else -> 36.sp }, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp), color = c.text, textAlign = TextAlign.Center)
+                    if (f.front.phonetic.isNotBlank()) Text(
+                        f.front.phonetic,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = c.text2,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(999.dp)).background(c.bgAlt).padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
                 }
                 IconActionButton(Icons.Default.PlayArrow, "发音") { state.speak(f.front.word) }
             }
@@ -1242,6 +1265,7 @@ fun FlashcardView(state: AppState, f: app.yejian.english.domain.cards.CardFaces,
                 if (f.back.note.isNotBlank()) Caption(f.back.note, Modifier.padding(top = 4.dp))
             }
         }
+    }
     }
 }
 

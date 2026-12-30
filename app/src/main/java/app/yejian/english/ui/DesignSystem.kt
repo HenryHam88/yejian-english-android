@@ -37,7 +37,7 @@ import kotlin.math.abs
  * 组件 API 与旧版保持一致，只换视觉；页面逻辑不感知。
  */
 
-object Radii { val card = 18.dp; val inner = 12.dp; val pill = 999.dp; val control = 14.dp; val sheet = 24.dp }
+object Radii { val card = 20.dp; val inner = 14.dp; val pill = 999.dp; val control = 15.dp; val sheet = 26.dp }
 
 /** 按种子稳定取一组莫兰迪浅底色（图标底/徽章轮换用）。 */
 fun YejianColors.softTint(seed: String): Color {
@@ -74,15 +74,22 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, description: Str
 fun YCard(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, padding: Dp = 16.dp, emphasized: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val c = LocalYejian.current
     val shape = RoundedCornerShape(Radii.card)
-    val bg = when {
-        emphasized -> c.sageSoft
-        c.isDark -> c.surface
-        else -> c.surface
+    val bg = if (emphasized) c.sageSoft else c.surface
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = shape,
+        color = bg,
+        shadowElevation = if (emphasized) 0.dp else if (c.isDark) 2.dp else 3.dp,
+        border = if (emphasized) null else BorderStroke(0.5.dp, c.line.copy(alpha = if (c.isDark) 0.55f else 0.50f)),
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+                .animateContentSize()
+                .padding(padding),
+            content = content,
+        )
     }
-    Column(modifier.fillMaxWidth()
-        .clip(shape).background(bg, shape)
-        .then(if (!c.isDark && !emphasized) Modifier.border(BorderStroke(0.5.dp, c.line.copy(alpha = 0.55f)), shape) else Modifier)
-        .let { if (onClick != null) it.clickable(onClick = onClick) else it }.animateContentSize().padding(padding), content = content)
 }
 
 /** 分组标题 + 大圆角奶油卡容器。 */
@@ -94,10 +101,16 @@ fun SettingsGroup(title: String? = null, description: String? = null, modifier: 
         else if (description != null) Row(Modifier.padding(start = 4.dp).heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
             HelpTooltipIcon(description, title, Modifier.offset(x = (-6).dp))
         } else Spacer(Modifier.height(14.dp))
-        val shape = RoundedCornerShape(Radii.card)
-        Column(Modifier.fillMaxWidth()
-            .clip(shape).background(c.surface)
-            .then(if (!c.isDark) Modifier.border(0.5.dp, c.line.copy(alpha = 0.55f), shape) else Modifier), content = content)
+        val shape = RoundedCornerShape(22.dp)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = shape,
+            color = c.surface,
+            shadowElevation = if (c.isDark) 2.dp else 3.dp,
+            border = BorderStroke(0.5.dp, c.line.copy(alpha = if (c.isDark) 0.55f else 0.50f)),
+        ) {
+            Column(Modifier.fillMaxWidth(), content = content)
+        }
     }
 }
 

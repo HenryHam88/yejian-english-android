@@ -166,32 +166,80 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit,
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(dateLine(), Modifier.weight(1f), color = c.text2, style = MaterialTheme.typography.bodyMedium)
-            IconButton({ state.revise(setOf(cont.id)) { it.copy(favorite = !it.favorite) } }, Modifier.size(36.dp)) {
-                Icon(
-                    androidx.compose.ui.res.painterResource(if (cont.favorite) app.yejian.english.R.drawable.paper_bookmark_filled else app.yejian.english.R.drawable.paper_bookmark),
-                    if (cont.favorite) "取消收藏" else "收藏文章",
-                    Modifier.size(20.dp),
-                    tint = if (cont.favorite) c.primary else c.primary.copy(alpha = 0.85f)
-                )
-            }
         }
-        Spacer(Modifier.height(6.dp))
-        Column(Modifier.fillMaxWidth().clickable { state.openTab = 0; onOpen(cont.id) }) {
-            Text(cont.title, style = MaterialTheme.typography.headlineMedium.copy(
-                fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontWeight = FontWeight.Medium,
-                fontSize = 31.sp, lineHeight = 38.sp), maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(16.dp))
-            PaperArt(coverFor(cont.title), Modifier.fillMaxWidth().aspectRatio(1.75f))
-            Spacer(Modifier.height(10.dp))
-            ThinProgress(p, height = 4.dp, color = c.primary, trackColor = if (c.isDark) c.line else Color(0xFFE2DDD4))
-            Spacer(Modifier.height(6.dp))
-            Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(when {
-                    cont.status == ReadingStatus.COMPLETED -> "回顾文章 →"
-                    p >= 0.99f -> "再读一遍 →"
-                    else -> "继续阅读 →"
-                }, Modifier.weight(1f), color = c.primary, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium))
-                Text("已读 " + (p * 100).toInt() + "%", style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = c.text2)
+        Spacer(Modifier.height(10.dp))
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = c.hero,
+            shadowElevation = if (c.isDark) 4.dp else 8.dp,
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .clickable { state.openTab = 0; onOpen(cont.id) }
+                    .padding(20.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "今日继续阅读",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp),
+                        color = c.gold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(c.onHero.copy(alpha = 0.12f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "已读 " + (p * 100).toInt() + "%",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                        color = c.heroMuted
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    IconButton({ state.revise(setOf(cont.id)) { it.copy(favorite = !it.favorite) } }, Modifier.size(34.dp)) {
+                        Icon(
+                            androidx.compose.ui.res.painterResource(if (cont.favorite) app.yejian.english.R.drawable.paper_bookmark_filled else app.yejian.english.R.drawable.paper_bookmark),
+                            if (cont.favorite) "取消收藏" else "收藏文章",
+                            Modifier.size(19.dp),
+                            tint = if (cont.favorite) c.gold else c.onHero.copy(alpha = 0.8f)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    cont.title,
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 24.sp,
+                        lineHeight = 31.sp
+                    ),
+                    color = c.onHero,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(14.dp))
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
+                    PaperArt(coverFor(cont.title), Modifier.fillMaxWidth().aspectRatio(2.05f))
+                }
+                Spacer(Modifier.height(14.dp))
+                ThinProgress(p, height = 4.dp, color = c.gold, trackColor = c.onHero.copy(alpha = 0.20f))
+                Spacer(Modifier.height(14.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                    Text(
+                        when {
+                            cont.status == ReadingStatus.COMPLETED -> "回顾文章 →"
+                            p >= 0.99f -> "再读一遍 →"
+                            else -> "继续阅读 →"
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = c.hero,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(c.onHero)
+                            .padding(horizontal = 16.dp, vertical = 9.dp)
+                    )
+                }
             }
         }
         Spacer(Modifier.height(18.dp))

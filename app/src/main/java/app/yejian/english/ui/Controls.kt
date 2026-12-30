@@ -61,7 +61,7 @@ fun YButton(text: String, modifier: Modifier = Modifier, kind: ButtonKind = Butt
         ButtonKind.DESTRUCTIVE -> Triple(if (pressed) c.danger.copy(alpha = 0.88f) else c.danger, if (c.isDark) c.bg else Color.White, Color.Transparent)
     }
     Row(modifier.graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (enabled) 1f else if (loading) 0.72f else 0.38f }
-        .heightIn(min = 52.dp).clip(BtnShape).background(bg).border(1.dp, border, BtnShape)
+        .heightIn(min = 50.dp).clip(BtnShape).background(bg).then(if (border != Color.Transparent) Modifier.border(0.5.dp, border.copy(alpha = 0.75f), BtnShape) else Modifier)
         .clickable(src, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = if (compact) 14.dp else 20.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {

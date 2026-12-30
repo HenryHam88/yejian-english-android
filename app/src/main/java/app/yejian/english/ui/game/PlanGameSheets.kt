@@ -378,6 +378,7 @@ internal fun LevelLaunchSheet(
         prefs.copy(difficulty = rules.speed).levelRules(levelIndex, words.size.coerceAtLeast(1))
     }
     var wordsExpanded by remember(levelIndex, initialExpandWords) { mutableStateOf(initialExpandWords) }
+    var batchPicExpanded by remember(levelIndex) { mutableStateOf(false) }
     var inspectedWord by remember { mutableStateOf<GameWord?>(null) }
     var viewingPicture by remember { mutableStateOf<CachedImage?>(null) }
 
@@ -541,6 +542,70 @@ internal fun LevelLaunchSheet(
                 }
             }
 
+            // 多关一键配图快捷入口（默认收起，点开直接复用分关配图）
+            val picEnd = (levelIndex + rules.pictures.coerceAtLeast(1)).coerceAtMost(plan.levels.size)
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(c.goldSoft)
+                    .border(0.5.dp, c.gold.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 13.dp, vertical = 10.dp),
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { batchPicExpanded = !batchPicExpanded },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            if (picEnd > levelIndex + 1) "多关一键配图 · 第 ${levelIndex + 1}~${picEnd} 关"
+                            else "多关一键配图 · 第 ${levelIndex + 1} 关起",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = c.text,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "提前为连续多关批量生成助记插画",
+                            fontSize = 11.5.sp,
+                            color = c.text2,
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            if (batchPicExpanded) "收起" else "展开",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = c.gold,
+                        )
+                        Icon(
+                            if (batchPicExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            contentDescription = if (batchPicExpanded) "收起多关配图" else "展开多关配图",
+                            tint = c.gold,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = batchPicExpanded,
+                    enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(spring(stiffness = Spring.StiffnessMedium)) + fadeOut(tween(140)),
+                ) {
+                    Box(Modifier.padding(top = 10.dp)) {
+                        PictureWindow(
+                            state = state,
+                            id = "${plan.id}-launch-$levelIndex",
+                            total = plan.levels.size,
+                            current = levelIndex,
+                            defaultCount = plan.rules.pictures,
+                            hide = plan.rules.entry == EntryMode.DIRECT,
+                        ) { a, b -> plan.window(a, b, now) }
+                    }
+                }
+            }
+
             GameTactileButton(
                 text = "▶ 开始第 ${levelIndex + 1} 关 · ${rules.speed.title}难度",
                 color = accent,
@@ -661,6 +726,15 @@ internal fun TrainingAndLibrarySheet(
                     train = { idx, keys, title -> onDismiss(); onTrain(idx, keys, title) },
                 )
             } else {
+                PictureWindow(
+                    state = state,
+                    id = plan.id,
+                    total = plan.levels.size,
+                    current = currentLevel,
+                    defaultCount = plan.rules.pictures,
+                    hide = plan.rules.entry == EntryMode.DIRECT,
+                ) { a, b -> plan.window(a, b, now) }
+
                 val items = listOf(
                     Triple("全部单词", "${plan.words.size} 词 · 筛选与置顶", "全部单词"),
                     Triple("难词本", "${plan.hardKeys().size} 词 · 手动与自动收集", "难词本"),
@@ -675,7 +749,7 @@ internal fun TrainingAndLibrarySheet(
                                     .weight(1f)
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(c.surface)
-                                    .border(1.dp, c.line, RoundedCornerShape(16.dp))
+                                    .border(0.5.dp, c.line.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
                                     .clickable { onDismiss(); onOpenPage(target) }
                                     .padding(13.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -686,15 +760,6 @@ internal fun TrainingAndLibrarySheet(
                         }
                     }
                 }
-
-                PictureWindow(
-                    state = state,
-                    id = plan.id,
-                    total = plan.levels.size,
-                    current = currentLevel,
-                    defaultCount = plan.rules.pictures,
-                    hide = plan.rules.entry == EntryMode.DIRECT,
-                ) { a, b -> plan.window(a, b, now) }
 
                 if (plan.specials.isNotEmpty()) {
                     Text("我的专项关", style = MaterialTheme.typography.titleSmall, color = c.text, fontWeight = FontWeight.Bold)

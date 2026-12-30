@@ -479,8 +479,9 @@ import java.io.File
                         ) {
                             if (activePages > 0) {
                                 Row(
-                                    Modifier.clip(RoundedCornerShape(10.dp)).background(c.bgAlt)
-                                        .clickable { tab = "资料" }.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    Modifier.clip(RoundedCornerShape(12.dp)).background(c.surface)
+                                        .border(0.5.dp, c.line.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                        .clickable { tab = "资料" }.padding(horizontal = 11.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(painterResource(R.drawable.agent_document), null, Modifier.size(14.dp), tint = c.primary)

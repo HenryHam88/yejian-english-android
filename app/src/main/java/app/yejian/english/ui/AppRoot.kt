@@ -182,24 +182,32 @@ private fun AppRootContent(state: AppState) {
     Box(Modifier.fillMaxSize().background(c.bg)) {
     Scaffold(containerColor = Color.Transparent, contentColor = c.text, bottomBar = {
         if (!(top == Top.SETTINGS && settingsSub) && !(top == Top.GAME && gameSub)) {
-            // 悬浮底栏
-            Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
+            // 悬浮胶囊底栏（暖纸/墨岩浮层 + 柔光阴影 + 轻胶囊高亮）
+            Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 10.dp), contentAlignment = Alignment.Center) {
                 val navShape = RoundedCornerShape(30.dp)
-                Row(Modifier.widthIn(max = 760.dp).fillMaxWidth()
-                    .clip(navShape).background(c.track).padding(4.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Top.entries.forEach { t ->
-                        val icon = when (t) { Top.TODAY -> app.yejian.english.R.drawable.paper_today; Top.ARTICLES -> app.yejian.english.R.drawable.paper_articles; Top.VOCAB -> app.yejian.english.R.drawable.paper_vocab; Top.GAME -> app.yejian.english.R.drawable.paper_game; Top.SETTINGS -> app.yejian.english.R.drawable.paper_settings }
-                        val sel = top == t
-                        Column(Modifier.weight(1f).heightIn(min = 56.dp).padding(vertical = 1.dp).clip(RoundedCornerShape(21.dp))
-                            .background(if (sel) c.selection else Color.Transparent)
-                            .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { top = t }
-                            .semantics { role = Role.Tab; selected = sel },
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                            Icon(androidx.compose.ui.res.painterResource(icon), null, tint = if (sel) c.primary else c.text, modifier = Modifier.size(24.dp))
-                            Spacer(Modifier.height(3.dp))
-                            Text(t.zh, style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium),
-                                color = if (sel) c.primary else c.text)
+                Surface(
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
+                    shape = navShape,
+                    color = c.surface.copy(alpha = if (c.isDark) 0.94f else 0.96f),
+                    shadowElevation = if (c.isDark) 10.dp else 9.dp,
+                    border = androidx.compose.foundation.BorderStroke(0.5.dp, c.line.copy(alpha = if (c.isDark) 0.6f else 0.7f)),
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Top.entries.forEach { t ->
+                            val icon = when (t) { Top.TODAY -> app.yejian.english.R.drawable.paper_today; Top.ARTICLES -> app.yejian.english.R.drawable.paper_articles; Top.VOCAB -> app.yejian.english.R.drawable.paper_vocab; Top.GAME -> app.yejian.english.R.drawable.paper_game; Top.SETTINGS -> app.yejian.english.R.drawable.paper_settings }
+                            val sel = top == t
+                            val pillBg = if (sel) c.primary.copy(alpha = if (c.isDark) 0.18f else 0.10f) else Color.Transparent
+                            val fg = if (sel) c.primary else c.text2
+                            Column(Modifier.weight(1f).heightIn(min = 52.dp).clip(RoundedCornerShape(24.dp))
+                                .background(pillBg)
+                                .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { top = t }
+                                .semantics { role = Role.Tab; selected = sel },
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                Icon(androidx.compose.ui.res.painterResource(icon), null, tint = fg, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.height(2.dp))
+                                Text(t.zh, style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.5.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium),
+                                    color = fg)
+                            }
                         }
                     }
                 }
