@@ -177,7 +177,10 @@ private fun StudyCards(state: AppState, words: List<GameWord>, initial: Int, ima
                 if (im != null) key(im.key, im.at) {
                     BytesThumb(im.key + im.at, 196.dp, onClick = { picture(im) }) { state.gameImageCache.bytes(im.key) }
                 }
-                if (im == null) Caption(if (showEn) word.pos.ifBlank { "单词预习" } else "回想英文拼写")
+                if (im == null) {
+                    Caption(if (showEn) word.pos.ifBlank { "单词预习" } else "回想英文拼写")
+                    WordPictureControl(state = state, word = word, thumbSize = 64.dp, onOpenPicture = picture)
+                }
                 Text(if (showEn) word.word else "••••", fontFamily = FontFamily.Serif,
                     fontSize = 30.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 if (showEn) state.dict.lookup(word.word).firstOrNull()?.phonetic?.takeIf { it.isNotBlank() }?.let { Caption(it) }

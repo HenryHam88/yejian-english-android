@@ -113,8 +113,11 @@ import kotlinx.coroutines.withContext
 @Composable private fun PlanContent(s:AppState,id:String?) {
     val plans by s.game.plans.collectAsState()
     val p=plans[id]
-    var page by remember(id){mutableStateOf("概览")}
+    var page by remember(id){mutableStateOf("关卡地图")}
     var index by remember(id){mutableIntStateOf(0)}
+    var launchLevel by remember(id){mutableStateOf<Int?>(null)}
+    var launchExpandWords by remember(id){mutableStateOf(false)}
+    var trainingSheetTab by remember(id){mutableStateOf<Int?>(null)}
     val home={s.game.go(GameScreen.Plans())}
     if(p==null) {
         var name by remember{mutableStateOf("")}
@@ -150,162 +153,396 @@ import kotlinx.coroutines.withContext
     val current=p.current()
     val rules=p.rules
     val paused=s.game.planSessions.collectAsState().value[p.id]
+    val route=remember(id){PlanRouteState()}
     fun save(x:StudyPlan){s.game.savePlan(x)}
-    fun launch(i:Int,keys:List<String>,title:String){
-        if(paused!=null){page="概览";return}
+    fun launch(i:Int,keys:List<String>,title:String,speedOverride:Difficulty=rules.speed){
+        if(paused!=null){page="关卡地图";return}
         val items=keys.distinct().mapNotNull { k->p.words[k]?.w?.copy(isNew=p.stat(k).last==0L) }
         if(items.isEmpty()) return
         if(i>=0) save(p.start(i,now))
-        val original=s.game.prefs.value.copy(difficulty=rules.speed).levelRules(i.coerceAtLeast(0),items.size)
+        val original=s.game.prefs.value.copy(difficulty=speedOverride).levelRules(i.coerceAtLeast(0),items.size)
         val settings=if(i>=0 && rules.order in listOf("原始序号","自定义")) original.copy(order=WordOrder.LIST) else original
-        page="概览"
+        page="关卡地图"
         s.game.playing.value=PlayRequest(items,settings,SessionMeta("plan",p.name+" · "+title,id,i,now))
     }
     fun enter(i:Int){
         if(i !in p.levels.indices || (!rules.skip && !p.progress.unlocked(i))) return
         index=i
-        if(rules.entry==EntryMode.ALWAYS || (rules.entry==EntryMode.FIRST && i !in p.frozen)) page="关前预习"
-        else launch(i,p.keys(i,now),"第 ${i+1} 关")
+        if(rules.entry==EntryMode.ALWAYS || (rules.entry==EntryMode.FIRST && i !in p.frozen)) {
+            route.inPreview = true
+            page="关前预习"
+        } else launch(i,p.keys(i,now),"第 ${i+1} 关")
     }
-    val route=remember(id){PlanRouteState()}
     val overlay=remember(id,page){ImportOverlay()}
-    if (page == "关卡地图") {
+    if (page == "关卡地图" || page == "概览") {
         val c = LocalYejian.current
         val d = p.days[today] ?: PlanDay()
-        androidx.activity.compose.BackHandler { page = "概览"; route.inPreview = false }
+        val passed = p.clearedOrder().size
+        val dueCount = remember(p, now) { p.due(now).size }
+        val activeIdx = current.coerceAtMost((p.levels.size - 1).coerceAtLeast(0))
+        val activeWordCount = remember(p, activeIdx, now) {
+            if (p.levels.isEmpty()) 0 else p.keys(activeIdx, now).distinct().size
+        }
+        val speedAccent = difficultyAccent(rules.speed, c)
+        val speedSoft = difficultySoft(rules.speed, c)
+
+        androidx.activity.compose.BackHandler { home() }
         Column(Modifier.fillMaxSize()) {
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { page = "概览" }.padding(vertical = 6.dp, horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("长期闯关", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = c.text)
-                    Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp), tint = c.text2)
+            Spacer(Modifier.height(8.dp))
+            // Top Game HUD Row 1: Plan switcher + compact HUD buttons
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    Modifier
+                        .weight(1f, fill = false)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(c.surface)
+                        .border(1.dp, c.line, RoundedCornerShape(14.dp))
+                        .clickable { home() }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(speedAccent))
+                    Text(
+                        p.name,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = c.text,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                    Icon(Icons.Default.KeyboardArrowDown, "切换计划", Modifier.size(16.dp), tint = c.text2)
                 }
                 Spacer(Modifier.weight(1f))
-                Row(Modifier.clip(RoundedCornerShape(10.dp)).clickable { s.game.go(GameScreen.Hub) }.padding(vertical = 6.dp, horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Icon(androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_game), null, Modifier.size(18.dp), tint = c.text)
-                    Spacer(Modifier.width(5.dp))
-                    Text("更多玩法", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = c.text)
+                // 训练 HUD button with due badge
+                Box {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(c.surface)
+                            .border(1.dp, c.line, RoundedCornerShape(13.dp))
+                            .clickable { trainingSheetTab = 0 }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("训练", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c.text)
+                    }
+                    if (dueCount > 0) {
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .offset(x = 5.dp, y = (-5).dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(c.danger)
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                if (dueCount > 99) "99+" else dueCount.toString(),
+                                color = c.onPrimary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+                // 词库 HUD button
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(c.surface)
+                        .border(1.dp, c.line, RoundedCornerShape(13.dp))
+                        .clickable { trainingSheetTab = 1 }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("词库", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c.text)
+                }
+                // 设置 HUD icon button
+                Box(
+                    Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(c.surface)
+                        .border(1.dp, c.line, RoundedCornerShape(12.dp))
+                        .clickable { page = "计划设置" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painterResource(app.yejian.english.R.drawable.paper_sliders),
+                        "计划设置",
+                        Modifier.size(16.dp),
+                        tint = c.text,
+                    )
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { page = "概览" }.padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(p.name, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Medium), color = c.text, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    Icon(Icons.Default.KeyboardArrowDown, null, Modifier.padding(start = 4.dp).size(22.dp), tint = c.text)
+
+            Spacer(Modifier.height(8.dp))
+
+            // Top Game HUD Row 2: Compact chapter / daily progress / stars strip + filter & hub shortcuts
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.surface)
+                    .border(1.dp, c.line, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(c.claySoft)
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text("第 ${activeIdx / 50 + 1} 章", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = c.clay)
                 }
-                IconButton({ route.showTools = !route.showTools }) {
-                    Icon(androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_sliders), "筛选与列表", Modifier.size(20.dp), tint = if (route.showTools) c.primary else c.text2)
+                Text(
+                    "今日 ${d.passed}/${rules.daily} 关 · 已过 $passed/${p.levels.size}",
+                    fontSize = 11.5.sp,
+                    color = c.text2,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(c.goldSoft)
+                        .clickable { page = "学习数据中心" }
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("★ ${p.progress.totalStars}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = c.gold)
+                }
+                Text(
+                    if (route.showTools) "收起" else "筛选",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (route.showTools) c.primary else c.text2,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { route.showTools = !route.showTools }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+                Text(
+                    "玩法",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.text2,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { s.game.go(GameScreen.Hub) }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            }
+
+            // Compact paused-session banner if needed
+            if (paused != null) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(c.amberSoft)
+                        .border(1.dp, c.amber.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "已暂停：${paused.meta.title}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = c.amber,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "继续",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = c.primary,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                            s.game.playing.value = PlayRequest(paused.words, paused.settings, paused.meta, resume = paused)
+                        }.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                    Text(
+                        "放弃",
+                        fontSize = 12.sp,
+                        color = c.text2,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                            s.game.clearPlanSession(p.id)
+                        }.padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
                 }
             }
-            Text("今日新关 ${d.passed} / ${rules.daily}  ·  每关 ${rules.size} 词",
-                style = MaterialTheme.typography.bodyMedium, color = c.text2, modifier = Modifier.padding(bottom = 12.dp))
-            PlanMap(
-                p, route,
+
+            Spacer(Modifier.height(8.dp))
+
+            // Main Stage: Empty State or Winding Level Map
+            if (p.levels.isEmpty()) {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    YCard(Modifier.fillMaxWidth(), emphasized = true) {
+                        Text("还没有闯关单词", style = MaterialTheme.typography.headlineSmall, color = c.text)
+                        Spacer(Modifier.height(6.dp))
+                        Caption("先导入单词表或生词本，关卡路线图会在这里展开。导入不会请求生图。")
+                        Spacer(Modifier.height(14.dp))
+                        GameTactileButton(
+                            text = "导入单词开始闯关",
+                            color = c.primary,
+                            contentColor = c.onPrimary,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { page = "导入单词" }
+                        Spacer(Modifier.height(8.dp))
+                        SecondaryButton("调整计划设置", Modifier.fillMaxWidth()) { page = "计划设置" }
+                    }
+                }
+            } else {
+                PlanMap(
+                    p, route,
+                    now = now,
+                    enter = { lvl -> launchExpandWords = false; launchLevel = lvl },
+                    details = { route.inPreview = true; index = it; page = "关前预习" },
+                    review = { launch(-2, p.stageWords(now), "阶段复习") },
+                    openHardWords = { page = "难词本" },
+                    openDashboard = { page = "学习数据中心" },
+                    activeColor = speedAccent,
+                    activeLabel = "当前 · 第 ${activeIdx + 1} 关 · ${rules.speed.title}",
+                    showDefaultFooter = false,
+                )
+
+                // Floating Bottom Game Dock
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(c.surface)
+                        .border(1.dp, c.line, RoundedCornerShape(20.dp))
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    // Quick difficulty pill (taps open Launch Sheet)
+                    Column(
+                        Modifier
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(speedSoft)
+                            .border(1.dp, speedAccent.copy(alpha = 0.45f), RoundedCornerShape(13.dp))
+                            .clickable { launchExpandWords = false; launchLevel = activeIdx }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.Start,
+                    ) {
+                        Text("当前难度", fontSize = 9.5.sp, color = c.text2)
+                        Text("● ${rules.speed.title}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = speedAccent)
+                    }
+
+                    // Big Tactile Primary CTA
+                    val allCleared = current >= p.levels.size
+                    GameTactileButton(
+                        text = if (allCleared) "重玩第 ${activeIdx + 1} 关" else "继续第 ${activeIdx + 1} 关",
+                        color = speedAccent,
+                        contentColor = c.onPrimary,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (paused != null) {
+                            s.game.playing.value = PlayRequest(paused.words, paused.settings, paused.meta, resume = paused)
+                        } else {
+                            enter(activeIdx)
+                        }
+                    }
+
+                    // Quick word preview button
+                    Column(
+                        Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(c.bgAlt)
+                            .border(1.dp, c.line, RoundedCornerShape(13.dp))
+                            .clickable { launchExpandWords = true; launchLevel = activeIdx },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text("词表", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = c.text)
+                        Text("${activeWordCount}词", fontSize = 9.5.sp, color = c.text2)
+                    }
+                }
+            }
+        }
+
+        // Level Launch Sheet (「出战准备卡」)
+        launchLevel?.let { lvl ->
+            if (lvl in p.levels.indices) {
+                LevelLaunchSheet(
+                    state = s,
+                    plan = p,
+                    levelIndex = lvl,
+                    now = now,
+                    paused = paused,
+                    initialExpandWords = launchExpandWords,
+                    onDismiss = { launchLevel = null },
+                    onChangeDifficulty = { diff -> save(p.copy(rules = p.rules.copy(speed = diff))) },
+                    onOpenFullPreview = {
+                        route.inPreview = true
+                        index = lvl
+                        page = "关前预习"
+                    },
+                    onResumePaused = {
+                        paused?.let { ps ->
+                            s.game.playing.value = PlayRequest(ps.words, ps.settings, ps.meta, resume = ps)
+                        }
+                    },
+                    onAbandonPaused = { s.game.clearPlanSession(p.id) },
+                    onStartLevel = { launch(lvl, p.keys(lvl, now), "第 ${lvl + 1} 关", p.rules.speed) },
+                )
+            } else {
+                launchLevel = null
+            }
+        }
+
+        // Training & Library Two-Tab Sheet
+        trainingSheetTab?.let { tab ->
+            TrainingAndLibrarySheet(
+                state = s,
+                plan = p,
                 now = now,
-                enter = { enter(it); route.inPreview = page == "关前预习" },
-                details = { route.inPreview = true; index = it; page = "关前预习" },
-                review = { launch(-2, p.stageWords(now), "阶段复习") },
-                openHardWords = { page = "难词本" },
-                openDashboard = { page = "学习数据中心" }
+                currentLevel = activeIdx,
+                paused = paused != null,
+                initialTab = tab,
+                onDismiss = { trainingSheetTab = null },
+                onOpenPage = { target -> page = target },
+                onTrain = { i, keys, title -> launch(i, keys, title) },
+                onRemoveSpecial = { name -> save(p.copy(specials = p.specials - name)) },
             )
         }
         return
     }
-    GameSubPage(if(page=="概览") p.name else page,{if(page=="概览")home() else if(!overlay.close()) {
-        page=if(page=="关前预习" && route.inPreview) "关卡地图" else "概览"
+    GameSubPage(page,{if(!overlay.close()) {
+        page="关卡地图"
         route.inPreview=false
     }}) {
         when(page) {
             "学习数据中心"->PlanDashboard(p,now)
-            "导入单词"->PlanImport(s,p,overlay){save(it);page="概览"}
-            "计划设置"->PlanSettings(p,{save(it);page="概览"},{s.game.dropPlan(p.id);home()})
+            "导入单词"->PlanImport(s,p,overlay){save(it);page="关卡地图"}
+            "计划设置"->GamePlanSettings(p,{save(it);page="关卡地图"},{s.game.dropPlan(p.id);home()})
             "难词本","全部单词","关前预习"->PlanWords(s,p,page,index,now,{launch(index,p.keys(index,now),"第 ${index+1} 关")},{keys->launch(-1,keys,"专项练习")})
-            "关卡地图"->PlanMap(p,route,
-                now=now,
-                enter={enter(it);route.inPreview=page=="关前预习"},
-                details={route.inPreview=true;index=it;page="关前预习"},
-                review={launch(-2,p.stageWords(now),"阶段复习")})
-            else->Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                val d=p.days[today] ?: PlanDay()
-                val passed=p.clearedOrder().size
-                YCard(Modifier.fillMaxWidth(),emphasized=true) {
-                    Text("已通过 $passed / ${p.levels.size} 关",style=MaterialTheme.typography.headlineSmall)
-                    LinearProgressIndicator(progress={passed.toFloat()/p.levels.size.coerceAtLeast(1)},modifier=Modifier.fillMaxWidth().padding(vertical=10.dp))
-                    Caption("今日新关 ${d.passed}/${rules.daily} · 新词 ${d.fresh}/${rules.newGoal}")
-                    Caption("共 ${p.words.size} 词 · 未学 ${p.fresh()} · 掌握 ${p.stats.values.count { it.mastered }}")
-                    Caption(d.goalText(rules.daily)+" · ${p.progress.totalStars} 星")
-                    TextButton({page="学习数据中心"}){Text("学习数据中心 ›")}
-                }
-                if(paused!=null) {
-                    Caption("有一局已暂停，请继续或放弃后再开新局。")
-                    PrimaryButton("继续 · "+paused.meta.title,Modifier.fillMaxWidth()){
-                        s.game.playing.value=PlayRequest(paused.words,paused.settings,paused.meta,resume=paused)
-                    }
-                    TextButton({s.game.clearPlanSession(p.id)}){Text("放弃暂停的对局")}
-                } else {
-                    if(p.levels.isEmpty()) PrimaryButton("先导入单词开始闯关",Modifier.fillMaxWidth()){page="导入单词"}
-                    else if(current<p.levels.size) PrimaryButton("继续第 ${current+1} 关",Modifier.fillMaxWidth()){enter(current)}
-                    else if(current>0) Caption("已完成全部关卡。可以追加单词，或继续复习。")
-                }
-                PracticeGrid(p,now,paused!=null,{page=it}){i,keys,title->launch(i,keys,title)}
-                listOf("导入单词" to "计划设置","关卡地图" to "难词本").forEach { pair->
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        listOf(pair.first,pair.second).forEach { v->SecondaryButton(v,Modifier.weight(1f)){page=v} }
-                    }
-                }
-                if(p.words.isEmpty()) Caption("建议先调整每关词数和排列方式，再按序号导入。导入不会请求生图。")
-                PictureWindow(s,p.id,p.levels.size,current,rules.pictures,rules.entry==EntryMode.DIRECT){a,b->p.window(a,b,now)}
-                if(p.specials.isNotEmpty()) Text("我的专项关",style=MaterialTheme.typography.titleMedium)
-                p.specials.forEach { (name,keys)->
-                    Row(verticalAlignment=Alignment.CenterVertically) {
-                        TextButton({launch(-1,keys,name)},Modifier.weight(1f)){Text("$name · ${keys.size} 词")}
-                        TextButton({save(p.copy(specials=p.specials-name))}){Text("移除专项关")}
-                    }
-                }
-            }
         }
     }
 }
 
 internal val orders=listOf("由易到难","由难到易","原始序号","个人难度","随机","混合","自定义")
-@Composable private fun PlanSettings(p:StudyPlan,save:(StudyPlan)->Unit,remove:()->Unit){
-    var r by remember { mutableStateOf(p.rules) }
-    var name by remember { mutableStateOf(p.name) }
-    var deleting by remember { mutableStateOf(false) }
-    Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        PlanInput(name,"计划名称"){name=it.take(30)}
-        Caption("单词难度与游戏速度分开设置。调整分关只影响未开始的后续关卡，保留已编排的附加练习。")
-        PlanChoices(orders,r.order){r=r.copy(order=it)}
-        NumberControl("每关新词",r.size,3..50){r=r.copy(size=it)}
-        NumberControl("每日新关目标",r.daily,1..50){r=r.copy(daily=it)}
-        NumberControl("每日新词目标",r.newGoal,1..500){r=r.copy(newGoal=it)}
-        NumberControl("每关附加复习",r.reviews,0..30){r=r.copy(reviews=it)}
-        NumberControl("每关附加难词",r.difficult,0..30){r=r.copy(difficult=it)}
-        NumberControl("阶段复习周期（天，0 关闭）",r.effectiveStageDays(),0..30){r=r.copy(stageDays=it,every=it)}
-        NumberControl("默认预生成关数",r.pictures,1..30){r=r.copy(pictures=it)}
-        Caption("游戏速度与入关方式")
-        PlanChoices(Difficulty.entries.map{it.title},r.speed.title){v->r=r.copy(speed=Difficulty.entries.first { it.title==v })}
-        if(r.speed==Difficulty.CUSTOM) Caption("沿用游戏关卡设置里的自定义速度和规则")
-        PlanChoices(EntryMode.entries.map{it.title},r.entry.title){v->r=r.copy(entry=EntryMode.entries.first { it.title==v })}
-        Row(verticalAlignment=Alignment.CenterVertically){Checkbox(r.skip,{r=r.copy(skip=it)});Text("允许跳关")}
-        Row(verticalAlignment=Alignment.CenterVertically){Checkbox(r.automatic,{r=r.copy(automatic=it)});Text("自动收集难词")}
-        if(r.automatic){
-            Caption("满足任一条件或隔了较久又拼错即收录为难词。难词按 1、2、4 天短周期巩固，连续在不同日期拼对后回到普通间隔，置顶词除外。")
-            NumberControl("累计错误",r.threshold,1..30){r=r.copy(threshold=it)}
-            NumberControl("连续出错局数",r.consecutive,1..5){r=r.copy(consecutive=it)}
-            NumberControl("近 5 局出错",r.recentLimit,1..5){r=r.copy(recentLimit=it)}
-            NumberControl("累计漏答",r.misses,1..20){r=r.copy(misses=it)}
-        }
-        PrimaryButton("保存计划",Modifier.fillMaxWidth(),enabled=name.isNotBlank()){save(p.configure(r).copy(name=name.trim()))}
-        TextButton({deleting=true}){Text("删除计划")}
-    }
-    if(deleting) AlertDialog(onDismissRequest={deleting=false},title={Text("删除「${p.name}」？")},
-        text={Text("将删除本计划的关卡、难词、存档和学习进度。其他词单、全局对局历史和配图保留。")},
-        confirmButton={ TextButton(remove){Text("确认删除")} },dismissButton={TextButton({deleting=false}){Text("取消")}})
-}
-
 private val spellingClusters=Regex("(.)\\1|ough|eigh|tion|sc[ie]")
 internal data class GradeReason(val length:Int,val base:Int,val cluster:Boolean,val common:Boolean,val advanced:Boolean) {
     val level=(base+cluster.compareTo(false)+advanced.compareTo(false)-common.compareTo(false)).coerceIn(1,5)
@@ -546,6 +783,7 @@ internal fun grade(state:AppState,w:GameWord,source:String)=gradeReason(state,w,
         }
     }
     if(preview) PrimaryButton("开始第 ${i+1} 关",Modifier.fillMaxWidth().padding(top=4.dp,bottom=8.dp)){ stopAudio(); start() }
+    var viewingPicture by remember { mutableStateOf<app.yejian.english.ai.CachedImage?>(null) }
     detail?.let { k ->
         val x = p.words[k]
         if (x == null) detail = null else {
@@ -566,6 +804,10 @@ internal fun grade(state:AppState,w:GameWord,source:String)=gradeReason(state,w,
                         else -> "正确率 ${100 * a.right / (a.right + a.wrong).coerceAtLeast(1)}%"
                     }
                     Caption("${x.source} #${x.number} · $stText" + if (a.wrong > 0) " · 错 ${a.wrong}" else "")
+                    Spacer(Modifier.height(12.dp))
+                    WordPictureControl(state = s, word = x.w, thumbSize = 72.dp) { im ->
+                        viewingPicture = im
+                    }
                     if (x.origins.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
                         HorizontalDivider(color = c.line.copy(alpha = 0.45f), thickness = 0.5.dp)
@@ -587,6 +829,9 @@ internal fun grade(state:AppState,w:GameWord,source:String)=gradeReason(state,w,
                 }
             }
         }
+    }
+    if (viewingPicture != null) {
+        PictureLayer(s, viewingPicture) { viewingPicture = null }
     }
     edit?.let { k->
         AlertDialog(onDismissRequest={edit=null},title={Text(k.ifEmpty { "编排 ${selected.size} 个词" })},

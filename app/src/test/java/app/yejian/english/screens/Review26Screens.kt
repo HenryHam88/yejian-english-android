@@ -900,7 +900,7 @@ data: [DONE]
         s.game.savePlan(StudyPlan("b","独立计划").append(batch))
         render(false){PlanScreen(s,"a")}
         save("review26-plan.png")
-        rule.onNodeWithText("继续第 1 关").performScrollTo().performClick()
+        rule.onNodeWithText("继续第 1 关").performClick()
         settle()
         // 关前预习改版后「加入难词本」收进每个单词的「···」菜单
         // 页面右上也有「更多操作」，这里点第一个单词自己的「···」
@@ -1041,7 +1041,7 @@ data: [DONE]
         save("review26-stats-grades.png")
         rule.onNodeWithContentDescription("返回").performClick()
         settle()
-        rule.onNodeWithText("阶段复习").performScrollTo().performClick()
+        rule.onNodeWithText("阶段复习").performClick()
         settle()
         assertEquals(-2,s.game.playing.value?.meta?.levelIndex)
         assertEquals(20,s.game.playing.value?.words?.size)
@@ -1052,7 +1052,9 @@ data: [DONE]
         s.game.savePlan(p)
         render(false){PlanScreen(s,p.id)}
         settle()
-        rule.onNodeWithText("到期复习").performScrollTo().performClick()
+        rule.onNodeWithText("训练").performClick()
+        settle()
+        rule.onNodeWithText("到期复习").performClick()
         settle()
         rule.onNodeWithText("暂时没有到期词",substring=true).assertExists()
         rule.onNodeWithText("阶段复习").performScrollTo().performClick()
@@ -1064,7 +1066,7 @@ data: [DONE]
                 GameResult(0,0,1,0,0f,4000L,0,false,"FAILED",0,1,listOf(w),listOf(WordOutcome(w.key,w.word,0,1))))
         }
         settle()
-        rule.onNodeWithText("错词重练").performScrollTo().performClick()
+        rule.onNodeWithText("错词重练").performClick()
         settle()
         assertEquals(listOf(w.word),s.game.playing.value?.words?.map { it.word })
         assertEquals(-1,s.game.playing.value?.meta?.levelIndex)

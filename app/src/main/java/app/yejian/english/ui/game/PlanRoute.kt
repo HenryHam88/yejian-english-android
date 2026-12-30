@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +53,9 @@ internal fun ColumnScope.PlanMap(
     review: () -> Unit,
     openHardWords: (() -> Unit)? = null,
     openDashboard: (() -> Unit)? = null,
+    activeColor: Color = LocalYejian.current.primary,
+    activeLabel: String? = null,
+    showDefaultFooter: Boolean = true,
 ) {
     val colors = LocalYejian.current
     if (p.levels.isEmpty()) {
@@ -158,13 +162,15 @@ internal fun ColumnScope.PlanMap(
                         prev = if (firstPos > 0) MapEntry(visible[firstPos - 1], firstPos - 1) else null,
                         next = positions.lastOrNull()?.let { lp -> if (lp + 1 < visible.size) MapEntry(visible[lp + 1], lp + 1) else null },
                         lastPage = pg == pages - 1,
+                        activeColor = activeColor,
+                        activeLabel = activeLabel,
                     ) { enter(it) }
 
                 }
             }
         }
     }
-    if (map && all) {
+    if (showDefaultFooter && map && all) {
         Spacer(Modifier.height(14.dp))
         PrimaryButton(
             if (next == p.levels.size) "重玩第 ${current + 1} 关 →" else "继续第 ${current + 1} 关 →",
