@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -20,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -71,6 +73,8 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit,
     val v by state.cardsVersion.collectAsState()
     val progress by state.readProgress.collectAsState()
     val last by state.lastOpened.collectAsState()
+    val dailyPhoto by state.dailyBackdrop.state.collectAsState()
+    LaunchedEffect(Unit) { state.dailyBackdrop.refreshIfNeeded() }
 
     var sugTick by remember { mutableIntStateOf(0) }
     val selSp by state.selectedSpace.collectAsState()
@@ -174,58 +178,91 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit,
             color = c.hero,
             shadowElevation = if (c.isDark) 4.dp else 8.dp,
         ) {
-            Column(
-                Modifier.fillMaxWidth()
-                    .clickable { state.openTab = 0; onOpen(cont.id) }
-                    .padding(20.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "今日继续阅读",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp),
-                        color = c.gold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(c.onHero.copy(alpha = 0.12f))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        "已读 " + (p * 100).toInt() + "%",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
-                        color = c.heroMuted
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    IconButton({ state.revise(setOf(cont.id)) { it.copy(favorite = !it.favorite) } }, Modifier.size(34.dp)) {
-                        Icon(
-                            androidx.compose.ui.res.painterResource(if (cont.favorite) app.yejian.english.R.drawable.paper_bookmark_filled else app.yejian.english.R.drawable.paper_bookmark),
-                            if (cont.favorite) "取消收藏" else "收藏文章",
-                            Modifier.size(19.dp),
-                            tint = if (cont.favorite) c.gold else c.onHero.copy(alpha = 0.8f)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    cont.title,
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 24.sp,
-                        lineHeight = 31.sp
+            Box(Modifier.fillMaxWidth()) {
+                DailyDynamicBackdrop(
+                    bitmap = dailyPhoto.bitmap,
+                    fallbackRes = dailyFallbackCover(dailyPhoto.fallbackIndex),
+                    modifier = Modifier.matchParentSize(),
+                    scrimBrush = Brush.verticalGradient(
+                        0.0f to c.hero.copy(alpha = if (c.isDark) 0.78f else 0.68f),
+                        0.45f to c.hero.copy(alpha = if (c.isDark) 0.58f else 0.44f),
+                        1.0f to c.hero.copy(alpha = if (c.isDark) 0.90f else 0.84f),
                     ),
-                    color = c.onHero,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(14.dp))
-                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
-                    PaperArt(coverFor(cont.title), Modifier.fillMaxWidth().aspectRatio(2.05f))
-                }
-                Spacer(Modifier.height(14.dp))
-                ThinProgress(p, height = 4.dp, color = c.gold, trackColor = c.onHero.copy(alpha = 0.20f))
-                Spacer(Modifier.height(14.dp))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clickable { state.openTab = 0; onOpen(cont.id) }
+                        .padding(20.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "今日继续阅读",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp),
+                            color = c.gold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(c.hero.copy(alpha = 0.45f))
+                                .border(0.5.dp, c.onHero.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "已读 " + (p * 100).toInt() + "%",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+                            color = c.onHero.copy(alpha = 0.92f)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(c.hero.copy(alpha = 0.36f))
+                                .border(0.5.dp, c.onHero.copy(alpha = 0.24f), CircleShape)
+                                .clickable { state.dailyBackdrop.nextPhoto() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Refresh,
+                                "换一张",
+                                Modifier.size(16.dp),
+                                tint = c.onHero.copy(alpha = if (dailyPhoto.loading) 0.45f else 0.90f)
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        IconButton({ state.revise(setOf(cont.id)) { it.copy(favorite = !it.favorite) } }, Modifier.size(34.dp)) {
+                            Icon(
+                                androidx.compose.ui.res.painterResource(if (cont.favorite) app.yejian.english.R.drawable.paper_bookmark_filled else app.yejian.english.R.drawable.paper_bookmark),
+                                if (cont.favorite) "取消收藏" else "收藏文章",
+                                Modifier.size(19.dp),
+                                tint = if (cont.favorite) c.gold else c.onHero.copy(alpha = 0.90f)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        cont.title,
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 24.sp,
+                            lineHeight = 31.sp
+                        ),
+                        color = c.onHero,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(64.dp))
+                    ThinProgress(p, height = 4.dp, color = c.gold, trackColor = c.onHero.copy(alpha = 0.26f))
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            dailyPhoto.title,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.onHero.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 12.dp)
+                        )
                     Text(
                         when {
                             cont.status == ReadingStatus.COMPLETED -> "回顾文章 →"
@@ -239,6 +276,7 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit,
                             .background(c.onHero)
                             .padding(horizontal = 16.dp, vertical = 9.dp)
                     )
+                    }
                 }
             }
         }

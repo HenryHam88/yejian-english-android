@@ -161,11 +161,19 @@ fun GameHub(state: AppState) {
         }
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.sageSoft)
             .clickable { state.game.go(GameScreen.Plans()) }) {
-            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(app.yejian.english.R.drawable.paper_coast),
-                null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                alignment = Alignment.CenterEnd, alpha = if (c.isDark) .15f else .85f)
-            Text("长期闯关 · 我的计划", Modifier.fillMaxWidth(.7f).padding(horizontal=18.dp, vertical=36.dp),
-                color=c.text, style=MaterialTheme.typography.titleLarge)
+            DailyDynamicBackdrop(
+                bitmap = null,
+                fallbackRes = app.yejian.english.R.drawable.paper_coast,
+                modifier = Modifier.matchParentSize(),
+                imageAlpha = if (c.isDark) 0.30f else 0.92f,
+                scrimBrush = Brush.horizontalGradient(
+                    0.0f to c.sageSoft.copy(alpha = if (c.isDark) 0.92f else 0.88f),
+                    0.58f to c.sageSoft.copy(alpha = if (c.isDark) 0.72f else 0.50f),
+                    1.0f to c.sageSoft.copy(alpha = if (c.isDark) 0.40f else 0.16f),
+                ),
+            )
+            Text("长期闯关 · 我的计划", Modifier.fillMaxWidth(.72f).padding(horizontal=20.dp, vertical=36.dp),
+                color=c.text, style=MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold))
         }
         Spacer(Modifier.height(12.dp))
         val latest = lists.firstOrNull()
@@ -226,8 +234,15 @@ fun GameHub(state: AppState) {
         Spacer(Modifier.height(14.dp))
         YCard(onClick = { state.game.go(GameScreen.Picker("free")) }, padding = 20.dp) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(c.hero), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.PlayArrow, null, tint = c.onHero, modifier = Modifier.size(28.dp))
+                Box(
+                    Modifier
+                        .size(54.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(c.primary.copy(alpha = if (c.isDark) 0.22f else 0.12f))
+                        .border(1.dp, c.primary.copy(alpha = if (c.isDark) 0.32f else 0.18f), RoundedCornerShape(18.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.PlayArrow, null, tint = c.primary, modifier = Modifier.size(26.dp))
                 }
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {

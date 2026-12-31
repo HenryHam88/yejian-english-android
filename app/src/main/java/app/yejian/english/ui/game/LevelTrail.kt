@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.yejian.english.domain.game.ListProgress
+import app.yejian.english.ui.DailyDynamicBackdrop
 import app.yejian.english.ui.theme.LocalYejian
 
 /**
@@ -105,21 +107,20 @@ internal fun MapPage(
         label = "pulseAlpha",
     )
 
-    val coast = painterResource(app.yejian.english.R.drawable.paper_coast_map)
     BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(0.99f)) {
         val w = maxWidth
         val h = maxHeight
         val node = (w * 0.148f).coerceIn(46.dp, 62.dp)
-        val artH = w * (coast.intrinsicSize.height / coast.intrinsicSize.width)
-        Image(
-            coast, null,
-            Modifier.align(Alignment.BottomEnd).width(w * ART_SCALE).height(artH * ART_SCALE)
-                .graphicsLayer {
-                    compositingStrategy = CompositingStrategy.Offscreen
-                    blendMode = BlendMode.Multiply
-                    alpha = if (c.isDark) .32f else 1f
-                },
-            contentScale = ContentScale.FillBounds,
+        DailyDynamicBackdrop(
+            bitmap = null,
+            fallbackRes = app.yejian.english.R.drawable.paper_coast_map,
+            modifier = Modifier.fillMaxSize(),
+            imageAlpha = if (c.isDark) 0.22f else 0.36f,
+            scrimBrush = Brush.verticalGradient(
+                0.0f to c.sageSoft.copy(alpha = if (c.isDark) 0.80f else 0.66f),
+                0.55f to c.sageSoft.copy(alpha = if (c.isDark) 0.64f else 0.42f),
+                1.0f to c.sageSoft.copy(alpha = if (c.isDark) 0.50f else 0.24f),
+            ),
         )
         Canvas(Modifier.fillMaxSize()) {
             val upcomingLine = c.text2.copy(alpha = if (c.isDark) .55f else .45f)

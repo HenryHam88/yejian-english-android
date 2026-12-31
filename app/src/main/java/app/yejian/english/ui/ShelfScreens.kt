@@ -461,7 +461,16 @@ fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting:
         .background(if (checked) c.selection else c.bg)
         .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "多选")
         .semantics { if (selecting) stateDescription = if (checked) "已选" else "未选" }) {
-        if (lead && showCover) PaperArt(coverFor(a.title), Modifier.fillMaxWidth().aspectRatio(1.88f))
+        if (lead && showCover) {
+            val dailyPhoto by state.dailyBackdrop.state.collectAsState()
+            LaunchedEffect(Unit) { state.dailyBackdrop.refreshIfNeeded() }
+            DailyDynamicBackdrop(
+                bitmap = dailyPhoto.bitmap,
+                fallbackRes = coverFor(a.title),
+                modifier = Modifier.fillMaxWidth().aspectRatio(1.88f).clip(RoundedCornerShape(22.dp)),
+                imageAlpha = if (c.isDark) 0.82f else 1f,
+            )
+        }
         Row(Modifier.fillMaxWidth().padding(vertical = if (compact) 6.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
         if (selecting) Checkbox(checked, { onClick() }, colors = CheckboxDefaults.colors(checkedColor = c.hero, checkmarkColor = c.onHero, uncheckedColor = c.text2))
         Column(Modifier.weight(1f)) {
