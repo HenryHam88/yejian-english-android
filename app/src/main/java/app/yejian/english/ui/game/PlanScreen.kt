@@ -129,8 +129,21 @@ import kotlinx.coroutines.withContext
                 s.game.savePlan(n);s.game.go(GameScreen.Plans(n.id))
             }
             LazyColumn(Modifier.weight(1f)) {
-                items(plans.values.toList(),key={it.id}) { a->
+                itemsIndexed(plans.values.toList(),key={_,plan->plan.id}) { planIndex,a->
                     YCard(Modifier.fillMaxWidth().padding(vertical=6.dp)) {
+                        val dailyState by s.dailyBackdrop.state.collectAsState()
+                        val slot=1+planIndex
+                        DailySlotBackdrop(
+                            store=s.dailyBackdrop,
+                            slot=slot,
+                            defaultFallback=dailyFallbackCover(slot),
+                            modifier=Modifier.fillMaxWidth().height(88.dp).clip(RoundedCornerShape(14.dp))
+                                .backdropClicks(dailyState.photoForSlot(slot),onClick={s.game.go(GameScreen.Plans(a.id))}),
+                            thumbnail=true,
+                            enableMotion=false,
+                            imageAlpha=if(LocalYejian.current.isDark) .82f else 1f,
+                        )
+                        Spacer(Modifier.height(10.dp))
                         Text(a.name,style=MaterialTheme.typography.titleLarge)
                         Caption("通过 ${a.progress.stars.values.count { it>0 }}/${a.levels.size} 关 · 新词 ${a.fresh()} · 难词 ${a.hardKeys().size}")
                         TextButton({s.game.go(GameScreen.Plans(a.id))}){Text("进入计划 ›")}

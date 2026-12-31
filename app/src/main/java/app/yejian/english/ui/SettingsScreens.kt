@@ -117,6 +117,9 @@ fun SettingsScreen(state: AppState) {
         Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { PageTitle("设置") }; HelpButton(state) }
         SectionHeader("外观主题", Modifier.padding(top = 0.dp))
         Segmented(listOf<Pair<Boolean?, String>>(null to "跟随系统", false to "浅色", true to "深色"), dark, { state.setDark(it) })
+        SettingsGroup("配图") {
+            FavoriteBackdropsSettingsRow(state.dailyBackdrop)
+        }
         SettingsGroup("学习") {
             NavRow("阅读排版", (if (prefs.serif) "衬线" else "无衬线") + " · " + prefs.sizeSp + "sp", Icons.Default.Edit) { page = SettingsPage.READING }
             GroupDivider()

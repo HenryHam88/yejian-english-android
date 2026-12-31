@@ -74,6 +74,7 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit,
     val progress by state.readProgress.collectAsState()
     val last by state.lastOpened.collectAsState()
     val dailyPhoto by state.dailyBackdrop.state.collectAsState()
+    val previewDailyPhoto = LocalBackdropPreview.current
     LaunchedEffect(Unit) { state.dailyBackdrop.refreshIfNeeded() }
 
     var sugTick by remember { mutableIntStateOf(0) }
@@ -218,6 +219,23 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit,
                                 .clip(CircleShape)
                                 .background(c.hero.copy(alpha = 0.36f))
                                 .border(0.5.dp, c.onHero.copy(alpha = 0.24f), CircleShape)
+                                .clickable { dailyPhoto.current?.let(previewDailyPhoto) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.FavoriteBorder,
+                                "预览配图",
+                                Modifier.size(16.dp),
+                                tint = c.onHero.copy(alpha = 0.90f)
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(c.hero.copy(alpha = 0.36f))
+                                .border(0.5.dp, c.onHero.copy(alpha = 0.24f), CircleShape)
                                 .clickable { state.dailyBackdrop.nextPhoto() },
                             contentAlignment = Alignment.Center
                         ) {
@@ -258,10 +276,15 @@ fun TodayScreen(state: AppState, onImport: () -> Unit, onOpen: (String) -> Unit,
                         Text(
                             dailyPhoto.title,
                             style = MaterialTheme.typography.labelSmall,
-                            color = c.onHero.copy(alpha = 0.72f),
+                            color = c.onHero.copy(alpha = 0.86f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f).padding(end = 12.dp)
+                            modifier = Modifier.weight(1f, fill = false)
+                                .padding(end = 12.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClickLabel = "预览配图") { dailyPhoto.current?.let(previewDailyPhoto) }
+                                .background(c.hero.copy(alpha = 0.30f))
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
                         )
                     Text(
                         when {

@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.yejian.english.domain.game.ListProgress
 import app.yejian.english.ui.DailyDynamicBackdrop
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import app.yejian.english.ui.theme.LocalYejian
 
 /**
@@ -107,14 +109,24 @@ internal fun MapPage(
         label = "pulseAlpha",
     )
 
+    val backdropStore = app.yejian.english.ui.LocalDailyBackdrop.current
+    val openBackdropPreview = app.yejian.english.ui.LocalBackdropPreview.current
+    val mapSlot = 3 + Math.floorMod(page, 4)
+    val mapPhoto = if (backdropStore != null) {
+        val photos by backdropStore.state.collectAsState()
+        photos.photoForSlot(mapSlot)
+    } else null
     BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(0.99f)) {
         val w = maxWidth
         val h = maxHeight
         val node = (w * 0.148f).coerceIn(46.dp, 62.dp)
-        DailyDynamicBackdrop(
-            bitmap = null,
-            fallbackRes = app.yejian.english.R.drawable.paper_coast_map,
-            modifier = Modifier.fillMaxSize(),
+        app.yejian.english.ui.DailySlotBackdrop(
+            store = backdropStore,
+            slot = mapSlot,
+            defaultFallback = app.yejian.english.R.drawable.paper_coast_map,
+            modifier = Modifier.fillMaxSize().then(
+                app.yejian.english.ui.backdropMapPress(mapPhoto, openBackdropPreview)
+            ),
             imageAlpha = if (c.isDark) 0.22f else 0.36f,
             scrimBrush = Brush.verticalGradient(
                 0.0f to c.sageSoft.copy(alpha = if (c.isDark) 0.80f else 0.66f),

@@ -133,6 +133,7 @@ fun GameHub(state: AppState) {
     state.aiVersion.collectAsState().value
     val imgOk = state.gameImageConfigured()
     val totalStars = progress.values.sumOf { it.totalStars }
+    val dailyState by state.dailyBackdrop.state.collectAsState()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("游戏", style = MaterialTheme.typography.headlineLarge.copy(fontSize = 32.sp, fontWeight = FontWeight.Medium), color = c.text,
@@ -160,10 +161,11 @@ fun GameHub(state: AppState) {
             }
         }
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.sageSoft)
-            .clickable { state.game.go(GameScreen.Plans()) }) {
-            DailyDynamicBackdrop(
-                bitmap = null,
-                fallbackRes = app.yejian.english.R.drawable.paper_coast,
+            .backdropClicks(dailyState.photoForSlot(2), onClick = { state.game.go(GameScreen.Plans()) })) {
+            DailySlotBackdrop(
+                store = state.dailyBackdrop,
+                slot = 2,
+                defaultFallback = app.yejian.english.R.drawable.paper_coast,
                 modifier = Modifier.matchParentSize(),
                 imageAlpha = if (c.isDark) 0.30f else 0.92f,
                 scrimBrush = Brush.horizontalGradient(
@@ -180,7 +182,18 @@ fun GameHub(state: AppState) {
         val heroShape = RoundedCornerShape(28.dp)
         Box(Modifier.fillMaxWidth()
             .clip(heroShape).background(c.hero)
-            .clickable { if (lists.isEmpty()) state.game.go(GameScreen.Picker("list")) else if (lists.size == 1) state.game.go(GameScreen.Map(lists[0].id)) else state.game.go(GameScreen.Lists) }) {
+            .backdropClicks(dailyState.photoForSlot(1), onClick = { if (lists.isEmpty()) state.game.go(GameScreen.Picker("list")) else if (lists.size == 1) state.game.go(GameScreen.Map(lists[0].id)) else state.game.go(GameScreen.Lists) })) {
+            DailySlotBackdrop(
+                store = state.dailyBackdrop,
+                slot = 1,
+                defaultFallback = app.yejian.english.R.drawable.paper_coast,
+                modifier = Modifier.matchParentSize(),
+                scrimBrush = Brush.verticalGradient(
+                    0.0f to c.hero.copy(alpha = if (c.isDark) 0.84f else 0.76f),
+                    0.5f to c.hero.copy(alpha = if (c.isDark) 0.80f else 0.72f),
+                    1.0f to c.hero.copy(alpha = if (c.isDark) 0.92f else 0.86f),
+                ),
+            )
             Column(Modifier.fillMaxWidth().padding(22.dp)) {
                 Text("词单闯关", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 25.sp, fontWeight = FontWeight.Medium), color = c.onHero)
                 Spacer(Modifier.height(8.dp))

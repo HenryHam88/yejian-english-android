@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -381,7 +382,7 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
                         PrimaryButton("导入文章", Modifier.widthIn(min = 200.dp)) { onImport(target) }
                     } else YCard { EmptyState(Icons.Default.Search, "没有符合条件的文章", if (mode != "全部") "可以切回全部文章。" else "换个关键词或状态试试。") }
                 }
-                items(shown, key = { it.id }) { a ->
+                itemsIndexed(shown, key = { _, it -> it.id }) { shelfIndex, a ->
                     val checked = a.id in selected
                     Spacer(Modifier.height(12.dp))
                     if (inBin) YCard {
@@ -392,7 +393,7 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
                             TextButton({ state.recover(setOf(a.id)); toast = if (a.archived) "已恢复到归档" else "已恢复到原书架" }) { Text("恢复") }
                             TextButton({ clearing = a }) { Text("永久删除", color = c.danger) }
                         }
-                    } else ArticleShelfCard(state, a, lead = a.id == shown.firstOrNull()?.id, snippet = snippets[a.id], compact = compact, showSpace = isAll, selecting = selecting, checked = checked,
+                    } else ArticleShelfCard(state, a, photoSlot = if (shelfIndex == 0) 0 else shelfIndex, lead = a.id == shown.firstOrNull()?.id, snippet = snippets[a.id], compact = compact, showSpace = isAll, selecting = selecting, checked = checked,
                         onClick = { if (selecting) selected = if (checked) selected - a.id else selected + a.id else onOpen(a.id) },
                         onLongClick = { if (!selecting) { selecting = true; selected = setOf(a.id) } else selected = if (checked) selected - a.id else selected + a.id },
                         onMove = { moving = setOf(a.id) }, onDelete = { deletingIds = setOf(a.id) })
@@ -436,7 +437,7 @@ fun SpaceDetailScreen(state: AppState, spaceId: String, onBack: () -> Unit, onIm
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting: Boolean, checked: Boolean, lead: Boolean = false, compact: Boolean = false, snippet: String? = null, onClick: () -> Unit, onLongClick: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit) {
+fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting: Boolean, checked: Boolean, lead: Boolean = false, photoSlot: Int = -1, compact: Boolean = false, snippet: String? = null, onClick: () -> Unit, onLongClick: () -> Unit, onMove: () -> Unit, onDelete: () -> Unit) {
     val c = LocalYejian.current
     val v by state.cardsVersion.collectAsState()
     var editing by remember { mutableStateOf(false) }
@@ -462,12 +463,14 @@ fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting:
         .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "多选")
         .semantics { if (selecting) stateDescription = if (checked) "已选" else "未选" }) {
         if (lead && showCover) {
-            val dailyPhoto by state.dailyBackdrop.state.collectAsState()
-            LaunchedEffect(Unit) { state.dailyBackdrop.refreshIfNeeded() }
-            DailyDynamicBackdrop(
-                bitmap = dailyPhoto.bitmap,
-                fallbackRes = coverFor(a.title),
-                modifier = Modifier.fillMaxWidth().aspectRatio(1.88f).clip(RoundedCornerShape(22.dp)),
+            val dailyState by state.dailyBackdrop.state.collectAsState()
+            val featured = dailyState.photoForSlot(0)
+            DailySlotBackdrop(
+                store = state.dailyBackdrop,
+                slot = 0,
+                defaultFallback = dailyFallbackCover(),
+                modifier = Modifier.fillMaxWidth().aspectRatio(1.88f).clip(RoundedCornerShape(22.dp))
+                    .backdropClicks(featured, onClick = onClick),
                 imageAlpha = if (c.isDark) 0.82f else 1f,
             )
         }
@@ -486,7 +489,21 @@ fun ArticleShelfCard(state: AppState, a: Article, showSpace: Boolean, selecting:
             }.joinToString(" · ")
             Text(metaText, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = c.text2, modifier = Modifier.padding(top = 6.dp))
         }
-        if (showCover && !lead) PaperArt(coverFor(a.title), Modifier.padding(start = 12.dp).width(104.dp).height(72.dp).clip(RoundedCornerShape(12.dp)), small = true)
+        if (showCover && !lead) {
+            val dailyState by state.dailyBackdrop.state.collectAsState()
+            val slot = if (photoSlot > 0) photoSlot else 1 + Math.floorMod(a.id.hashCode(), 7)
+            val photo = dailyState.photoForSlot(slot)
+            DailySlotBackdrop(
+                store = state.dailyBackdrop,
+                slot = slot,
+                defaultFallback = dailyFallbackCover(slot),
+                modifier = Modifier.padding(start = 12.dp).width(104.dp).height(72.dp).clip(RoundedCornerShape(12.dp))
+                    .backdropClicks(photo, onClick = onClick),
+                thumbnail = true,
+                imageAlpha = if (c.isDark) 0.82f else 1f,
+                enableMotion = false,
+            )
+        }
         if (!selecting && a.favorite) {
             IconButton({ state.revise(setOf(a.id)) { it.copy(favorite = false) } }, Modifier.size(36.dp)) {
                 Icon(

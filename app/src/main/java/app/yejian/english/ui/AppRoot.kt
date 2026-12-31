@@ -42,8 +42,31 @@ enum class Top(val zh: String) { TODAY("今天"), ARTICLES("文章"), VOCAB("词
 
 @Composable
 fun AppRoot(state: AppState) {
-    CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides LocalYejian.current.text) {
+    var previewPhoto by remember(state) { mutableStateOf<app.yejian.english.BackdropPhoto?>(null) }
+    val ready by state.loaded.collectAsState()
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        if (ready && state.dailyBackdrop.state.value.current != null) state.dailyBackdrop.refreshIfNeeded()
+    }
+    LaunchedEffect(state, ready) {
+        if (ready) {
+            while (true) {
+                val now = java.time.LocalDateTime.now()
+                val next = now.toLocalDate().plusDays(1).atStartOfDay()
+                val wait = java.time.Duration.between(now, next).toMillis().coerceAtLeast(1000L)
+                kotlinx.coroutines.delay(wait + 1000L)
+                if (state.dailyBackdrop.state.value.current != null) state.dailyBackdrop.refreshIfNeeded()
+            }
+        }
+    }
+    CompositionLocalProvider(
+        androidx.compose.material3.LocalContentColor provides LocalYejian.current.text,
+        LocalDailyBackdrop provides state.dailyBackdrop,
+        LocalBackdropPreview provides { photo: app.yejian.english.BackdropPhoto -> previewPhoto = photo },
+    ) {
         ThemedAppRoot(state)
+        previewPhoto?.let { photo ->
+            DailyPhotoPreviewDialog(state.dailyBackdrop, photo) { previewPhoto = null }
+        }
     }
 }
 

@@ -99,6 +99,7 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; pathEffect = DashPathEffect(floatArrayOf(7 * d, 5 * d), 0f) }
     private val dangerPaint = Paint()
     private var dangerFor = -1f
+    var photoBackground = false
     private val bgPaint = Paint()
     private var bgFor = -1f
     private val r = RectF(); private val dst = RectF(); private val clip = Path()
@@ -245,7 +246,7 @@ class GameRenderer(private val e: GameEngine, val pal: GamePalette, private val 
         val dt = (t - lastT).coerceIn(0.0, 0.1).toFloat(); lastT = t
         shownScore = if (dt <= 0f || kotlin.math.abs(e.score - shownScore) < 0.5f) e.score.toFloat() else shownScore + (e.score - shownScore) * min(1f, dt * 9f)
         if (bgFor != h) { bgFor = h; bgPaint.shader = LinearGradient(0f, 0f, 0f, h, pal.bg, pal.bgAlt, Shader.TileMode.CLAMP) }
-        c.drawRect(0f, 0f, w, h, bgPaint)
+        if (!photoBackground) c.drawRect(0f, 0f, w, h, bgPaint)
         drawDanger(c, w, ly)
         var near = 0f
         for (card in e.cards) if (card.active && card.state == GameEngine.CardState.FALLING) {

@@ -276,6 +276,16 @@ fun GamePlayScreen(state: AppState, e: GameEngine, bitmaps: Array<Bitmap?>, meta
     }
 
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c.bg, c.bgAlt)))) {
+        DailySlotBackdrop(
+            store = state.dailyBackdrop,
+            slot = 5,
+            defaultFallback = app.yejian.english.R.drawable.paper_coast_map,
+            modifier = Modifier.matchParentSize(),
+            imageAlpha = if (c.isDark) 0.20f else 0.24f,
+            scrimBrush = Brush.verticalGradient(listOf(c.bg.copy(alpha = .62f), c.bgAlt.copy(alpha = .72f))),
+            enableMotion = false,
+        )
+        SideEffect { renderer.photoBackground = true }
         Column(Modifier.fillMaxSize()) {
             // 顶栏
             Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {

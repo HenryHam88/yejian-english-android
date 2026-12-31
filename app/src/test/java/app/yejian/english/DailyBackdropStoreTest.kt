@@ -10,6 +10,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -188,6 +190,182 @@ class DailyBackdropStoreTest {
             store.nextPhotoSuspend()
             assertEquals(0, store.state.value.fallbackIndex)
         } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun multiSlot_prefetchesEightPhotos_keepsAdjacentAndPrimaryDistinct_andRotatesDaily() = runBlocking {
+        val tempDir = Files.createTempDirectory("daily-multi-slot").toFile()
+        val imageHits = AtomicInteger(0)
+        var day = LocalDate.of(2026, 12, 30)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val base = "http://127.0.0.1:" + server.address.port
+        server.createContext("/api") { ex ->
+            val entries = (0 until 8).joinToString(",") { i ->
+                val date = DailyBackdropStore.dayKey(day.minusDays(i.toLong()))
+                """{"startdate":"$date","url":"/img/$date.jpg","title":"Photo $date","copyright":"Copyright $date"}"""
+            }
+            val bytes = ("{" + "\"images\":[" + entries + "]}").toByteArray()
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        server.createContext("/img/") { ex ->
+            imageHits.incrementAndGet()
+            val bytes = ex.requestURI.path.toByteArray()
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val store = DailyBackdropStore(
+                cacheRoot = File(tempDir, "cache"),
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                todayProvider = { day },
+                endpoints = listOf("$base/api" to base),
+                decodeBitmap = { file -> FakeImageBitmap(file.readText()) },
+                durableRoot = File(tempDir, "files"),
+            )
+            store.refreshIfNeededSuspend()
+            store.awaitPrefetch()
+            assertEquals(8, store.photos.value.size)
+            assertEquals(8, imageHits.get())
+
+            repeat(8) {
+                val s = store.state.value
+                assertEquals(8, (0 until 8).map { s.photoForSlot(it).id }.toSet().size)
+                for (slot in 1..30) {
+                    assertTrue(s.photoForSlot(slot).id != s.photoForSlot(0).id)
+                    assertTrue(s.photoForSlot(slot).id != s.photoForSlot(slot + 1).id)
+                    assertEquals(s.photoForSlot(slot), store.photoForSlot(slot))
+                }
+                store.nextPhotoSuspend()
+            }
+            store.refreshIfNeededSuspend()
+            store.awaitPrefetch()
+            assertEquals(8, imageHits.get())
+
+            val before = store.state.value.photoForSlot(0).id
+            repeat(3) {
+                day = day.plusDays(1)
+                store.refreshIfNeededSuspend()
+                store.awaitPrefetch()
+            }
+            assertTrue(before != store.state.value.photoForSlot(0).id)
+            assertEquals(8, store.photos.value.size)
+            val cached = File(tempDir, "cache/daily-backdrop").listFiles()!!.filter { it.name.endsWith(".jpg") }
+            assertTrue(cached.size <= DailyBackdropStore.MAX_CACHED_IMAGES)
+        } finally {
+            server.stop(0)
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun offlineMultiSlot_usesSixLocalPhotosAndChangesWithDate() {
+        val day = LocalDate.of(2026, 12, 30)
+        val s = DailyPhotoState(date = day)
+        assertEquals(6, (0 until 6).map { s.photoForSlot(it).id }.toSet().size)
+        assertTrue((0 until 20).all { s.photoForSlot(it).localKey.isNotBlank() })
+        for (slot in 1..20) {
+            assertTrue(s.photoForSlot(0).id != s.photoForSlot(slot).id)
+            assertTrue(s.photoForSlot(slot).id != s.photoForSlot(slot + 1).id)
+        }
+        val tomorrow = DailyPhotoState(date = day.plusDays(1))
+        for (slot in 0 until 6) assertTrue(s.photoForSlot(slot).id != tomorrow.photoForSlot(slot).id)
+        assertEquals(s.photoForSlot(1).id, s.copy(fallbackIndex = 1).photoForSlot(0).id)
+
+        val online = BackdropPhoto("bing-1", "Only one", file = File("unused.jpg"))
+        val single = DailyPhotoState(photos = listOf(online), current = online, date = day)
+        for (slot in 1..6) assertTrue(single.photoForSlot(slot).id != online.id)
+    }
+
+    @Test
+    fun favorites_persistDeduplicateRemove_andSurviveDailyCacheEviction() = runBlocking {
+        val tempDir = Files.createTempDirectory("daily-favorites").toFile()
+        val cache = File(tempDir, "cache")
+        val durable = File(tempDir, "files")
+        val daily = File(cache, "daily-backdrop").apply { mkdirs() }
+        var day = LocalDate.of(2026, 12, 30)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val base = "http://127.0.0.1:" + server.address.port
+        server.createContext("/api") { ex ->
+            val entries = (0 until 8).joinToString(",") { i ->
+                val date = DailyBackdropStore.dayKey(day.minusDays(i.toLong()))
+                """{"startdate":"$date","url":"/img/$date.jpg","title":"Photo $date","copyright":"Copyright $date"}"""
+            }
+            val bytes = ("{" + "\"images\":[" + entries + "]}").toByteArray()
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        server.createContext("/img/") { ex ->
+            val bytes = ex.requestURI.path.toByteArray()
+            ex.sendResponseHeaders(200, bytes.size.toLong())
+            ex.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        fun create() = DailyBackdropStore(
+            cacheRoot = cache,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            todayProvider = { day },
+            endpoints = listOf("$base/api" to base),
+            decodeBitmap = { file -> FakeImageBitmap(file.readText()) },
+            durableRoot = durable,
+            localImageBytes = { photo -> ("LOCAL-" + photo.localKey).toByteArray() },
+        )
+        try {
+            val store = create()
+            store.refreshIfNeededSuspend()
+            store.awaitPrefetch()
+            val online = store.state.value.photoForSlot(0)
+            val local = LocalBackdrops.photo(2)
+            val original = online.file!!.readBytes()
+
+            assertTrue(store.toggleFavorite(online))
+            assertFalse(store.favoriteStore.add(online))
+            assertTrue(store.toggleFavorite(local))
+            assertEquals(2, store.favorites.value.size)
+            assertTrue(File(durable, "favorite-backdrops/index.json").isFile)
+
+            assertTrue(store.setPrimary(local))
+            assertEquals(local.id, store.state.value.current?.id)
+
+            repeat(12) {
+                day = day.plusDays(1)
+                store.refreshIfNeededSuspend()
+                store.awaitPrefetch()
+            }
+            assertFalse(online.file!!.exists())
+            assertTrue(daily.listFiles()!!.count { it.name.endsWith(".jpg") } <= 10)
+            assertEquals(2, store.favorites.value.size)
+
+            val restored = create()
+            restored.refreshIfNeededSuspend()
+            restored.awaitPrefetch()
+            val list = restored.favoriteStore.list()
+            assertEquals(2, list.size)
+            val savedOnline = list.first { it.id == online.id }
+            assertArrayEquals(original, savedOnline.file!!.readBytes())
+            assertEquals(online.copyright, savedOnline.copyright)
+            assertEquals(local.id, restored.state.value.current?.id)
+            assertTrue(restored.state.value.pinned)
+
+            assertTrue(restored.removeFavorite(online.id))
+            assertFalse(savedOnline.file!!.exists())
+            assertEquals(listOf(local.id), restored.favorites.value.map { it.id })
+
+            assertTrue(restored.removeFavorite(local.id))
+            assertEquals(local.id, restored.state.value.current?.id)
+            assertArrayEquals(("LOCAL-" + local.localKey).toByteArray(), restored.imageBytes(restored.state.value.current!!))
+            restored.resumeDailyRotation()
+            assertFalse(restored.state.value.pinned)
+
+            val again = create()
+            again.refreshIfNeededSuspend()
+            again.awaitPrefetch()
+            assertTrue(again.favoriteStore.list().isEmpty())
+        } finally {
+            server.stop(0)
             tempDir.deleteRecursively()
         }
     }

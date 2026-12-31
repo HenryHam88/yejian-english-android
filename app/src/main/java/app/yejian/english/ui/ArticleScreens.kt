@@ -45,8 +45,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
@@ -206,7 +204,6 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
     v.paragraphs.getOrNull(deep)?.let { paragraph ->
         SentenceReader(state, article, paragraph) { deep = -1 }
     }
-    var savedScroll by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     val wv by state.wordsVersion.collectAsState(); val cv by state.cardsVersion.collectAsState(); val filter by state.readFilter.collectAsState()
     val cardLemmas = remember(wv, cv) { state.cardLemmas() }
     // 性能：分词 / 句段区间只依赖文章版本；词状态只依赖词汇与卡片版本（不随滚动、点词重算）
@@ -215,38 +212,23 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
     val style = remember(prefs, c) { readingStyle(prefs, c) }
     val sel = panel?.let { Triple(it.key.segmentId, it.local.start, it.local.end) }
     LaunchedEffect(panel != null) { if (panel != null) { kotlinx.coroutines.delay(700); state.warmTts() } }
-    val density = LocalDensity.current
-    fun onTap(pi: Int, segId: String, sentence: String, tokenIdx: Int, tapYInText: Float) {
+    // 点词只打开查词面板，保持文章当前位置不变
+    fun onTap(pi: Int, segId: String, sentence: String, tokenIdx: Int) {
         val local = state.wordLookup.lookupAt(sentence, tokenIdx) ?: return
         state.lookup.tap(segId, v.versionNo, sentence, local)
         state.record(EventType.LOOKUP, local.entry?.headword ?: local.surface, article.id, article.isDemo, null)
-        // 防遮挡：只有点中的词落在下半屏（会被底部查词面板盖住）时，才向下滚动把它移到上方约 32% 处；
-        // 绝不向上回滚，也不滚动时不记录位置，关闭面板时就不会跳回。
-        if (wide) return
-        val info = list.layoutInfo
-        val paraId = v.paragraphs.getOrNull(pi)?.id ?: return
-        val item = info.visibleItemsInfo.firstOrNull { it.key == paraId } ?: return
-        val viewportHeight = (info.viewportEndOffset - info.viewportStartOffset).toFloat()
-        if (viewportHeight <= 0f) return
-        // 段落顶部有 10.dp 内边距，tapYInText 为所点行的底部
-        val tappedY = item.offset - info.viewportStartOffset + with(density) { 10.dp.toPx() } + tapYInText
-        if (tappedY <= viewportHeight * 0.45f) return
-        val delta = tappedY - viewportHeight * 0.32f
-        if (delta <= 0f) return
-        if (savedScroll == null) savedScroll = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
-        scope.launch { list.animateScrollBy(delta) }
     }
-    val onTapLatest by rememberUpdatedState<(Int, String, String, Int, Float) -> Unit>(::onTap)
-    fun close() { state.lookup.close(); savedScroll?.let { (i, o) -> scope.launch { list.scrollToItem(i, o) } }; savedScroll = null }
+    val onTapLatest by rememberUpdatedState<(Int, String, String, Int) -> Unit>(::onTap)
+    fun close() { state.lookup.close() }
     fun savePosition() {
-        val (i, offset) = savedScroll ?: (list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset)
+        val (i, offset) = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset
         state.rememberReading(state.translationKey(article), i, offset)
     }
     DisposableEffect(list, v) { onDispose { savePosition() } }
     LaunchedEffect(list, v) {
         snapshotFlow { list.isScrollInProgress to (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) }
             .collect { (scrolling, last) ->
-                if (!scrolling && last >= 0 && savedScroll == null) {
+                if (!scrolling && last >= 0) {
                     savePosition()
                     val fraction = last.coerceAtMost(v.paragraphs.size).toFloat() / v.paragraphs.size.coerceAtLeast(1)
                     if (fraction > (state.readProgress.value[article.id] ?: 0f)) state.setReadProgress(article.id, fraction)
@@ -282,10 +264,10 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
                     Modifier.fillMaxWidth()
                         .then(if (activePara) Modifier.clip(RoundedCornerShape(12.dp)).background(c.sageSoft.copy(alpha = 0.5f)).drawBehind {
                             val barW = 3.dp.toPx(); val barH = 26.dp.toPx()
-                            val x = if (layoutDirection == LayoutDirection.Ltr) 0.5.dp.toPx() else size.width - 0.5.dp.toPx() - barW
+                            val x = if (layoutDirection == LayoutDirection.Ltr) 1.dp.toPx() else size.width - 1.dp.toPx() - barW
                             drawRoundRect(accent, topLeft = Offset(x, 14.dp.toPx()), size = Size(barW, barH), cornerRadius = CornerRadius(barW / 2f))
                         } else Modifier)
-                        .padding(horizontal = 4.dp, vertical = 10.dp)
+                        .padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
                 ) {
                 Column(Modifier.weight(1f)) {
                 Text(text, style = style, onTextLayout = { layout = it },
@@ -293,8 +275,7 @@ fun ReaderTab(state: AppState, article: Article, list: androidx.compose.foundati
                         detectTapGestures { pos ->
                             val off = layout?.getOffsetForPosition(pos) ?: return@detectTapGestures
                             val (seg, ti) = pl.hit(off) ?: return@detectTapGestures
-                            val tapY = layout?.let { lr -> lr.getLineBottom(lr.getLineForOffset(off)) } ?: pos.y
-                            onTapLatest(pi, seg.id, seg.text, ti, tapY)
+                            onTapLatest(pi, seg.id, seg.text, ti)
                         }
                     })
                 var reveal by remember(zh) { mutableStateOf(true) }
@@ -1300,7 +1281,7 @@ class ParagraphLayout private constructor(val text: String, private val segs: Li
                 }
                 if (styleT != null) addStyle(styleT, s.start + t.start, s.start + t.end)
             }
-            if (sel != null && sel.first == s.segment.id) addStyle(SpanStyle(background = c.selection, fontWeight = FontWeight.SemiBold, textDecoration = TextDecoration.Underline), s.start + sel.second, s.start + sel.third)
+            if (sel != null && sel.first == s.segment.id) addStyle(SpanStyle(background = c.selection, color = c.text, textDecoration = TextDecoration.Underline), s.start + sel.second, s.start + sel.third)
         }
     }
     companion object {

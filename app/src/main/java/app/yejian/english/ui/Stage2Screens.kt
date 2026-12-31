@@ -254,7 +254,17 @@ fun BanksScreen(state: AppState) {
                 }
             }
             Spacer(Modifier.width(12.dp))
-            PaperArt(app.yejian.english.R.drawable.paper_cards, Modifier.width(134.dp).aspectRatio(1f), small = true)
+            val dailyState by state.dailyBackdrop.state.collectAsState()
+            DailySlotBackdrop(
+                store = state.dailyBackdrop,
+                slot = 4,
+                defaultFallback = dailyFallbackCover(4),
+                modifier = Modifier.width(134.dp).aspectRatio(1f).clip(RoundedCornerShape(16.dp))
+                    .backdropClicks(dailyState.photoForSlot(4), onClick = { openReview = true }),
+                thumbnail = true,
+                imageAlpha = if (c.isDark) 0.82f else 1f,
+                enableMotion = false,
+            )
         }
         Spacer(Modifier.height(22.dp))
         Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {

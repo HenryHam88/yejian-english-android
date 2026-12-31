@@ -34,7 +34,7 @@ private const val FOCUS_PREFIX = "focus:"
 /** 应用状态容器（阶段 1）：AI 使用明确标注的本地测试替身，尚未接入真实服务。 */
 class AppState(ctx: Application) : AndroidViewModel(ctx) {
     val tasks = StudyTasks(ctx,viewModelScope)
-    val dailyBackdrop = DailyBackdropStore(ctx.cacheDir, viewModelScope)
+    val dailyBackdrop = DailyBackdropStore(ctx.cacheDir, viewModelScope, context = ctx, durableRoot = ctx.filesDir)
     private val db = Room.databaseBuilder(ctx, YejianDb::class.java, "yejian.db").addMigrations(app.yejian.english.data.db.MIGRATION_1_2, app.yejian.english.data.db.MIGRATION_2_3, app.yejian.english.data.db.MIGRATION_3_4).build()
     private val repo = Repository(db.dao())
     val localStore = app.yejian.english.data.RoomLocalStore(db, ctx.filesDir)
